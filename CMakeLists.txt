@@ -7,7 +7,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_BINARY_DIR)
     message(FATAL_ERROR "Build in a separate folder: cmake --preset <name> -B <folder>")
 endif()
 
-foreach(library godot-cpp zlib)
+foreach(library bc7enc_rdo godot-cpp zlib)
     if(NOT EXISTS "${CMAKE_SOURCE_DIR}/third_party/${library}/CMakeLists.txt")
         message(FATAL_ERROR "${library} is missing. Run: git submodule update --init")
     endif()
@@ -37,6 +37,23 @@ set_target_properties(zlibstatic PROPERTIES
     C_VISIBILITY_PRESET hidden
     POSITION_INDEPENDENT_CODE ON
 )
+
+# Compresses textures. Godot's own compressors are missing from exported games. The library's build
+# file makes its command line tool, so only the files we need are built here.
+add_library(bc7enc STATIC EXCLUDE_FROM_ALL
+    third_party/bc7enc_rdo/bc7enc.cpp
+    third_party/bc7enc_rdo/rgbcx.cpp
+)
+target_compile_features(bc7enc PRIVATE cxx_std_20)
+target_include_directories(bc7enc SYSTEM INTERFACE third_party/bc7enc_rdo)
+set_target_properties(bc7enc PROPERTIES
+    CXX_VISIBILITY_PRESET hidden
+    POSITION_INDEPENDENT_CODE ON
+)
+if(NOT MSVC)
+    # Far too slow to use without this, even in debug builds.
+    target_compile_options(bc7enc PRIVATE -O2)
+endif()
 
 add_subdirectory(src/data)
 add_subdirectory(src/client)

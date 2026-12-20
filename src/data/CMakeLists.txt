@@ -10,10 +10,12 @@ add_library(neweden-data STATIC
     resource_database.h
     sea_map.cpp
     sea_map.h
+    texture_compressor.cpp
+    texture_compressor.h
 )
 
 target_compile_features(neweden-data PUBLIC cxx_std_20)
 target_compile_options(neweden-data PRIVATE -Wall -Wextra)
 target_include_directories(neweden-data PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(neweden-data PRIVATE ZLIB::ZLIBSTATIC)
+target_link_libraries(neweden-data PRIVATE bc7enc ZLIB::ZLIBSTATIC)
 set_target_properties(neweden-data PROPERTIES POSITION_INDEPENDENT_CODE ON)

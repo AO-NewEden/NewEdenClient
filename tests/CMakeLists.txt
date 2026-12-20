@@ -2,11 +2,15 @@
 find_package(Catch2 3 REQUIRED)
 include(Catch)
 
+# On its own, so that our warnings don't apply to it.
+add_library(bc7decomp STATIC "${CMAKE_SOURCE_DIR}/third_party/bc7enc_rdo/bc7decomp.cpp")
+
 add_executable(neweden-data-tests
     playfield_ground_test.cpp
     playfield_water_test.cpp
     resource_database_test.cpp
     sea_map_test.cpp
+    texture_compressor_test.cpp
 )
 target_compile_options(neweden-data-tests PRIVATE -Wall -Wextra)
 target_compile_definitions(neweden-data-tests PRIVATE
@@ -14,6 +18,8 @@ target_compile_definitions(neweden-data-tests PRIVATE
 )
 target_link_libraries(neweden-data-tests PRIVATE
     neweden-data
+    bc7decomp
+    bc7enc
     Catch2::Catch2WithMain
     ZLIB::ZLIBSTATIC
 )
