@@ -1,11 +1,17 @@
 # SPDX-License-Identifier: GPL-3.0-only
 add_library(neweden SHARED
+    dds_image.cpp
+    dds_image.h
     fly_camera.cpp
     fly_camera.h
     ground_tiles.cpp
     ground_tiles.h
     liquid_surface.cpp
     liquid_surface.h
+    object_textures.cpp
+    object_textures.h
+    playfield_objects.cpp
+    playfield_objects.h
     playfield_terrain.cpp
     playfield_terrain.h
     playfield_test.cpp

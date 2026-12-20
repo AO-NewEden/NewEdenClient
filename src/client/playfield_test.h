@@ -2,13 +2,16 @@
 #pragma once
 
 #include "ground_tiles.h"
+#include "object_textures.h"
 #include "playfield_ground.h"
+#include "playfield_objects.h"
 #include "playfield_water.h"
 
 #include <godot_cpp/classes/node3d.hpp>
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace neweden {
@@ -24,7 +27,7 @@ namespace neweden {
 // north, and tilt in degrees above the horizon.
 //
 // Its scene has to contain a PlayfieldTerrain "Terrain", a LiquidSurface "Liquids", a SeaSurface
-// "Sea", a Camera3D "Camera", a Label "Interface/Message", which shows what is going on or what went
+// "Sea", a PlayfieldObjects "Objects", a Camera3D "Camera", a Label "Interface/Message", which shows what is going on or what went
 // wrong, and a ProgressBar "Interface/Progress".
 class PlayfieldTest : public godot::Node3D
 {
@@ -42,15 +45,24 @@ private:
     godot::String start();
     godot::String finish();
 
-    void showProgress();
+    void readObjects(const godot::String &gameFolder);
+    void showProgress(const godot::String &what, std::size_t done, std::size_t count);
     void showEnd(const godot::String &error);
 
     std::int64_t m_playfield = 0;
     godot::PackedFloat64Array m_view;
     std::uint64_t m_startTime = 0;
+    std::shared_ptr<const ResourceDatabase> m_database;
+    std::optional<TextureCache> m_textureCache;
     PlayfieldGround m_ground;
     std::vector<WaterTriangle> m_water;
-    std::unique_ptr<GroundTiles> m_tiles; // only while loading
+    ObjectsToDraw m_objects;
+
+    // Only while loading. The object textures start once the ground's are done, so that they don't
+    // share the cores.
+    std::unique_ptr<GroundTiles> m_tiles;
+    std::unique_ptr<ObjectTextures> m_objectTextures;
+    bool m_loading = false;
 };
 
 } // namespace neweden

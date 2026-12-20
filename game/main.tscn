@@ -34,6 +34,8 @@ directional_shadow_max_distance = 600.0
 
 [node name="Sea" type="SeaSurface" parent="."]
 
+[node name="Objects" type="PlayfieldObjects" parent="."]
+
 [node name="Interface" type="CanvasLayer" parent="."]
 
 [node name="StartupLabel" type="StartupLabel" parent="Interface"]

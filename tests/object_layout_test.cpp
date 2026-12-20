@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "object_layout.h"
+
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include <cmath>
+#include <numbers>
+#include <set>
+
+using namespace neweden;
+using Catch::Approx;
+
+namespace {
+
+// A quarter turn around the y axis.
+const std::array<float, 4> QuarterTurn{0, std::sin(std::numbers::pi_v<float> / 4), 0,
+                                       std::cos(std::numbers::pi_v<float> / 4)};
+
+void requireNear(const std::array<float, 3> &actual, const std::array<float, 3> &expected)
+{
+    for (std::size_t i = 0; i < 3; ++i)
+        REQUIRE(actual[i] == Approx(expected[i]).margin(1e-5));
+}
+
+PlacedObject objectAt(float x, float z, std::uint32_t model = 1)
+{
+    PlacedObject object;
+    object.model = model;
+    object.position = {x, 5, z};
+    return object;
+}
+
+} // namespace
+
+TEST_CASE("The model's middle lands on the object's position")
+{
+    PlacedObject object = objectAt(10, 20);
+    object.rotation = QuarterTurn;
+    object.scale = 3;
+    object.stretch = 2;
+    object.shear = 0.5f;
+    requireNear(placementOf(object).apply({0, 0, 0}), {10, 5, 20});
+}
+
+TEST_CASE("Scale and turn keep the model's shape")
+{
+    PlacedObject object = objectAt(0, 0);
+    object.rotation = {0.1f, 0.7f, -0.3f, 0.6f}; // not quite unit length
+    object.scale = 2;
+    const Placement placement = placementOf(object);
+    for (std::size_t a = 0; a < 3; ++a) {
+        for (std::size_t b = 0; b < 3; ++b) {
+            float dot = 0;
+            for (std::size_t i = 0; i < 3; ++i)
+                dot += placement.axes[a][i] * placement.axes[b][i];
+            REQUIRE(dot == Approx(a == b ? 4.0f : 0.0f).margin(1e-5));
+        }
+    }
+}
+
+TEST_CASE("A turn around y turns the model's x towards its -z")
+{
+    PlacedObject object = objectAt(0, 0);
+    object.rotation = QuarterTurn;
+    requireNear(placementOf(object).apply({1, 0, 0}), {0, 5, -1});
+    requireNear(placementOf(object).apply({0, 1, 0}), {0, 6, 0});
+}
+
+TEST_CASE("Stretch and shear only change the model along its x")
+{
+    PlacedObject object = objectAt(0, 0);
+    object.scale = 2;
+    object.stretch = 1.5f;
+    object.shear = 0.25f;
+    const Placement placement = placementOf(object);
+    // Stretched to 1.5, rising 0.25 for each stretched unit, then all doubled.
+    requireNear(placement.apply({1, 0, 0}), {3, 5.75f, 0});
+    requireNear(placement.apply({0, 1, 0}), {0, 7, 0});
+    requireNear(placement.apply({0, 0, 1}), {0, 5, 2});
+}
+
+TEST_CASE("Every object is in exactly one group of objects that look the same")
+{
+    std::vector<PlacedObject> objects{objectAt(1, 1), objectAt(2, 3), objectAt(-1, 1),
+                                      objectAt(1, 1, 2), objectAt(130, 1), objectAt(1, 1)};
+    objects[5].textures = {{0, 7}};
+
+    const std::vector<ObjectGroup> groups = groupObjects(objects, 128);
+    std::multiset<std::size_t> seen;
+    for (const ObjectGroup &group : groups) {
+        REQUIRE_FALSE(group.objects.empty());
+        for (const std::size_t i : group.objects) {
+            seen.insert(i);
+            const PlacedObject &object = objects[i];
+            REQUIRE(object.model == group.model);
+            REQUIRE(object.textures.size() == group.textures.size());
+            for (std::size_t s = 0; s < group.textures.size(); ++s) {
+                REQUIRE(object.textures[s].part == group.textures[s].part);
+                REQUIRE(object.textures[s].texture == group.textures[s].texture);
+            }
+            REQUIRE(std::floor(object.position[0] / 128) == float(group.column));
+            REQUIRE(std::floor(object.position[2] / 128) == float(group.row));
+        }
+    }
+    REQUIRE(seen == std::multiset<std::size_t>{0, 1, 2, 3, 4, 5});
+    // Only the first two share everything.
+    REQUIRE(groups.size() == objects.size() - 1);
+}

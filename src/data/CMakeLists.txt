@@ -15,6 +15,8 @@ add_library(neweden-data STATIC
     model.h
     object_archive.cpp
     object_archive.h
+    object_layout.cpp
+    object_layout.h
     original_texture.cpp
     original_texture.h
     placed_objects.cpp

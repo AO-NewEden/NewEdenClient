@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "object_layout.h"
+
+#include <cmath>
+#include <map>
+#include <tuple>
+#include <utility>
+
+namespace neweden {
+
+namespace {
+
+using Vector = std::array<float, 3>;
+
+Vector scaled(const Vector &vector, float factor)
+{
+    return {vector[0] * factor, vector[1] * factor, vector[2] * factor};
+}
+
+// The columns of the quaternion's rotation matrix: where it turns the x, y and z axes.
+std::array<Vector, 3> turnedAxes(std::array<float, 4> q)
+{
+    const float length = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+    if (length == 0)
+        return {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
+    for (float &value : q)
+        value /= length;
+    const auto [x, y, z, w] = q;
+    return {{
+            {1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w)},
+            {2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w)},
+            {2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y)},
+    }};
+}
+
+} // namespace
+
+std::array<float, 3> Placement::apply(const std::array<float, 3> &point) const
+{
+    Vector result = origin;
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        for (std::size_t i = 0; i < 3; ++i)
+            result[i] += axes[axis][i] * point[axis];
+    }
+    return result;
+}
+
+Placement placementOf(const PlacedObject &object)
+{
+    const std::array<Vector, 3> turned = turnedAxes(object.rotation);
+    // The model's x axis is stretched, and rises by the shear for each stretched unit.
+    const float rise = object.shear * object.stretch;
+    Vector x;
+    for (std::size_t i = 0; i < 3; ++i)
+        x[i] = turned[0][i] * object.stretch + turned[1][i] * rise;
+
+    Placement placement;
+    placement.axes = {scaled(x, object.scale), scaled(turned[1], object.scale),
+                      scaled(turned[2], object.scale)};
+    placement.origin = object.position;
+    return placement;
+}
+
+std::vector<ObjectGroup> groupObjects(const std::vector<PlacedObject> &objects, float side)
+{
+    using Swaps = std::vector<std::pair<std::uint32_t, std::uint32_t>>;
+    using Key = std::tuple<std::uint32_t, Swaps, std::int32_t, std::int32_t>;
+    std::map<Key, std::vector<std::size_t>> groups;
+    for (std::size_t i = 0; i < objects.size(); ++i) {
+        const PlacedObject &object = objects[i];
+        Swaps swaps;
+        for (const PlacedObject::TextureSwap &swap : object.textures)
+            swaps.emplace_back(swap.part, swap.texture);
+        const auto column = std::int32_t(std::floor(object.position[0] / side));
+        const auto row = std::int32_t(std::floor(object.position[2] / side));
+        groups[Key(object.model, std::move(swaps), column, row)].push_back(i);
+    }
+
+    std::vector<ObjectGroup> result;
+    result.reserve(groups.size());
+    for (auto &[key, members] : groups) {
+        ObjectGroup &group = result.emplace_back();
+        group.model = std::get<0>(key);
+        for (const auto &[part, texture] : std::get<1>(key))
+            group.textures.push_back({part, texture});
+        group.column = std::get<2>(key);
+        group.row = std::get<3>(key);
+        group.objects = std::move(members);
+    }
+    return result;
+}
+
+} // namespace neweden

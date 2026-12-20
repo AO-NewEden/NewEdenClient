@@ -3,8 +3,8 @@
 An open source, cross-platform Anarchy Online client, written in C++ with the
 [Godot](https://godotengine.org) engine.
 
-The project is at its very beginning. It draws the ground and water of outdoor playfields, and has no
-game features yet.
+The project is at its very beginning. It draws the ground, water and placed objects of outdoor
+playfields, and has no game features yet.
 
 ## Requirements
 

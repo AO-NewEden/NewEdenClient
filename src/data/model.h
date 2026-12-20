@@ -50,7 +50,7 @@ struct Model
         std::uint32_t number = 0; // as PlacedObject::TextureSwap counts them
         std::size_t material = 0;
         std::vector<Vertex> vertices;
-        std::vector<std::uint16_t> corners; // three for each triangle, clockwise from the front
+        std::vector<std::uint16_t> corners; // three for each triangle, anticlockwise from the front
     };
 
     std::vector<Material> materials;

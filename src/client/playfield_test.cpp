@@ -16,6 +16,9 @@
 #include <godot_cpp/variant/utility_functions.hpp>
 
 #include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <span>
 #include <string>
 #include <utility>
 
@@ -45,36 +48,63 @@ void PlayfieldTest::_bind_methods()
 void PlayfieldTest::_ready()
 {
     const godot::String error = start();
-    if (m_tiles)
-        showProgress();
-    else
+    m_loading = error.is_empty();
+    if (!m_loading)
         showEnd(error);
 }
 
 void PlayfieldTest::_process(double)
 {
-    if (!m_tiles)
+    if (!m_loading)
         return;
     if (!m_tiles->isFinished()) {
-        showProgress();
+        showProgress("ground textures", m_tiles->done(), m_tiles->count());
+        return;
+    }
+    if (!m_objectTextures)
+        m_objectTextures = std::make_unique<ObjectTextures>(m_database, *m_textureCache,
+                                                            m_objects.textures);
+    if (!m_objectTextures->isFinished()) {
+        showProgress("object textures", m_objectTextures->done(), m_objectTextures->count());
         return;
     }
     const godot::String error = finish();
     m_tiles.reset();
+    m_objectTextures.reset();
+    m_objects = {};
+    m_loading = false;
     showEnd(error);
 }
 
-void PlayfieldTest::showProgress()
+void PlayfieldTest::showProgress(const godot::String &what, std::size_t done, std::size_t count)
 {
-    const auto done = std::int64_t(m_tiles->done());
-    const auto count = std::int64_t(m_tiles->count());
     if (auto *message = get_node<godot::Label>("Interface/Message"))
-        message->set_text(godot::vformat("Preparing ground textures: %d of %d", done, count));
+        message->set_text(godot::vformat("Preparing %s: %d of %d", what, std::int64_t(done),
+                                         std::int64_t(count)));
     if (auto *progress = get_node<godot::ProgressBar>("Interface/Progress")) {
         progress->set_max(double(count));
         progress->set_value(double(done));
         progress->show();
     }
+}
+
+// Objects are left out, with a warning, if their file can't be read.
+void PlayfieldTest::readObjects(const godot::String &gameFolder)
+{
+    const std::filesystem::path path = toPath(
+            gameFolder.path_join(godot::vformat("cd_image/data/statels/%d.pf", m_playfield)));
+    std::ifstream file(path, std::ios::binary);
+    const std::string contents{std::istreambuf_iterator<char>(file), {}};
+    std::string error = "it can't be opened";
+    auto objects = file ? readPlacedObjects(std::as_bytes(std::span(contents)), error)
+                        : std::nullopt;
+    if (!objects) {
+        godot::UtilityFunctions::push_warning(
+                godot::vformat("The objects of playfield %d can't be drawn: %s", m_playfield,
+                               text(error)));
+        return;
+    }
+    m_objects = readObjectModels(*m_database, std::move(objects->objects));
 }
 
 void PlayfieldTest::showEnd(const godot::String &error)
@@ -113,8 +143,8 @@ godot::String PlayfieldTest::start()
 
     m_startTime = godot::Time::get_singleton()->get_ticks_msec();
     std::string error;
-    const std::shared_ptr<const ResourceDatabase> database =
-            ResourceDatabase::open(toPath(folder.path_join("cd_image/data/db")), error);
+    m_database = ResourceDatabase::open(toPath(folder.path_join("cd_image/data/db")), error);
+    const std::shared_ptr<const ResourceDatabase> &database = m_database;
     if (!database)
         return godot::vformat("Can't read the game's database: %s", text(error));
     if (m_playfield < 0 || m_playfield > UINT32_MAX)
@@ -129,14 +159,15 @@ godot::String PlayfieldTest::start()
         return godot::vformat("Can't read playfield %d: %s", m_playfield, text(error));
     m_ground = std::move(*ground);
     m_water = std::move(*water);
+    readObjects(folder);
 
     const auto *system = godot::OS::get_singleton();
     if (installed.is_empty())
         installed = system->get_executable_path().get_base_dir().path_join("textures");
-    TextureCache textures(toPath(system->get_cache_dir().path_join("NewEdenClient/textures")),
-                          toPath(installed));
-    textures.removeLeftovers();
-    m_tiles = std::make_unique<GroundTiles>(database, std::move(textures), m_ground.tileTextures);
+    m_textureCache.emplace(toPath(system->get_cache_dir().path_join("NewEdenClient/textures")),
+                           toPath(installed));
+    m_textureCache->removeLeftovers();
+    m_tiles = std::make_unique<GroundTiles>(database, *m_textureCache, m_ground.tileTextures);
     return {};
 }
 
@@ -146,8 +177,9 @@ godot::String PlayfieldTest::finish()
     auto *terrain = get_node<PlayfieldTerrain>("Terrain");
     auto *liquids = get_node<LiquidSurface>("Liquids");
     auto *sea = get_node<SeaSurface>("Sea");
+    auto *objects = get_node<PlayfieldObjects>("Objects");
     auto *camera = get_node<godot::Camera3D>("Camera");
-    if (!terrain || !liquids || !sea || !camera)
+    if (!terrain || !liquids || !sea || !objects || !camera)
         return "The test scene is incomplete";
 
     std::string error;
@@ -157,6 +189,7 @@ godot::String PlayfieldTest::finish()
         || !liquids->load(m_water, sea->map(), cellSize, error)
         || !terrain->load(std::move(m_ground), *textures, error))
         return godot::vformat("Can't draw playfield %d: %s", m_playfield, text(error));
+    objects->load(m_objects, m_objectTextures->textures());
 
     if (m_view.is_empty()) {
         camera->set_position(terrain->middle() + godot::Vector3(0, StartHeight, 0));

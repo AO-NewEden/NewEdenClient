@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "ground_tiles.h"
 
-#include "dds_file.h"
+#include "dds_image.h"
 #include "original_texture.h"
 #include "playfield_ground.h"
 #include "resource_database.h"
@@ -11,9 +11,7 @@
 #include <godot_cpp/variant/utility_functions.hpp>
 
 #include <algorithm>
-#include <cstring>
 #include <limits>
-#include <span>
 #include <utility>
 
 namespace neweden {
@@ -21,19 +19,6 @@ namespace neweden {
 namespace {
 
 using ImageRef = godot::Ref<godot::Image>;
-
-// Null if Godot can't read it.
-ImageRef openDds(std::span<const std::byte> file)
-{
-    godot::PackedByteArray bytes;
-    bytes.resize(std::int64_t(file.size()));
-    std::memcpy(bytes.ptrw(), file.data(), file.size());
-    ImageRef image;
-    image.instantiate();
-    if (image->load_dds_from_buffer(bytes) != godot::OK)
-        return {};
-    return image;
-}
 
 // Returns null and sets error if the tile can't be used. If it only can't be kept in the cache,
 // error is set too. Called from several threads at once.
@@ -48,17 +33,6 @@ ImageRef loadTile(const ResourceDatabase &database, const TextureCache &cache, s
     if (image.is_null())
         error = "Godot can't read its converted image";
     return image;
-}
-
-// Stands in for tiles that can't be used. Easy to spot.
-ImageRef createPinkTile(godot::Vector2i size)
-{
-    TextureImage tile{std::uint32_t(size.x), std::uint32_t(size.y), {}};
-    for (std::int64_t i = 0; i < std::int64_t(size.x) * size.y; ++i) {
-        for (const int value : {255, 0, 255, 255})
-            tile.pixels.push_back(std::byte(value));
-    }
-    return openDds(makeDds(makeMipmaps(tile, TextureUse::Color), TextureUse::Color));
 }
 
 bool fitTogether(const ImageRef &a, const ImageRef &b)
@@ -135,7 +109,7 @@ std::optional<GroundTextures> GroundTiles::textures(std::string &error) const
         return std::nullopt;
     }
     if (!unusable.empty()) {
-        const ImageRef pink = createPinkTile(groups.front().front()->get_size());
+        const ImageRef pink = createPinkImage(groups.front().front()->get_size());
         for (const std::size_t i : unusable) {
             result.places[i] = {0, std::uint16_t(groups.front().size())};
             groups.front().push_back(pink);

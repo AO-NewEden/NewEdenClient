@@ -11,6 +11,7 @@ add_executable(neweden-data-tests
     image_file_test.cpp
     model_test.cpp
     object_archive_test.cpp
+    object_layout_test.cpp
     original_texture_test.cpp
     placed_objects_test.cpp
     playfield_ground_test.cpp
