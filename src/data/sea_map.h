@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
+#include "object_layout.h"
 #include "playfield_ground.h"
 #include "playfield_water.h"
 
@@ -41,8 +42,19 @@ struct SeaMap
     std::uint32_t height = 0;
     std::vector<Point> points;
     std::vector<Shore> shores;
+
+    // How far the water may rise above the calm sea before it meets the underside of a static, such
+    // as a dock's deck: waves never pass through one. Up to MostRise, which no wave reaches.
+    static constexpr float MostRise = 8; // metres
+    static constexpr float RoomCell = 1; // metres between two values
+    std::uint32_t roomWidth = 0; // values are at x = column * RoomCell, z = row * RoomCell
+    std::uint32_t roomHeight = 0;
+    std::vector<float> room; // row by row; empty if there is no sea
 };
 
-SeaMap findSea(const PlayfieldGround &ground, std::span<const WaterTriangle> water);
+// Statics are the playfield's placed objects. Where one stands in the water, its waterline is a
+// steep shore, whatever the object is: none of them float.
+SeaMap findSea(const PlayfieldGround &ground, std::span<const WaterTriangle> water,
+               std::span<const PlacedModel> statics = {});
 
 } // namespace neweden

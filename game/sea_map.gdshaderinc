@@ -6,6 +6,16 @@
 uniform sampler2D sea_map : filter_linear, repeat_disable;
 uniform float cell_size = 4.0;
 
+// How far the water may rise above the calm sea before it meets the underside of a static.
+uniform sampler2D room_map : filter_linear, repeat_disable;
+uniform float room_cell = 1.0;
+
+float room_at(vec2 place)
+{
+	vec2 texel = vec2(place.x, -place.y) / room_cell;
+	return textureLod(room_map, (texel + 0.5) / vec2(textureSize(room_map, 0)), 0.0).r;
+}
+
 // How far inland the sea is drawn, so that waves can wash up the beach. Other water leaves this
 // part to the sea.
 const float SEA_EDGE = 24.0;

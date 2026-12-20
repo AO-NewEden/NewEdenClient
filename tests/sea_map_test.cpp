@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "sea_map.h"
 
+#include "model.h"
+
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
@@ -41,6 +43,32 @@ std::vector<WaterTriangle> makeWater(float level, std::uint32_t type = 0)
 const SeaMap::Point &at(const SeaMap &map, std::uint32_t column, std::uint32_t row)
 {
     return map.points.at(std::size_t(row) * map.width + column);
+}
+
+// A closed box, from low to high.
+Model makeBox(std::array<float, 3> low, std::array<float, 3> high)
+{
+    Model model;
+    model.materials.emplace_back();
+    Model::Part &part = model.parts.emplace_back();
+    for (int corner = 0; corner < 8; ++corner) {
+        Model::Vertex vertex;
+        for (std::size_t axis = 0; axis < 3; ++axis)
+            vertex.position[axis] = (corner >> axis) & 1 ? high[axis] : low[axis];
+        part.vertices.push_back(vertex);
+    }
+    // Two triangles for each side; which way they face doesn't matter here.
+    part.corners = {0, 1, 3, 0, 3, 2, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4,
+                    2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4, 1, 3, 7, 1, 7, 5};
+    return model;
+}
+
+PlacedModel place(const Model &model, float x, float z, float turn = 0)
+{
+    PlacedObject object;
+    object.position = {x, 0, z};
+    object.rotation = {0, std::sin(turn / 2), 0, std::cos(turn / 2)};
+    return {&model, placementOf(object)};
 }
 
 // The land rises evenly towards the east, and meets the sea at x = 250.
@@ -150,6 +178,73 @@ TEST_CASE("A sea without any land has no shore")
     CHECK(map.shores.empty());
     CHECK(std::ranges::all_of(map.points, [](const SeaMap::Point &point) {
         return std::isfinite(point.distance) && point.distance > Side && point.depth == 10;
+    }));
+}
+
+TEST_CASE("A static standing in the sea is a steep shore, with no sea inside it")
+{
+    const auto flat = [](float, float) { return 0.0f; };
+    const Model hull = makeBox({-20, -2, -12}, {20, 15, 12}); // like a ship lying in the water
+    for (const float turn : {0.0f, 0.5f, 1.2f}) {
+        const std::vector<PlacedModel> statics{place(hull, 200, 200, turn)};
+        const SeaMap map = findSea(makeGround(flat), makeWater(10), statics);
+        REQUIRE_FALSE(map.shores.empty());
+        for (const SeaMap::Shore &shore : map.shores) {
+            CHECK(std::hypot(shore.x - 200, shore.z - 200) < 30);
+            CHECK(shore.steepness >= 1.1f); // a wall that waves hit
+        }
+        // Its middle is cut off from the open sea, which reaches up to it from every side.
+        CHECK(at(map, 50, 50).distance <= 0);
+        for (const auto [column, row] : {std::pair(50u, 40u), std::pair(50u, 60u),
+                                         std::pair(40u, 50u), std::pair(60u, 50u)})
+            CHECK(at(map, column, row).distance > 0);
+        // The depth is always down to the real ground, which the wet sand is drawn on.
+        for (const SeaMap::Point &point : map.points) {
+            if (point.distance != SeaMap::NoSea)
+                CHECK(point.depth == Approx(10));
+        }
+        // Its shore is nearer than its middle.
+        CHECK(at(map, 50, 30).distance > 0);
+        CHECK(at(map, 50, 30).distance < std::hypot(200.0f - 50 * CellSize, 200.0f - 30 * CellSize));
+    }
+}
+
+TEST_CASE("Every static that cuts the water counts, however thin, and no other")
+{
+    const auto flat = [](float, float) { return 0.0f; };
+    const Model pylon = makeBox({-0.3f, -1, -0.3f}, {0.3f, 14, 0.3f});
+    const Model above = makeBox({-10, 11, -10}, {10, 20, 10}); // a deck over the water
+    const Model below = makeBox({-10, 1, -10}, {10, 8, 10}); // a wreck under it
+
+    const SeaMap thin = findSea(makeGround(flat), makeWater(10), std::vector{place(pylon, 201, 199)});
+    CHECK_FALSE(thin.shores.empty());
+
+    const SeaMap open = findSea(makeGround(flat), makeWater(10),
+                                std::vector{place(above, 200, 200), place(below, 100, 100)});
+    CHECK(open.shores.empty());
+}
+
+TEST_CASE("Waves can't rise through a static above the water")
+{
+    const auto flat = [](float, float) { return 0.0f; };
+    const Model deck = makeBox({-10, 11, -10}, {10, 12, 10}); // its underside 1 m above the sea
+    const Model wreck = makeBox({-10, 1, -10}, {10, 8, 10}); // all under water
+    const Model cloud = makeBox({-10, 30, -10}, {10, 40, 10}); // far above any wave
+    const SeaMap map = findSea(makeGround(flat), makeWater(10),
+                               std::vector{place(deck, 200, 200), place(wreck, 100, 100),
+                                           place(cloud, 300, 300)});
+    REQUIRE(map.room.size() == std::size_t(map.roomWidth) * map.roomHeight);
+    const auto roomAt = [&](float x, float z) {
+        return map.room.at(std::size_t(z / SeaMap::RoomCell) * map.roomWidth
+                           + std::size_t(x / SeaMap::RoomCell));
+    };
+    CHECK(roomAt(200, 200) == Approx(1));
+    CHECK(roomAt(195, 207) == Approx(1));
+    CHECK(roomAt(215, 200) == SeaMap::MostRise);
+    CHECK(roomAt(100, 100) == SeaMap::MostRise);
+    CHECK(roomAt(300, 300) == SeaMap::MostRise);
+    CHECK(std::ranges::all_of(map.room, [](float room) {
+        return room >= 0 && room <= SeaMap::MostRise;
     }));
 }
 

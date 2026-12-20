@@ -185,7 +185,11 @@ godot::String PlayfieldTest::finish()
     std::string error;
     const float cellSize = m_ground.cellSize;
     const auto textures = m_tiles->textures(error);
-    if (!textures || !sea->load(findSea(m_ground, m_water), cellSize, error)
+    std::vector<PlacedModel> statics;
+    statics.reserve(m_objects.objects.size());
+    for (const PlacedObject &object : m_objects.objects)
+        statics.push_back({&m_objects.models.at(object.model), placementOf(object)});
+    if (!textures || !sea->load(findSea(m_ground, m_water, statics), cellSize, error)
         || !liquids->load(m_water, sea->map(), cellSize, error)
         || !terrain->load(std::move(m_ground), *textures, error))
         return godot::vformat("Can't draw playfield %d: %s", m_playfield, text(error));

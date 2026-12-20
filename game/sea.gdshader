@@ -40,6 +40,9 @@ void vertex()
 	bare = film - VERTEX.y;
 	if (sea.g < 4.0 && sea.a > -run_up * 1.3)
 		VERTEX.y = max(VERTEX.y, film);
+
+	// Waves never rise through a static above them, such as a dock's deck.
+	VERTEX.y = min(VERTEX.y, sea.r + room_at(place) - 0.05);
 }
 
 void fragment()

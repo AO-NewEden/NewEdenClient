@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "sea_map.h"
 
+#include "model.h"
+
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <utility>
@@ -15,21 +18,99 @@ constexpr float SmallestSea = 100; // metres from the middle of the widest place
 constexpr float EdgeMargin = 40; // metres
 constexpr float StepWidth = 80; // metres
 constexpr float OpenSea = 10000; // the distance to a shore that doesn't exist
-constexpr float Dry = -std::numeric_limits<float>::infinity();
+constexpr float Infinity = std::numeric_limits<float>::infinity();
+constexpr float Dry = -Infinity;
 constexpr std::uint32_t None = 0xffffffff;
+// A static's waterline rises this many cells for each cell inland: a wall that waves hit.
+constexpr float StaticWall = 1.5f;
+constexpr std::int64_t MostSteps = 4096; // cells along one triangle's waterline
 
 class SeaFinder
 {
 public:
-    SeaFinder(const PlayfieldGround &ground, std::span<const WaterTriangle> water)
+    SeaFinder(const PlayfieldGround &ground, std::span<const WaterTriangle> water,
+              std::span<const PlacedModel> statics)
         : m_ground(ground), m_width(ground.cellsAcross + 1), m_height(ground.cellsDown + 1),
-          m_levels(std::size_t(m_width) * m_height, Dry)
+          m_levels(std::size_t(m_width) * m_height, Dry),
+          m_staticTops(m_levels.size(), Dry), m_statics(statics)
     {
         for (const WaterTriangle &triangle : water) {
             if (triangle.type == StillWater)
                 fill(triangle);
         }
         reachEdges();
+        for (const PlacedModel &placed : statics)
+            addStatic(placed);
+    }
+
+    // Lowers the room above the sea under every static surface that lies above it.
+    void findRoom(SeaMap &map) const
+    {
+        map.roomWidth = std::uint32_t(float(m_width - 1) * m_ground.cellSize / SeaMap::RoomCell) + 1;
+        map.roomHeight =
+                std::uint32_t(float(m_height - 1) * m_ground.cellSize / SeaMap::RoomCell) + 1;
+        map.room.assign(std::size_t(map.roomWidth) * map.roomHeight, SeaMap::MostRise);
+        for (const PlacedModel &placed : m_statics) {
+            if (!placed.model)
+                continue;
+            const auto [low, high] = bounds(placed);
+            const std::size_t middle =
+                    nearestPoint((low[0] + high[0]) / 2, (low[2] + high[2]) / 2);
+            if (middle == None || m_levels[middle] == Dry)
+                continue;
+            const float level = m_levels[middle];
+            if (high[1] < level || low[1] > level + SeaMap::MostRise)
+                continue;
+            for (const Model::Part &part : placed.model->parts) {
+                for (std::size_t i = 0; i + 2 < part.corners.size(); i += 3) {
+                    std::array<std::array<float, 3>, 3> corners;
+                    for (std::size_t k = 0; k < 3; ++k)
+                        corners[k] = placed.placement.apply(
+                                part.vertices[part.corners[i + k]].position);
+                    lowerRoom(map, corners, level);
+                }
+            }
+        }
+    }
+
+    // Under the triangle, the water may rise no higher than the triangle where it lies above the
+    // calm sea. Where it lies below, it's under water, and its waterline is a shore instead.
+    static void lowerRoom(SeaMap &map, const std::array<std::array<float, 3>, 3> &corners,
+                          float level)
+    {
+        const auto &[a, b, c] = corners;
+        if (std::max({a[1], b[1], c[1]}) < level
+            || std::min({a[1], b[1], c[1]}) > level + SeaMap::MostRise)
+            return;
+        const double area = (double(b[0]) - a[0]) * (double(c[2]) - a[2])
+                - (double(c[0]) - a[0]) * (double(b[2]) - a[2]);
+        if (area == 0)
+            return;
+        const auto range = [&](std::size_t axis, std::uint32_t count) {
+            const auto [lowest, highest] = std::minmax({a[axis], b[axis], c[axis]});
+            const float last = float(count - 1);
+            return std::pair(
+                    std::uint32_t(std::clamp(std::ceil(lowest / SeaMap::RoomCell), 0.f, last)),
+                    std::uint32_t(std::clamp(std::floor(highest / SeaMap::RoomCell), 0.f, last)));
+        };
+        const auto [left, right] = range(0, map.roomWidth);
+        const auto [top, bottom] = range(2, map.roomHeight);
+        for (std::uint32_t row = top; row <= bottom; ++row) {
+            for (std::uint32_t column = left; column <= right; ++column) {
+                const double x = double(column) * SeaMap::RoomCell - a[0];
+                const double z = double(row) * SeaMap::RoomCell - a[2];
+                const double toB = (x * (double(c[2]) - a[2]) - z * (double(c[0]) - a[0])) / area;
+                const double toC = (z * (double(b[0]) - a[0]) - x * (double(b[2]) - a[2])) / area;
+                if (toB < 0 || toC < 0 || toB + toC > 1)
+                    continue;
+                const double height =
+                        a[1] + toB * (double(b[1]) - a[1]) + toC * (double(c[1]) - a[1]);
+                const auto rise = float(height - level);
+                float &room = map.room[std::size_t(row) * map.roomWidth + column];
+                if (rise >= 0)
+                    room = std::min(room, rise);
+            }
+        }
     }
 
     SeaMap find() const
@@ -64,11 +145,13 @@ public:
                 point.level = sea[i] ? levels[i] : shore.level;
                 point.distance = sea[i] ? distance : -distance;
                 point.steepness = shore.steepness;
-                point.depth = point.level - groundAt(column, row);
+                // The real ground: the shaders draw the wet sand on it, never on a static.
+                point.depth = point.level - bareGroundAt(column, row);
             }
         }
         for (int i = 0; i < 3; ++i)
             smoothSteepness(map);
+        findRoom(map);
         return map;
     }
 
@@ -78,9 +161,126 @@ private:
         return std::size_t(row) * m_width + column;
     }
 
-    float groundAt(std::uint32_t column, std::uint32_t row) const
+    float bareGroundAt(std::uint32_t column, std::uint32_t row) const
     {
         return m_ground.heights[std::size_t(row) * m_ground.gridWidth + column];
+    }
+
+    // Or the top of a static that stands there.
+    float groundAt(std::uint32_t column, std::uint32_t row) const
+    {
+        return std::max(bareGroundAt(column, row), m_staticTops[index(column, row)]);
+    }
+
+    // Raises the points along a static's waterline, so that it becomes a steep shore. Its inside
+    // is cut off from the open sea, so it gets no sea.
+    void addStatic(const PlacedModel &placed)
+    {
+        if (!placed.model)
+            return;
+        const auto [low, high] = bounds(placed);
+        const std::size_t middle = nearestPoint((low[0] + high[0]) / 2, (low[2] + high[2]) / 2);
+        if (middle == None)
+            return;
+        const float level = m_levels[middle];
+        if (level == Dry || low[1] > level || high[1] < level)
+            return;
+
+        const float top = level + StaticWall * m_ground.cellSize;
+        for (const Model::Part &part : placed.model->parts) {
+            for (std::size_t i = 0; i + 2 < part.corners.size(); i += 3) {
+                std::array<std::array<float, 3>, 3> corners;
+                for (std::size_t k = 0; k < 3; ++k)
+                    corners[k] = placed.placement.apply(
+                            part.vertices[part.corners[i + k]].position);
+                const std::vector<std::array<float, 2>> line = waterline(corners, level);
+                for (std::size_t k = 0; k < line.size(); ++k)
+                    raiseAlong(line[k], line[(k + 1) % line.size()], top);
+            }
+        }
+    }
+
+    // The lowest and highest corner of the box around the placed model.
+    static std::pair<std::array<float, 3>, std::array<float, 3>> bounds(const PlacedModel &placed)
+    {
+        std::array<float, 3> low{Infinity, Infinity, Infinity};
+        std::array<float, 3> high{-Infinity, -Infinity, -Infinity};
+        for (const Model::Part &part : placed.model->parts) {
+            for (const Model::Vertex &vertex : part.vertices) {
+                const std::array<float, 3> point = placed.placement.apply(vertex.position);
+                for (std::size_t axis = 0; axis < 3; ++axis) {
+                    low[axis] = std::min(low[axis], point[axis]);
+                    high[axis] = std::max(high[axis], point[axis]);
+                }
+            }
+        }
+        return {low, high};
+    }
+
+    // Where the triangle meets the level, across the map: none, one or two places, or three if it
+    // lies on the level.
+    static std::vector<std::array<float, 2>> waterline(
+            const std::array<std::array<float, 3>, 3> &corners, float level)
+    {
+        std::vector<std::array<float, 2>> places;
+        for (std::size_t k = 0; k < 3; ++k) {
+            const std::array<float, 3> &a = corners[k];
+            const std::array<float, 3> &b = corners[(k + 1) % 3];
+            const float above = a[1] - level;
+            const float bAbove = b[1] - level;
+            if (above == 0)
+                places.push_back({a[0], a[2]});
+            else if ((above < 0) != (bAbove < 0) && bAbove != 0)
+                places.push_back({std::lerp(a[0], b[0], above / (above - bAbove)),
+                                  std::lerp(a[2], b[2], above / (above - bAbove))});
+        }
+        return places;
+    }
+
+    std::size_t nearestPoint(float x, float z) const
+    {
+        const float column = std::round(x / m_ground.cellSize);
+        const float row = std::round(z / m_ground.cellSize);
+        if (column < 0 || row < 0 || column >= float(m_width) || row >= float(m_height))
+            return None;
+        return index(std::uint32_t(column), std::uint32_t(row));
+    }
+
+    // Raises every point on the way from one place to the other, stepping only along the rows and
+    // columns, so that water can't slip through between two raised points.
+    void raiseAlong(std::array<float, 2> from, std::array<float, 2> to, float top)
+    {
+        auto column = std::int64_t(std::round(from[0] / m_ground.cellSize));
+        auto row = std::int64_t(std::round(from[1] / m_ground.cellSize));
+        const auto lastColumn = std::int64_t(std::round(to[0] / m_ground.cellSize));
+        const auto lastRow = std::int64_t(std::round(to[1] / m_ground.cellSize));
+        const std::int64_t across = std::abs(lastColumn - column);
+        const std::int64_t down = std::abs(lastRow - row);
+        if (across + down > MostSteps)
+            return; // a damaged model, not a shape in the water
+        const std::int64_t columnStep = lastColumn > column ? 1 : -1;
+        const std::int64_t rowStep = lastRow > row ? 1 : -1;
+        // Of the next step along a row and the next down a column, take the one whose middle comes
+        // first on the way.
+        std::int64_t columnsDone = 0;
+        std::int64_t rowsDone = 0;
+        while (true) {
+            if (column >= 0 && row >= 0 && column < m_width && row < m_height) {
+                float &raised = m_staticTops[index(std::uint32_t(column), std::uint32_t(row))];
+                raised = std::max(raised, top);
+            }
+            if (columnsDone == across && rowsDone == down)
+                break;
+            if (rowsDone == down
+                || (columnsDone < across
+                    && (2 * columnsDone + 1) * down < (2 * rowsDone + 1) * across)) {
+                column += columnStep;
+                ++columnsDone;
+            } else {
+                row += rowStep;
+                ++rowsDone;
+            }
+        }
     }
 
     // The square of the distance.
@@ -328,13 +528,16 @@ private:
     std::uint32_t m_width;
     std::uint32_t m_height;
     std::vector<float> m_levels; // of the water, whether or not the ground is higher
+    std::vector<float> m_staticTops; // where statics meet the water, Dry elsewhere
+    std::span<const PlacedModel> m_statics;
 };
 
 } // namespace
 
-SeaMap findSea(const PlayfieldGround &ground, std::span<const WaterTriangle> water)
+SeaMap findSea(const PlayfieldGround &ground, std::span<const WaterTriangle> water,
+               std::span<const PlacedModel> statics)
 {
-    return SeaFinder(ground, water).find();
+    return SeaFinder(ground, water, statics).find();
 }
 
 } // namespace neweden

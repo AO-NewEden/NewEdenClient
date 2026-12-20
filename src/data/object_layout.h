@@ -22,6 +22,15 @@ struct Placement
 
 Placement placementOf(const PlacedObject &object);
 
+struct Model;
+
+// A model where an object puts it.
+struct PlacedModel
+{
+    const Model *model = nullptr;
+    Placement placement;
+};
+
 // Objects that look the same, with the same model and the same swapped textures, and stand in the
 // same square of the playfield. They can be drawn together.
 struct ObjectGroup

@@ -132,6 +132,20 @@ godot::Ref<godot::Texture2D> createMap(const SeaMap &sea)
                                            godot::Image::FORMAT_RGBAF, bytes));
 }
 
+// Half floats are plenty for a few metres.
+godot::Ref<godot::Texture2D> createRoom(const SeaMap &sea)
+{
+    godot::PackedByteArray bytes;
+    bytes.resize(std::int64_t(sea.room.size() * sizeof(float)));
+    std::memcpy(bytes.ptrw(), sea.room.data(), std::size_t(bytes.size()));
+    const godot::Ref<godot::Image> image =
+            godot::Image::create_from_data(std::int32_t(sea.roomWidth),
+                                           std::int32_t(sea.roomHeight), false,
+                                           godot::Image::FORMAT_RF, bytes);
+    image->convert(godot::Image::FORMAT_RH);
+    return godot::ImageTexture::create_from_image(image);
+}
+
 // Every puff's place on the shore. The shader works out where it flies from there.
 godot::Ref<godot::MultiMesh> createSpray(const SeaMap &sea)
 {
@@ -181,6 +195,8 @@ bool SeaSurface::load(const SeaMap &sea, float cellSize, std::string &error)
     if (sea.points.empty())
         return true;
 
+    m_map = createMap(sea);
+    const godot::Ref<godot::Texture2D> room = createRoom(sea);
     const auto loadMaterial = [&](const char *path) {
         const godot::Ref<godot::ShaderMaterial> original =
                 godot::ResourceLoader::get_singleton()->load(path);
@@ -191,9 +207,10 @@ bool SeaSurface::load(const SeaMap &sea, float cellSize, std::string &error)
         const godot::Ref<godot::ShaderMaterial> material = original->duplicate();
         material->set_shader_parameter("sea_map", m_map);
         material->set_shader_parameter("cell_size", cellSize);
+        material->set_shader_parameter("room_map", room);
+        material->set_shader_parameter("room_cell", SeaMap::RoomCell);
         return material;
     };
-    m_map = createMap(sea);
     const auto water = loadMaterial("res://sea.tres");
     const auto spray = loadMaterial("res://spray.tres");
     if (water.is_null() || spray.is_null())
