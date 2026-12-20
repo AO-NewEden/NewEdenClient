@@ -21,19 +21,13 @@ void vertex()
 	vec4 sea_x = sea_at(place + vec2(0.75, 0.0));
 	vec4 sea_z = sea_at(place + vec2(0.0, 0.75));
 
-	float crest;
 	float unused;
-	float height = sea_height(place, sea, eye_distance, crest);
+	float height = sea_height(place, sea, eye_distance, unused);
 	float height_x = sea_height(place + vec2(0.75, 0.0), sea_x, eye_distance, unused);
 	float height_z = sea_height(place + vec2(0.0, 0.75), sea_z, eye_distance, unused);
 	surface = normalize(vec3(height - height_x, 0.75, height - height_z));
 	NORMAL = surface;
 	VERTEX.y = sea.r + height;
-
-	// Breaking crests tip over towards the shore.
-	vec2 seaward = seaward_at(place, 0.75);
-	if (sea.g > 1.0)
-		VERTEX.xz -= seaward * crest * 0.7 * (1.0 - smoothstep(100.0, 250.0, eye_distance));
 
 	// Where a wave has run back, a thin film stays on the sand.
 	float film = ground_at(place) + 0.03 + eye_distance * 0.0005;
