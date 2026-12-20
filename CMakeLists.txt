@@ -60,6 +60,7 @@ find_package(Threads REQUIRED)
 add_subdirectory(src/data)
 add_subdirectory(src/client)
 add_subdirectory(tools/rdbinfo)
+add_subdirectory(tools/textures)
 
 option(NEWEDEN_TESTS "Build the tests (needs Catch2)" OFF)
 if(NEWEDEN_TESTS)

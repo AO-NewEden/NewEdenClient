@@ -10,6 +10,8 @@ add_library(neweden-data STATIC
     little_endian.h
     mipmaps.cpp
     mipmaps.h
+    original_texture.cpp
+    original_texture.h
     playfield_ground.cpp
     playfield_ground.h
     playfield_water.cpp

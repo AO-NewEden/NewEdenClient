@@ -7,13 +7,19 @@
 
 namespace neweden {
 
+namespace {
+
+constexpr std::size_t FreeCores = 2;
+
+} // namespace
+
 BackgroundWork::BackgroundWork(std::size_t count, std::function<void(std::size_t)> work,
                                std::size_t threads)
     : m_count(count), m_work(std::move(work))
 {
     if (threads == 0) {
         const std::size_t cores = std::thread::hardware_concurrency(); // 0 if unknown
-        threads = cores > 1 ? cores - 1 : 1;
+        threads = cores > FreeCores ? cores - FreeCores : 1;
     }
     threads = std::min(threads, count);
     m_threads.reserve(threads);

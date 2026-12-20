@@ -85,6 +85,16 @@ takes longer, because its textures are converted for the graphics card. They are
 `~/.cache/NewEdenClient` on Linux and `%LOCALAPPDATA%\NewEdenClient` on Windows. That folder can be
 deleted at any time.
 
+`neweden-textures` converts all of the game's ground and object textures at once, for the installer.
+The result takes about 1.5 GB. It can be stopped with Ctrl+C, and carries on when started again. The
+client doesn't read this folder yet:
+
+```sh
+cmake --preset linux-release -B ../build/linux-release
+cmake --build ../build/linux-release --target neweden-textures
+../build/linux-release/tools/textures/neweden-textures <game folder> <target folder>
+```
+
 `rdbinfo` lists what an
 installation's database contains. `--verify` also reads every record, and `--playfields` lists the
 outdoor playfields with their size and liquids:

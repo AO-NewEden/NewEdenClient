@@ -16,7 +16,8 @@ namespace neweden {
 class BackgroundWork
 {
 public:
-    // By default, it uses every processor core but one, which stays free for drawing.
+    // By default, it uses every processor core but two, which stay free for drawing and other
+    // programs. It always uses at least one.
     BackgroundWork(std::size_t count, std::function<void(std::size_t)> work,
                    std::size_t threads = 0);
     ~BackgroundWork();
