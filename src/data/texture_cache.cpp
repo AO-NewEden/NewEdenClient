@@ -137,16 +137,25 @@ const char *useName(TextureUse use)
     return "color";
 }
 
-} // namespace
-
-TextureCache::TextureCache(std::filesystem::path folder) : m_folder(std::move(folder)) { }
-
-std::filesystem::path TextureCache::filePath(const Texture &texture) const
+// Inside the cache's folder.
+std::filesystem::path filePlace(const TextureCache::Texture &texture)
 {
     std::string name = std::to_string(texture.id) + "-" + useName(texture.use);
     if (texture.cutoff > 0)
         name += "-cutoff" + std::to_string(texture.cutoff);
-    return m_folder / std::to_string(texture.type) / (name + ".dds");
+    return std::filesystem::path(std::to_string(texture.type)) / (name + ".dds");
+}
+
+} // namespace
+
+TextureCache::TextureCache(std::filesystem::path folder, std::filesystem::path installed)
+    : m_folder(std::move(folder)), m_installed(std::move(installed))
+{
+}
+
+std::filesystem::path TextureCache::filePath(const Texture &texture) const
+{
+    return m_folder / filePlace(texture);
 }
 
 void TextureCache::removeLeftovers() const
@@ -169,8 +178,14 @@ std::vector<std::byte> TextureCache::load(const Texture &texture,
                                           std::span<const std::byte> source, const Decode &decode,
                                           std::string &error) const
 {
+    std::vector<std::byte> file;
+    if (!m_installed.empty()) {
+        file = readFile(m_installed / filePlace(texture));
+        if (isCurrent(file, source))
+            return file;
+    }
     const std::filesystem::path path = filePath(texture);
-    std::vector<std::byte> file = readFile(path);
+    file = readFile(path);
     if (isCurrent(file, source))
         return file;
 

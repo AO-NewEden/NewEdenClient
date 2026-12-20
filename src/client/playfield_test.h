@@ -16,6 +16,9 @@ namespace neweden {
 // The test scene. It draws the playfield chosen on the command line, after "--":
 //
 //   --game=<the game's folder> --playfield=<id> --view=<x>,<height>,<z>,<turn>,<tilt>
+//   --textures=<a folder filled by neweden-textures>
+//
+// Without --textures, it looks for a folder "textures" next to the program.
 //
 // The view is where the camera starts, in the game's coordinates. Turn is in degrees clockwise from
 // north, and tilt in degrees above the horizon.

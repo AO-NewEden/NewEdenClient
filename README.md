@@ -86,14 +86,17 @@ takes longer, because its textures are converted for the graphics card. They are
 deleted at any time.
 
 `neweden-textures` converts all of the game's ground and object textures at once, for the installer.
-The result takes about 1.5 GB. It can be stopped with Ctrl+C, and carries on when started again. The
-client doesn't read this folder yet:
+The result takes about 1.5 GB. It can be stopped with Ctrl+C, and carries on when started again. Later
+runs only convert what is new, changed or damaged:
 
 ```sh
 cmake --preset linux-release -B ../build/linux-release
 cmake --build ../build/linux-release --target neweden-textures
 ../build/linux-release/tools/textures/neweden-textures <game folder> <target folder>
 ```
+
+The client uses a folder `textures` next to its program, or the one given with
+`--textures=<target folder>`. Textures that are missing there are converted when they are needed.
 
 `rdbinfo` lists what an
 installation's database contains. `--verify` also reads every record, and `--playfields` lists the

@@ -92,11 +92,14 @@ void PlayfieldTest::showEnd(const godot::String &error)
 godot::String PlayfieldTest::start()
 {
     godot::String folder;
+    godot::String installed;
     m_playfield = NewlandDesert;
     for (const godot::String &argument : godot::OS::get_singleton()->get_cmdline_user_args()) {
         const godot::String value = argument.get_slice("=", 1);
         if (argument.begins_with("--game=")) {
             folder = argument.trim_prefix("--game=");
+        } else if (argument.begins_with("--textures=")) {
+            installed = argument.trim_prefix("--textures=");
         } else if (argument.begins_with("--playfield=") && value.is_valid_int()) {
             m_playfield = value.to_int();
         } else if (argument.begins_with("--view=") && value.split_floats(",").size() == 5) {
@@ -127,8 +130,11 @@ godot::String PlayfieldTest::start()
     m_ground = std::move(*ground);
     m_water = std::move(*water);
 
-    TextureCache textures(toPath(
-            godot::OS::get_singleton()->get_cache_dir().path_join("NewEdenClient/textures")));
+    const auto *system = godot::OS::get_singleton();
+    if (installed.is_empty())
+        installed = system->get_executable_path().get_base_dir().path_join("textures");
+    TextureCache textures(toPath(system->get_cache_dir().path_join("NewEdenClient/textures")),
+                          toPath(installed));
     textures.removeLeftovers();
     m_tiles = std::make_unique<GroundTiles>(database, std::move(textures), m_ground.tileTextures);
     return {};
@@ -146,10 +152,10 @@ godot::String PlayfieldTest::finish()
 
     std::string error;
     const float cellSize = m_ground.cellSize;
-    const auto tiles = m_tiles->texture(error);
-    if (tiles.is_null() || !sea->load(findSea(m_ground, m_water), cellSize, error)
+    const auto textures = m_tiles->textures(error);
+    if (!textures || !sea->load(findSea(m_ground, m_water), cellSize, error)
         || !liquids->load(m_water, sea->map(), cellSize, error)
-        || !terrain->load(std::move(m_ground), tiles, error))
+        || !terrain->load(std::move(m_ground), *textures, error))
         return godot::vformat("Can't draw playfield %d: %s", m_playfield, text(error));
 
     if (m_view.is_empty()) {

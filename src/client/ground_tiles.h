@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -17,7 +18,23 @@ namespace neweden {
 
 class ResourceDatabase;
 
-// Loads a playfield's ground textures in the background, converting those that aren't in the cache.
+// A playfield's ground textures, ready to draw. All layers of a texture array have to have the same
+// size, so there is one array for each size.
+struct GroundTextures
+{
+    static constexpr std::size_t MaxArrays = 4; // as in ground.gdshader
+
+    struct Place
+    {
+        std::uint8_t array = 0;
+        std::uint16_t layer = 0;
+    };
+
+    std::vector<godot::Ref<godot::Texture2DArray>> arrays;
+    std::vector<Place> places; // of each tile
+};
+
+// Loads a playfield's ground textures in the background, converting those that aren't ready yet.
 class GroundTiles
 {
 public:
@@ -29,9 +46,9 @@ public:
     std::size_t done() const { return m_work.done(); }
     bool isFinished() const { return m_work.isFinished(); }
 
-    // One layer for each id. Only once it's finished, and on the main thread. Tiles that can't be
-    // used are pink. Returns null and sets error if none can.
-    godot::Ref<godot::Texture2DArray> texture(std::string &error) const;
+    // With a place for each id. Only once it's finished, and on the main thread. Tiles that can't be
+    // used are pink. Returns nothing and sets error if none can.
+    std::optional<GroundTextures> textures(std::string &error) const;
 
 private:
     struct Tile

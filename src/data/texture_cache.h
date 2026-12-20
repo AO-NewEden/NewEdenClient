@@ -35,7 +35,9 @@ public:
     // Unpacks the source, for example a PNG file. Returns nothing and sets error if it can't.
     using Decode = std::function<std::optional<TextureImage>(std::string &error)>;
 
-    explicit TextureCache(std::filesystem::path folder);
+    // Installed is a folder that neweden-textures has filled. Textures in it are used first, and
+    // nothing in it is ever changed.
+    explicit TextureCache(std::filesystem::path folder, std::filesystem::path installed = {});
 
     // Returns the contents of a DDS file, converting the texture first if needed. Source is what
     // decode will unpack: if it changes, the texture is converted again.
@@ -53,6 +55,7 @@ public:
 
 private:
     std::filesystem::path m_folder;
+    std::filesystem::path m_installed; // empty if there is none
 };
 
 } // namespace neweden

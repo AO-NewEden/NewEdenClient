@@ -172,6 +172,44 @@ TEST_CASE("Textures work even if they can't be saved")
     CHECK(test.fileCount() == 0);
 }
 
+TEST_CASE("Installed textures are used first and never changed")
+{
+    TestCache installed("cache-installed");
+    const auto expected = installed.load();
+    const auto path = installed.cache.filePath(installed.texture);
+
+    TestCache test("cache-own");
+    test.cache = TextureCache(test.folder, installed.folder);
+    CHECK(test.load() == expected);
+    CHECK(test.conversions == 0);
+    CHECK_FALSE(std::filesystem::exists(test.folder));
+
+    // Damaged or outdated ones are converted into the cache instead.
+    SECTION("damaged")
+    {
+        replaceByte(path, 200);
+    }
+    SECTION("outdated")
+    {
+        test.source[0] = std::byte(200);
+    }
+    SECTION("missing")
+    {
+        std::filesystem::remove(path);
+    }
+    const bool existed = std::filesystem::exists(path);
+    const auto time = existed ? std::filesystem::last_write_time(path)
+                              : std::filesystem::file_time_type();
+    const auto converted = test.load();
+    CHECK_FALSE(converted.empty());
+    CHECK(test.load() == converted);
+    CHECK(test.conversions == 1);
+    CHECK(test.fileCount() == 1);
+    CHECK(std::filesystem::exists(path) == existed);
+    if (existed)
+        CHECK(std::filesystem::last_write_time(path) == time);
+}
+
 TEST_CASE("Only old unfinished files are deleted")
 {
     TestCache test("cache-leftovers");

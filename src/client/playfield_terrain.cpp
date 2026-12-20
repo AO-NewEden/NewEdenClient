@@ -24,12 +24,12 @@ void PlayfieldTerrain::_bind_methods()
 {
 }
 
-bool PlayfieldTerrain::load(PlayfieldGround ground, const godot::Ref<godot::Texture2DArray> &tiles,
+bool PlayfieldTerrain::load(PlayfieldGround ground, const GroundTextures &textures,
                             std::string &error)
 {
     m_ground = std::move(ground);
 
-    const auto material = createMaterial(tiles);
+    const auto material = createMaterial(textures);
     if (material.is_null()) {
         error = "the ground shader is missing";
         return false;
@@ -83,7 +83,7 @@ godot::Vector3 PlayfieldTerrain::normalAt(std::uint32_t column, std::uint32_t ro
 }
 
 godot::Ref<godot::Material> PlayfieldTerrain::createMaterial(
-        const godot::Ref<godot::Texture2DArray> &tiles) const
+        const GroundTextures &textures) const
 {
     const godot::Ref<godot::Shader> shader =
             godot::ResourceLoader::get_singleton()->load("res://ground.gdshader");
@@ -91,21 +91,28 @@ godot::Ref<godot::Material> PlayfieldTerrain::createMaterial(
         return {};
 
     godot::PackedByteArray bytes;
-    bytes.resize(std::int64_t(m_ground.tiles.size() * 2));
+    bytes.resize(std::int64_t(m_ground.tiles.size() * 4));
     std::uint8_t *target = bytes.ptrw();
     for (const std::uint16_t tile : m_ground.tiles) {
-        *target++ = std::uint8_t(tile);
-        *target++ = std::uint8_t(tile >> 8);
+        const auto place = textures.places[tile & PlayfieldGround::TileMask];
+        *target++ = std::uint8_t(place.layer);
+        *target++ = std::uint8_t(place.layer >> 8);
+        *target++ = place.array;
+        *target++ = std::uint8_t(tile >> PlayfieldGround::TurnShift);
     }
     const auto cells = godot::Image::create_from_data(
             std::int32_t(m_ground.gridWidth - 1), std::int32_t(m_ground.gridHeight - 1), false,
-            godot::Image::FORMAT_RG8, bytes);
+            godot::Image::FORMAT_RGBA8, bytes);
+
+    godot::Array arrays;
+    for (std::size_t i = 0; i < GroundTextures::MaxArrays; ++i)
+        arrays.push_back(textures.arrays[i < textures.arrays.size() ? i : 0]); // all must be set
 
     godot::Ref<godot::ShaderMaterial> material;
     material.instantiate();
     material->set_shader(shader);
     material->set_shader_parameter("cells", godot::ImageTexture::create_from_image(cells));
-    material->set_shader_parameter("tile_images", tiles);
+    material->set_shader_parameter("tile_images", arrays);
     return material;
 }
 

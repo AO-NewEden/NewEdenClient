@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
+#include "ground_tiles.h"
 #include "playfield_ground.h"
 
 #include <godot_cpp/classes/material.hpp>
 #include <godot_cpp/classes/mesh.hpp>
 #include <godot_cpp/classes/node3d.hpp>
-#include <godot_cpp/classes/texture2d_array.hpp>
 
 #include <cstdint>
 #include <string>
@@ -22,10 +22,9 @@ class PlayfieldTerrain : public godot::Node3D
     GDCLASS(PlayfieldTerrain, godot::Node3D)
 
 public:
-    // Replaces the ground. Tiles has a layer for each of its tileTextures, from GroundTiles. Returns
-    // false and sets error if it can't be drawn.
-    bool load(PlayfieldGround ground, const godot::Ref<godot::Texture2DArray> &tiles,
-              std::string &error);
+    // Replaces the ground. Textures has a place for each of its tileTextures. Returns false and sets
+    // error if it can't be drawn.
+    bool load(PlayfieldGround ground, const GroundTextures &textures, std::string &error);
 
     // The middle of the playfield, on the ground.
     godot::Vector3 middle() const;
@@ -36,7 +35,7 @@ protected:
 private:
     float heightAt(std::uint32_t column, std::uint32_t row) const;
     godot::Vector3 normalAt(std::uint32_t column, std::uint32_t row) const;
-    godot::Ref<godot::Material> createMaterial(const godot::Ref<godot::Texture2DArray> &tiles) const;
+    godot::Ref<godot::Material> createMaterial(const GroundTextures &textures) const;
     godot::Ref<godot::Mesh> createChunk(std::uint32_t firstColumn, std::uint32_t firstRow) const;
 
     PlayfieldGround m_ground;

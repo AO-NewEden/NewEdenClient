@@ -2,7 +2,7 @@
 #include "ground_tiles.h"
 
 #include "dds_file.h"
-#include "image_file.h"
+#include "original_texture.h"
 #include "playfield_ground.h"
 #include "resource_database.h"
 
@@ -10,8 +10,9 @@
 #include <godot_cpp/classes/rendering_server.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 
+#include <algorithm>
 #include <cstring>
-#include <optional>
+#include <limits>
 #include <span>
 #include <utility>
 
@@ -19,62 +20,28 @@ namespace neweden {
 
 namespace {
 
-// Every tile in a texture array has to have the same size. The original's all have this one, apart
-// from a few smaller ones.
-constexpr std::uint32_t TileSide = 256; // in pixels
-
-godot::PackedByteArray toGodot(std::span<const std::byte> bytes)
-{
-    godot::PackedByteArray result;
-    result.resize(std::int64_t(bytes.size()));
-    std::memcpy(result.ptrw(), bytes.data(), bytes.size());
-    return result;
-}
-
-std::optional<TextureImage> unpackTile(std::span<const std::byte> file, std::string &error)
-{
-    auto tile = readImage(file, error);
-    if (!tile)
-        return {};
-    for (std::size_t i = 3; i < tile->pixels.size(); i += 4)
-        tile->pixels[i] = std::byte(255); // the ground is never transparent
-    if (tile->width == TileSide && tile->height == TileSide)
-        return tile;
-
-    const auto image = godot::Image::create_from_data(
-            std::int32_t(tile->width), std::int32_t(tile->height), false,
-            godot::Image::FORMAT_RGBA8, toGodot(tile->pixels));
-    image->resize(TileSide, TileSide, godot::Image::INTERPOLATE_CUBIC);
-    const godot::PackedByteArray pixels = image->get_data();
-    tile = TextureImage{TileSide, TileSide, std::vector<std::byte>(std::size_t(pixels.size()))};
-    std::memcpy(tile->pixels.data(), pixels.ptr(), tile->pixels.size());
-    return tile;
-}
+using ImageRef = godot::Ref<godot::Image>;
 
 // Null if Godot can't read it.
-godot::Ref<godot::Image> openDds(std::span<const std::byte> file)
+ImageRef openDds(std::span<const std::byte> file)
 {
-    godot::Ref<godot::Image> image;
+    godot::PackedByteArray bytes;
+    bytes.resize(std::int64_t(file.size()));
+    std::memcpy(bytes.ptrw(), file.data(), file.size());
+    ImageRef image;
     image.instantiate();
-    if (image->load_dds_from_buffer(toGodot(file)) != godot::OK)
+    if (image->load_dds_from_buffer(bytes) != godot::OK)
         return {};
     return image;
 }
 
 // Returns null and sets error if the tile can't be used. If it only can't be kept in the cache,
 // error is set too. Called from several threads at once.
-godot::Ref<godot::Image> loadTile(const ResourceDatabase &database, const TextureCache &cache,
-                                  std::uint32_t id, std::string &error)
+ImageRef loadTile(const ResourceDatabase &database, const TextureCache &cache, std::uint32_t id,
+                  std::string &error)
 {
-    const auto record = database.read(RecordType::GroundTexture, id, error);
-    if (!record)
-        return {};
-    const auto source = findGroundImage(*record, error);
-    if (!source)
-        return {};
-
-    const auto decode = [&source](std::string &reason) { return unpackTile(*source, reason); };
-    const auto file = cache.load({RecordType::GroundTexture, id}, *source, decode, error);
+    const auto file =
+            loadOriginalTexture(database, cache, RecordType::GroundTexture, id, error);
     if (file.empty())
         return {};
     const auto image = openDds(file);
@@ -84,14 +51,34 @@ godot::Ref<godot::Image> loadTile(const ResourceDatabase &database, const Textur
 }
 
 // Stands in for tiles that can't be used. Easy to spot.
-godot::Ref<godot::Image> createPinkTile()
+ImageRef createPinkTile(godot::Vector2i size)
 {
-    TextureImage tile{TileSide, TileSide, {}};
-    for (std::uint32_t i = 0; i < TileSide * TileSide; ++i) {
+    TextureImage tile{std::uint32_t(size.x), std::uint32_t(size.y), {}};
+    for (std::int64_t i = 0; i < std::int64_t(size.x) * size.y; ++i) {
         for (const int value : {255, 0, 255, 255})
             tile.pixels.push_back(std::byte(value));
     }
     return openDds(makeDds(makeMipmaps(tile, TextureUse::Color), TextureUse::Color));
+}
+
+bool fitTogether(const ImageRef &a, const ImageRef &b)
+{
+    return a->get_size() == b->get_size() && a->get_format() == b->get_format()
+            && a->get_mipmap_count() == b->get_mipmap_count();
+}
+
+std::size_t mostLayers()
+{
+    std::size_t most = std::numeric_limits<std::uint16_t>::max();
+    if (auto *device = godot::RenderingServer::get_singleton()->get_rendering_device())
+        most = std::min(most, std::size_t(device->limit_get(
+                                      godot::RenderingDevice::LIMIT_MAX_TEXTURE_ARRAY_LAYERS)));
+    return most;
+}
+
+void warn(const godot::String &text, const std::string &reason)
+{
+    godot::UtilityFunctions::push_warning(text + godot::String::utf8(reason.c_str()));
 }
 
 } // namespace
@@ -108,50 +95,74 @@ GroundTiles::GroundTiles(std::shared_ptr<const ResourceDatabase> database, Textu
 {
 }
 
-godot::Ref<godot::Texture2DArray> GroundTiles::texture(std::string &error) const
+std::optional<GroundTextures> GroundTiles::textures(std::string &error) const
 {
-    auto *device = godot::RenderingServer::get_singleton()->get_rendering_device();
-    if (device && m_tiles.size() > device->limit_get(
-                          godot::RenderingDevice::LIMIT_MAX_TEXTURE_ARRAY_LAYERS)) {
-        error = "the graphics card can't hold this many ground tiles";
-        return {};
-    }
-
-    godot::TypedArray<godot::Ref<godot::Image>> layers;
-    std::size_t unusable = 0;
     std::string notKept; // why, for the last tile that couldn't be
-    godot::Ref<godot::Image> pink;
+    std::vector<std::vector<ImageRef>> groups; // the layers of each array
+    std::vector<std::size_t> unusable;
+    GroundTextures result;
+    result.places.resize(m_tiles.size());
+
+    const auto place = [&](std::size_t i, const ImageRef &image) {
+        auto group = std::ranges::find_if(groups, [&image](const std::vector<ImageRef> &layers) {
+            return fitTogether(layers.front(), image);
+        });
+        if (group == groups.end()) {
+            if (groups.size() == GroundTextures::MaxArrays)
+                return false;
+            group = groups.emplace(groups.end());
+        }
+        result.places[i] = {std::uint8_t(group - groups.begin()), std::uint16_t(group->size())};
+        group->push_back(image);
+        return true;
+    };
+
     for (std::size_t i = 0; i < m_tiles.size(); ++i) {
         const Tile &tile = m_tiles[i];
+        const godot::String name = godot::vformat("Ground texture %d can't be used: ", m_ids[i]);
         if (tile.image.is_null()) {
-            godot::UtilityFunctions::push_warning(
-                    godot::vformat("Ground texture %d can't be used: %s", m_ids[i],
-                                   godot::String::utf8(tile.problem.c_str())));
-            ++unusable;
-            if (pink.is_null())
-                pink = createPinkTile();
+            warn(name, tile.problem);
+            unusable.push_back(i);
+        } else if (!place(i, tile.image)) {
+            warn(name, "the playfield's tiles have too many different sizes");
+            unusable.push_back(i);
         } else if (!tile.problem.empty()) {
             notKept = tile.problem;
         }
-        layers.push_back(tile.image.is_null() ? pink : tile.image);
     }
-    if (unusable == m_tiles.size()) {
+    if (groups.empty()) {
         error = "none of its ground textures can be used";
-        return {};
+        return std::nullopt;
+    }
+    if (!unusable.empty()) {
+        const ImageRef pink = createPinkTile(groups.front().front()->get_size());
+        for (const std::size_t i : unusable) {
+            result.places[i] = {0, std::uint16_t(groups.front().size())};
+            groups.front().push_back(pink);
+        }
     }
     // Once is enough: a full disk affects every tile.
     if (!notKept.empty())
-        godot::UtilityFunctions::push_warning(
-                godot::vformat("Converted ground textures can't be kept, so they will be converted "
-                               "again next time: %s", godot::String::utf8(notKept.c_str())));
+        warn("Converted ground textures can't be kept, so they will be converted again next time: ",
+             notKept);
 
-    godot::Ref<godot::Texture2DArray> texture;
-    texture.instantiate();
-    if (texture->create_from_images(layers) != godot::OK) {
-        error = "the graphics card refused the ground textures";
-        return {};
+    for (const std::vector<ImageRef> &images : groups) {
+        if (images.size() > mostLayers()) {
+            error = "the graphics card can't hold this many ground tiles";
+            return std::nullopt;
+        }
+        godot::TypedArray<ImageRef> layers;
+        for (const ImageRef &image : images)
+            layers.push_back(image);
+        godot::Ref<godot::Texture2DArray> array;
+        array.instantiate();
+        if (array->create_from_images(layers) != godot::OK) {
+            error = "the graphics card refused the ground textures";
+            return std::nullopt;
+        }
+        result.arrays.push_back(array);
     }
-    return texture;
+    return result;
 }
 
 } // namespace neweden
