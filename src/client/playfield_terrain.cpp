@@ -54,16 +54,10 @@ void PlayfieldTerrain::_bind_methods()
 {
 }
 
-bool PlayfieldTerrain::load(const ResourceDatabase &database, std::uint32_t playfield,
+bool PlayfieldTerrain::load(const ResourceDatabase &database, PlayfieldGround ground,
                             std::string &error)
 {
-    const auto record = database.read(RecordType::Ground, playfield, error);
-    if (!record)
-        return false;
-    auto ground = readPlayfieldGround(*record, error);
-    if (!ground)
-        return false;
-    m_ground = std::move(*ground);
+    m_ground = std::move(ground);
 
     const auto tiles = loadTiles(database, error);
     if (tiles.is_null())

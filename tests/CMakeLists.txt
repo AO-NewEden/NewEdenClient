@@ -6,6 +6,7 @@ add_executable(neweden-data-tests
     playfield_ground_test.cpp
     playfield_water_test.cpp
     resource_database_test.cpp
+    sea_map_test.cpp
 )
 target_compile_options(neweden-data-tests PRIVATE -Wall -Wextra)
 target_compile_definitions(neweden-data-tests PRIVATE

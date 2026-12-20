@@ -25,7 +25,7 @@ class PlayfieldTerrain : public godot::Node3D
 
 public:
     // Replaces the ground. Returns false and sets error if it can't be drawn.
-    bool load(const ResourceDatabase &database, std::uint32_t playfield, std::string &error);
+    bool load(const ResourceDatabase &database, PlayfieldGround ground, std::string &error);
 
     // The middle of the playfield, on the ground.
     godot::Vector3 middle() const;

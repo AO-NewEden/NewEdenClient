@@ -2,8 +2,8 @@
 
 ## Modern Anarchy Online
 
-`src/data/playfield_water.cpp`, `src/client/liquid_surface.cpp` and `game/liquid.gdshader` follow the
-playfield reader, liquid colours and water shading of
+`src/data/playfield_water.cpp`, `src/client/liquid_surface.cpp`, `game/liquid.gdshader` and
+`game/water.gdshaderinc` follow the playfield reader, liquid colours and water shading of
 [Modern Anarchy Online](https://github.com/dracul89/modern-anarchy-online).
 
 ```text

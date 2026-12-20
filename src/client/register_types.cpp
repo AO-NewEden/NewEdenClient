@@ -5,6 +5,7 @@
 #include "liquid_surface.h"
 #include "playfield_terrain.h"
 #include "playfield_test.h"
+#include "sea_surface.h"
 #include "startup_label.h"
 
 #include <gdextension_interface.h>
@@ -20,6 +21,7 @@ void initialize_neweden(godot::ModuleInitializationLevel level)
     GDREGISTER_RUNTIME_CLASS(neweden::LiquidSurface);
     GDREGISTER_RUNTIME_CLASS(neweden::PlayfieldTerrain);
     GDREGISTER_RUNTIME_CLASS(neweden::PlayfieldTest);
+    GDREGISTER_RUNTIME_CLASS(neweden::SeaSurface);
     GDREGISTER_RUNTIME_CLASS(neweden::StartupLabel);
 }
 

@@ -3,8 +3,8 @@
 [sub_resource type="ProceduralSkyMaterial" id="sky_material"]
 sky_top_color = Color(0.22, 0.4, 0.68, 1)
 sky_horizon_color = Color(0.72, 0.74, 0.74, 1)
-ground_bottom_color = Color(0.35, 0.3, 0.24, 1)
-ground_horizon_color = Color(0.72, 0.74, 0.74, 1)
+ground_bottom_color = Color(0.3, 0.36, 0.42, 1)
+ground_horizon_color = Color(0.66, 0.7, 0.72, 1)
 
 [sub_resource type="Sky" id="sky"]
 sky_material = SubResource("sky_material")
@@ -31,6 +31,8 @@ directional_shadow_max_distance = 600.0
 [node name="Terrain" type="PlayfieldTerrain" parent="."]
 
 [node name="Liquids" type="LiquidSurface" parent="."]
+
+[node name="Sea" type="SeaSurface" parent="."]
 
 [node name="Interface" type="CanvasLayer" parent="."]
 

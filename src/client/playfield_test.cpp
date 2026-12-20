@@ -4,6 +4,8 @@
 #include "liquid_surface.h"
 #include "playfield_terrain.h"
 #include "resource_database.h"
+#include "sea_map.h"
+#include "sea_surface.h"
 
 #include <godot_cpp/classes/camera3d.hpp>
 #include <godot_cpp/classes/label.hpp>
@@ -13,6 +15,7 @@
 
 #include <filesystem>
 #include <string>
+#include <utility>
 
 namespace neweden {
 
@@ -47,12 +50,15 @@ godot::String PlayfieldTest::load()
 {
     godot::String folder;
     std::int64_t playfield = NewlandDesert;
+    godot::PackedFloat64Array view;
     for (const godot::String &argument : godot::OS::get_singleton()->get_cmdline_user_args()) {
         const godot::String value = argument.get_slice("=", 1);
         if (argument.begins_with("--game=")) {
             folder = argument.trim_prefix("--game=");
         } else if (argument.begins_with("--playfield=") && value.is_valid_int()) {
             playfield = value.to_int();
+        } else if (argument.begins_with("--view=") && value.split_floats(",").size() == 5) {
+            view = value.split_floats(",");
         } else {
             return godot::vformat("Unknown option: %s", argument);
         }
@@ -62,8 +68,9 @@ godot::String PlayfieldTest::load()
 
     auto *terrain = get_node<PlayfieldTerrain>("Terrain");
     auto *liquids = get_node<LiquidSurface>("Liquids");
+    auto *sea = get_node<SeaSurface>("Sea");
     auto *camera = get_node<godot::Camera3D>("Camera");
-    if (!terrain || !liquids || !camera)
+    if (!terrain || !liquids || !sea || !camera)
         return "The test scene is incomplete";
 
     const std::uint64_t start = godot::Time::get_singleton()->get_ticks_msec();
@@ -74,12 +81,29 @@ godot::String PlayfieldTest::load()
     const auto database = ResourceDatabase::open(path, error);
     if (!database)
         return godot::vformat("Can't read the game's database: %s", text(error));
-    if (playfield < 0 || playfield > UINT32_MAX
-        || !terrain->load(*database, std::uint32_t(playfield), error)
-        || !liquids->load(*database, std::uint32_t(playfield), error))
+    if (playfield < 0 || playfield > UINT32_MAX)
+        return godot::vformat("There is no playfield %d", playfield);
+
+    const auto id = std::uint32_t(playfield);
+    const auto groundRecord = database->read(RecordType::Ground, id, error);
+    auto ground = groundRecord ? readPlayfieldGround(*groundRecord, error) : std::nullopt;
+    const auto record = ground ? database->read(RecordType::Playfield, id, error) : std::nullopt;
+    const auto water = record ? readPlayfieldWater(*record, error) : std::nullopt;
+    if (!water)
+        return godot::vformat("Can't read playfield %d: %s", playfield, text(error));
+
+    const float cellSize = ground->cellSize;
+    if (!sea->load(findSea(*ground, *water), cellSize, error)
+        || !liquids->load(*water, sea->map(), cellSize, error)
+        || !terrain->load(*database, std::move(*ground), error))
         return godot::vformat("Can't draw playfield %d: %s", playfield, text(error));
 
-    camera->set_position(terrain->middle() + godot::Vector3(0, StartHeight, 0));
+    if (view.is_empty()) {
+        camera->set_position(terrain->middle() + godot::Vector3(0, StartHeight, 0));
+    } else {
+        camera->set_position(godot::Vector3(float(view[0]), float(view[1]), float(-view[2])));
+        camera->set_rotation_degrees(godot::Vector3(float(view[4]), float(-view[3]), 0));
+    }
     godot::UtilityFunctions::print(
             godot::vformat("Playfield %d loaded in %d ms", playfield,
                            godot::Time::get_singleton()->get_ticks_msec() - start));

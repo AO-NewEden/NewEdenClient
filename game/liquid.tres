@@ -1,18 +1,8 @@
-[gd_resource type="ShaderMaterial" load_steps=4 format=3]
+[gd_resource type="ShaderMaterial" load_steps=3 format=3]
 
 [ext_resource type="Shader" path="res://liquid.gdshader" id="shader"]
-
-[sub_resource type="FastNoiseLite" id="noise"]
-noise_type = 0
-frequency = 0.02
-fractal_octaves = 4
-
-[sub_resource type="NoiseTexture2D" id="waves"]
-seamless = true
-as_normal_map = true
-bump_strength = 6.0
-noise = SubResource("noise")
+[ext_resource type="Texture2D" path="res://ripples.tres" id="ripples"]
 
 [resource]
 shader = ExtResource("shader")
-shader_parameter/waves = SubResource("waves")
+shader_parameter/ripples = ExtResource("ripples")

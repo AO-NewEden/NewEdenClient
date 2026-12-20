@@ -1,13 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "liquid_surface.h"
 
-#include "playfield_ground.h"
-#include "playfield_water.h"
-#include "resource_database.h"
-
 #include <godot_cpp/classes/array_mesh.hpp>
-#include <godot_cpp/classes/material.hpp>
 #include <godot_cpp/classes/resource_loader.hpp>
+#include <godot_cpp/classes/shader_material.hpp>
 
 #include <optional>
 
@@ -51,22 +47,17 @@ void LiquidSurface::_bind_methods()
 {
 }
 
-bool LiquidSurface::load(const ResourceDatabase &database, std::uint32_t playfield,
+bool LiquidSurface::load(std::span<const WaterTriangle> water,
+                         const godot::Ref<godot::Texture2D> &seaMap, float cellSize,
                          std::string &error)
 {
     set_mesh({});
-    const auto record = database.read(RecordType::Playfield, playfield, error);
-    if (!record)
-        return false;
-    const auto water = readPlayfieldWater(*record, error);
-    if (!water)
-        return false;
 
     godot::PackedVector3Array positions;
     godot::PackedVector3Array normals;
     godot::PackedColorArray colours;
     godot::PackedVector2Array looks;
-    for (const WaterTriangle &triangle : *water) {
+    for (const WaterTriangle &triangle : water) {
         const auto colour = liquidColour(triangle.type);
         if (!colour)
             continue;
@@ -87,22 +78,27 @@ bool LiquidSurface::load(const ResourceDatabase &database, std::uint32_t playfie
             normal = godot::Vector3(0, 1, 0);
 
         const float glow = (triangle.type & ~1u) == FirstLava ? 1 : 0;
+        const float maybeSea = triangle.type == 0 ? 1 : 0;
         for (const godot::Vector3 &corner : corners) {
             positions.push_back(corner);
             normals.push_back(normal);
             colours.push_back(*colour);
-            looks.push_back({glow, 0});
+            looks.push_back({glow, maybeSea});
         }
     }
     if (positions.is_empty())
         return true;
 
-    const godot::Ref<godot::Material> material =
+    const godot::Ref<godot::ShaderMaterial> original =
             godot::ResourceLoader::get_singleton()->load("res://liquid.tres");
-    if (material.is_null()) {
+    if (original.is_null()) {
         error = "the liquid material is missing";
         return false;
     }
+    const godot::Ref<godot::ShaderMaterial> material = original->duplicate();
+    material->set_shader_parameter("has_sea", seaMap.is_valid());
+    material->set_shader_parameter("sea_map", seaMap);
+    material->set_shader_parameter("cell_size", cellSize);
 
     godot::Array arrays;
     arrays.resize(godot::Mesh::ARRAY_MAX);

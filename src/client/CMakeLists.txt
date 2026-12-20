@@ -10,6 +10,8 @@ add_library(neweden SHARED
     playfield_test.h
     register_types.cpp
     register_types.h
+    sea_surface.cpp
+    sea_surface.h
     startup_label.cpp
     startup_label.h
 )

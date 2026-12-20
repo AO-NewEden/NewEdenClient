@@ -3,6 +3,7 @@
 #include "playfield_ground.h"
 #include "playfield_water.h"
 #include "resource_database.h"
+#include "sea_map.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -81,6 +82,8 @@ std::size_t listPlayfields(const ResourceDatabase &database)
                   << " to " << highest << "\t" << ground->tileTextures.size() << " tiles";
         for (const auto &[type, triangles] : liquids)
             std::cout << "\tliquid " << type << ": " << triangles << " triangles";
+        if (!neweden::findSea(*ground, *water).points.empty())
+            std::cout << "\tsea";
         std::cout << '\n';
         ++readable;
     }

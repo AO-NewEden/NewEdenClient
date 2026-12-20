@@ -8,6 +8,8 @@ add_library(neweden-data STATIC
     playfield_water.h
     resource_database.cpp
     resource_database.h
+    sea_map.cpp
+    sea_map.h
 )
 
 target_compile_features(neweden-data PUBLIC cxx_std_20)
