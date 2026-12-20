@@ -32,6 +32,10 @@ void vertex()
 	vec3 middle = start + vec3(seaward.x, 0.0, seaward.y) * mix(-0.5, 2.0, INSTANCE_CUSTOM.w) * age
 			+ vec3(0.0, up * age - 4.905 * age * age, 0.0);
 	float size = visible ? force * mix(0.7, 2.6, part) : 0.0;
+
+	// A puff never goes through a static above it, such as a dock's deck: it shrinks below it.
+	float ceiling = sea_at(middle.xz).r + room_at(middle.xz);
+	size = clamp(ceiling - middle.y, 0.0, size);
 	vec2 corner = UV * 2.0 - 1.0;
 	VERTEX = middle + (INV_VIEW_MATRIX[0].xyz * corner.x - INV_VIEW_MATRIX[1].xyz * corner.y) * size;
 	NORMAL = vec3(0.0, 1.0, 0.0);
