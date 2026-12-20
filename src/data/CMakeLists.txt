@@ -4,6 +4,8 @@ add_library(neweden-data STATIC
     little_endian.h
     playfield_ground.cpp
     playfield_ground.h
+    playfield_water.cpp
+    playfield_water.h
     resource_database.cpp
     resource_database.h
 )

@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Lists what a game installation's resource database contains, and can check every record.
 #include "playfield_ground.h"
+#include "playfield_water.h"
 #include "resource_database.h"
 
 #include <algorithm>
 #include <cstdint>
 #include <iostream>
+#include <map>
 #include <string>
 #include <string_view>
 
@@ -39,7 +41,8 @@ std::size_t verifyRecords(const ResourceDatabase &database)
     return damaged;
 }
 
-// Lists every playfield with ground: its id, name, size and heights. Returns how many are damaged.
+// Lists every playfield with ground: its id, name, size, heights and liquids. Returns how many are
+// damaged.
 std::size_t listPlayfields(const ResourceDatabase &database)
 {
     std::size_t readable = 0;
@@ -59,14 +62,26 @@ std::size_t listPlayfields(const ResourceDatabase &database)
             continue;
         }
 
-        std::string name = "(no name)";
-        if (const auto playfield = database.read(neweden::RecordType::Playfield, entry.id, error))
-            name = neweden::readPlayfieldName(*playfield, error).value_or(name);
+        const auto playfield = database.read(neweden::RecordType::Playfield, entry.id, error);
+        const auto name = playfield ? neweden::readPlayfieldName(*playfield, error) : std::nullopt;
+        const auto water = playfield ? neweden::readPlayfieldWater(*playfield, error) : std::nullopt;
+        if (!name || !water) {
+            std::cerr << entry.id << ": " << error << '\n';
+            ++damaged;
+            continue;
+        }
+
+        std::map<std::uint32_t, std::size_t> liquids;
+        for (const auto &triangle : *water)
+            ++liquids[triangle.type];
 
         const auto [lowest, highest] = std::ranges::minmax(ground->heights);
-        std::cout << entry.id << '\t' << name << '\t' << ground->cellsAcross * ground->cellSize
+        std::cout << entry.id << '\t' << *name << '\t' << ground->cellsAcross * ground->cellSize
                   << " x " << ground->cellsDown * ground->cellSize << " m\theights " << lowest
-                  << " to " << highest << "\t" << ground->tileTextures.size() << " tiles\n";
+                  << " to " << highest << "\t" << ground->tileTextures.size() << " tiles";
+        for (const auto &[type, triangles] : liquids)
+            std::cout << "\tliquid " << type << ": " << triangles << " triangles";
+        std::cout << '\n';
         ++readable;
     }
     std::cout << "Ground: " << readable << " readable, " << unknown << " in an unknown format, "

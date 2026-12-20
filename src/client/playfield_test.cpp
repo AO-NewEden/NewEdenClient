@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "playfield_test.h"
 
+#include "liquid_surface.h"
 #include "playfield_terrain.h"
 #include "resource_database.h"
 
@@ -60,8 +61,9 @@ godot::String PlayfieldTest::load()
         return "Start the client with: -- --game=<the folder of your Anarchy Online installation>";
 
     auto *terrain = get_node<PlayfieldTerrain>("Terrain");
+    auto *liquids = get_node<LiquidSurface>("Liquids");
     auto *camera = get_node<godot::Camera3D>("Camera");
-    if (!terrain || !camera)
+    if (!terrain || !liquids || !camera)
         return "The test scene is incomplete";
 
     const std::uint64_t start = godot::Time::get_singleton()->get_ticks_msec();
@@ -73,7 +75,8 @@ godot::String PlayfieldTest::load()
     if (!database)
         return godot::vformat("Can't read the game's database: %s", text(error));
     if (playfield < 0 || playfield > UINT32_MAX
-        || !terrain->load(*database, std::uint32_t(playfield), error))
+        || !terrain->load(*database, std::uint32_t(playfield), error)
+        || !liquids->load(*database, std::uint32_t(playfield), error))
         return godot::vformat("Can't draw playfield %d: %s", playfield, text(error));
 
     camera->set_position(terrain->middle() + godot::Vector3(0, StartHeight, 0));

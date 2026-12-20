@@ -4,6 +4,7 @@ include(Catch)
 
 add_executable(neweden-data-tests
     playfield_ground_test.cpp
+    playfield_water_test.cpp
     resource_database_test.cpp
 )
 target_compile_options(neweden-data-tests PRIVATE -Wall -Wextra)

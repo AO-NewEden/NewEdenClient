@@ -9,8 +9,8 @@ namespace neweden {
 //
 //   --game=<the game's folder> --playfield=<id>
 //
-// Its scene has to contain a PlayfieldTerrain "Terrain", a Camera3D "Camera" and a Label
-// "Interface/Message", which shows what went wrong.
+// Its scene has to contain a PlayfieldTerrain "Terrain", a LiquidSurface "Liquids", a Camera3D
+// "Camera" and a Label "Interface/Message", which shows what went wrong.
 class PlayfieldTest : public godot::Node3D
 {
     GDCLASS(PlayfieldTest, godot::Node3D)

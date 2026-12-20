@@ -30,6 +30,8 @@ directional_shadow_max_distance = 600.0
 
 [node name="Terrain" type="PlayfieldTerrain" parent="."]
 
+[node name="Liquids" type="LiquidSurface" parent="."]
+
 [node name="Interface" type="CanvasLayer" parent="."]
 
 [node name="StartupLabel" type="StartupLabel" parent="Interface"]

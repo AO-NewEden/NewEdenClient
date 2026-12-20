@@ -3,8 +3,8 @@
 An open source, cross-platform Anarchy Online client, written in C++ with the
 [Godot](https://godotengine.org) engine.
 
-The project is at its very beginning. It draws the ground of outdoor playfields, and has no game
-features yet.
+The project is at its very beginning. It draws the ground and water of outdoor playfields, and has no
+game features yet.
 
 ## Requirements
 
@@ -49,8 +49,8 @@ godot --headless --path game --import
 godot --path game -- --game=<game folder> --playfield=565
 ```
 
-This draws the ground of Newland Desert. Try 540 for Old Athen; `rdbinfo --playfields` lists the
-others. Buildings, plants and water are still missing.
+This draws Newland Desert. Try 540 for Old Athen or 4582 for ICC Shuttleport; `rdbinfo --playfields`
+lists the others. Buildings and plants are still missing.
 
 | Control | Action |
 | --- | --- |
@@ -75,7 +75,7 @@ This repository contains no Anarchy Online files, and none may be added to it.
 
 The client reads them from your own installation and never changes them. `rdbinfo` lists what an
 installation's database contains. `--verify` also reads every record, and `--playfields` lists the
-outdoor playfields with their size:
+outdoor playfields with their size and liquids:
 
 ```sh
 cmake --build ../build/linux-debug --target rdbinfo
