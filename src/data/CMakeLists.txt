@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-3.0-only
 # Game file reading. Must not depend on Godot.
 add_library(neweden-data STATIC
     little_endian.h

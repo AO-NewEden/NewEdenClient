@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-3.0-only
 // Uses small databases made here, never files from the game.
 #include "resource_database.h"
 

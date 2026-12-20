@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-3.0-only
 add_executable(rdbinfo main.cpp)
 target_compile_options(rdbinfo PRIVATE -Wall -Wextra)
 target_link_libraries(rdbinfo PRIVATE neweden-data)

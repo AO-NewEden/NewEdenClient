@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-3.0-only
 #include "startup_label.h"
 
 #include <godot_cpp/classes/engine.hpp>

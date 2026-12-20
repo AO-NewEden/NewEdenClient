@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-3.0-only
 // The ground format was worked out by the AO-VK project (see THIRD-PARTY-NOTICES.md).
 #include "playfield_ground.h"
 

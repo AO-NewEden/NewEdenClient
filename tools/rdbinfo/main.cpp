@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-3.0-only
 // Lists what a game installation's resource database contains, and can check every record.
 #include "playfield_ground.h"
 #include "resource_database.h"

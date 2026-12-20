@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-3.0-only
 // Uses small ground records made here, never files from the game.
 #include "playfield_ground.h"
 

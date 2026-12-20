@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-3.0-only
 add_library(neweden SHARED
     register_types.cpp
     register_types.h

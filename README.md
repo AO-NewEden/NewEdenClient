@@ -74,9 +74,13 @@ cmake --build ../build/linux-debug --target rdbinfo
 
 ## Licence
 
-[MIT](LICENSE). The libraries in `third_party` keep their own licences: MIT for `godot-cpp`, and the
-zlib licence for `zlib`. Work this project builds on is credited in
-[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+Copyright (c) 2026 Joseph Crowell.
+
+NewEdenClient is free software under the [GNU General Public License](LICENSE), version 3 only. If you
+share a changed version, you must share its source code too. It comes without any warranty.
+
+The libraries in `third_party` keep their own licences: MIT for `godot-cpp`, and the zlib licence for
+`zlib`. Work this project builds on is credited in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 NewEdenClient is an independent community project. It is not affiliated with or endorsed by Funcom
 Oslo AS. Anarchy Online is a trademark of its owner.
