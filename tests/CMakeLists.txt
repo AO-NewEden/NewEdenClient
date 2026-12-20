@@ -11,6 +11,7 @@ add_executable(neweden-data-tests
     playfield_water_test.cpp
     resource_database_test.cpp
     sea_map_test.cpp
+    texture_cache_test.cpp
     texture_compressor_test.cpp
 )
 target_compile_options(neweden-data-tests PRIVATE -Wall -Wextra)
