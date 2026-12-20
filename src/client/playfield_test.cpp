@@ -11,6 +11,7 @@
 #include <godot_cpp/classes/camera3d.hpp>
 #include <godot_cpp/classes/label.hpp>
 #include <godot_cpp/classes/os.hpp>
+#include <godot_cpp/classes/progress_bar.hpp>
 #include <godot_cpp/classes/time.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 
@@ -43,28 +44,63 @@ void PlayfieldTest::_bind_methods()
 
 void PlayfieldTest::_ready()
 {
-    const godot::String error = load();
-    if (error.is_empty())
-        return;
-    godot::UtilityFunctions::push_error(error);
-    if (auto *message = get_node<godot::Label>("Interface/Message"))
-        message->set_text(error);
+    const godot::String error = start();
+    if (m_tiles)
+        showProgress();
+    else
+        showEnd(error);
 }
 
-// Returns what went wrong, or nothing.
-godot::String PlayfieldTest::load()
+void PlayfieldTest::_process(double)
+{
+    if (!m_tiles)
+        return;
+    if (!m_tiles->isFinished()) {
+        showProgress();
+        return;
+    }
+    const godot::String error = finish();
+    m_tiles.reset();
+    showEnd(error);
+}
+
+void PlayfieldTest::showProgress()
+{
+    const auto done = std::int64_t(m_tiles->done());
+    const auto count = std::int64_t(m_tiles->count());
+    if (auto *message = get_node<godot::Label>("Interface/Message"))
+        message->set_text(godot::vformat("Preparing ground textures: %d of %d", done, count));
+    if (auto *progress = get_node<godot::ProgressBar>("Interface/Progress")) {
+        progress->set_max(double(count));
+        progress->set_value(double(done));
+        progress->show();
+    }
+}
+
+void PlayfieldTest::showEnd(const godot::String &error)
+{
+    if (!error.is_empty())
+        godot::UtilityFunctions::push_error(error);
+    if (auto *message = get_node<godot::Label>("Interface/Message"))
+        message->set_text(error);
+    if (auto *progress = get_node<godot::ProgressBar>("Interface/Progress"))
+        progress->hide();
+    set_process(false);
+}
+
+// Reads the playfield, and starts loading its ground textures in the background.
+godot::String PlayfieldTest::start()
 {
     godot::String folder;
-    std::int64_t playfield = NewlandDesert;
-    godot::PackedFloat64Array view;
+    m_playfield = NewlandDesert;
     for (const godot::String &argument : godot::OS::get_singleton()->get_cmdline_user_args()) {
         const godot::String value = argument.get_slice("=", 1);
         if (argument.begins_with("--game=")) {
             folder = argument.trim_prefix("--game=");
         } else if (argument.begins_with("--playfield=") && value.is_valid_int()) {
-            playfield = value.to_int();
+            m_playfield = value.to_int();
         } else if (argument.begins_with("--view=") && value.split_floats(",").size() == 5) {
-            view = value.split_floats(",");
+            m_view = value.split_floats(",");
         } else {
             return godot::vformat("Unknown option: %s", argument);
         }
@@ -72,6 +108,35 @@ godot::String PlayfieldTest::load()
     if (folder.is_empty())
         return "Start the client with: -- --game=<the folder of your Anarchy Online installation>";
 
+    m_startTime = godot::Time::get_singleton()->get_ticks_msec();
+    std::string error;
+    const std::shared_ptr<const ResourceDatabase> database =
+            ResourceDatabase::open(toPath(folder.path_join("cd_image/data/db")), error);
+    if (!database)
+        return godot::vformat("Can't read the game's database: %s", text(error));
+    if (m_playfield < 0 || m_playfield > UINT32_MAX)
+        return godot::vformat("There is no playfield %d", m_playfield);
+
+    const auto id = std::uint32_t(m_playfield);
+    const auto groundRecord = database->read(RecordType::Ground, id, error);
+    auto ground = groundRecord ? readPlayfieldGround(*groundRecord, error) : std::nullopt;
+    const auto record = ground ? database->read(RecordType::Playfield, id, error) : std::nullopt;
+    auto water = record ? readPlayfieldWater(*record, error) : std::nullopt;
+    if (!water)
+        return godot::vformat("Can't read playfield %d: %s", m_playfield, text(error));
+    m_ground = std::move(*ground);
+    m_water = std::move(*water);
+
+    TextureCache textures(toPath(
+            godot::OS::get_singleton()->get_cache_dir().path_join("NewEdenClient/textures")));
+    textures.removeLeftovers();
+    m_tiles = std::make_unique<GroundTiles>(database, std::move(textures), m_ground.tileTextures);
+    return {};
+}
+
+// Draws the playfield, once its ground textures are ready.
+godot::String PlayfieldTest::finish()
+{
     auto *terrain = get_node<PlayfieldTerrain>("Terrain");
     auto *liquids = get_node<LiquidSurface>("Liquids");
     auto *sea = get_node<SeaSurface>("Sea");
@@ -79,42 +144,23 @@ godot::String PlayfieldTest::load()
     if (!terrain || !liquids || !sea || !camera)
         return "The test scene is incomplete";
 
-    const std::uint64_t start = godot::Time::get_singleton()->get_ticks_msec();
     std::string error;
-    const auto database = ResourceDatabase::open(toPath(folder.path_join("cd_image/data/db")),
-                                                 error);
-    if (!database)
-        return godot::vformat("Can't read the game's database: %s", text(error));
-    if (playfield < 0 || playfield > UINT32_MAX)
-        return godot::vformat("There is no playfield %d", playfield);
+    const float cellSize = m_ground.cellSize;
+    const auto tiles = m_tiles->texture(error);
+    if (tiles.is_null() || !sea->load(findSea(m_ground, m_water), cellSize, error)
+        || !liquids->load(m_water, sea->map(), cellSize, error)
+        || !terrain->load(std::move(m_ground), tiles, error))
+        return godot::vformat("Can't draw playfield %d: %s", m_playfield, text(error));
 
-    const auto id = std::uint32_t(playfield);
-    const auto groundRecord = database->read(RecordType::Ground, id, error);
-    auto ground = groundRecord ? readPlayfieldGround(*groundRecord, error) : std::nullopt;
-    const auto record = ground ? database->read(RecordType::Playfield, id, error) : std::nullopt;
-    const auto water = record ? readPlayfieldWater(*record, error) : std::nullopt;
-    if (!water)
-        return godot::vformat("Can't read playfield %d: %s", playfield, text(error));
-
-    const TextureCache textures(toPath(
-            godot::OS::get_singleton()->get_cache_dir().path_join("NewEdenClient/textures")));
-    textures.removeLeftovers();
-
-    const float cellSize = ground->cellSize;
-    if (!sea->load(findSea(*ground, *water), cellSize, error)
-        || !liquids->load(*water, sea->map(), cellSize, error)
-        || !terrain->load(*database, textures, std::move(*ground), error))
-        return godot::vformat("Can't draw playfield %d: %s", playfield, text(error));
-
-    if (view.is_empty()) {
+    if (m_view.is_empty()) {
         camera->set_position(terrain->middle() + godot::Vector3(0, StartHeight, 0));
     } else {
-        camera->set_position(godot::Vector3(float(view[0]), float(view[1]), float(-view[2])));
-        camera->set_rotation_degrees(godot::Vector3(float(view[4]), float(-view[3]), 0));
+        camera->set_position(godot::Vector3(float(m_view[0]), float(m_view[1]), float(-m_view[2])));
+        camera->set_rotation_degrees(godot::Vector3(float(m_view[4]), float(-m_view[3]), 0));
     }
     godot::UtilityFunctions::print(
-            godot::vformat("Playfield %d loaded in %d ms", playfield,
-                           godot::Time::get_singleton()->get_ticks_msec() - start));
+            godot::vformat("Playfield %d loaded in %d ms", m_playfield,
+                           godot::Time::get_singleton()->get_ticks_msec() - m_startTime));
     return {};
 }
 

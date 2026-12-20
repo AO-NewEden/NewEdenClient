@@ -55,6 +55,8 @@ if(NOT MSVC)
     target_compile_options(bc7enc PRIVATE -O2)
 endif()
 
+find_package(Threads REQUIRED)
+
 add_subdirectory(src/data)
 add_subdirectory(src/client)
 add_subdirectory(tools/rdbinfo)

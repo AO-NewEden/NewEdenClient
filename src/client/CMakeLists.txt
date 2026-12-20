@@ -2,6 +2,8 @@
 add_library(neweden SHARED
     fly_camera.cpp
     fly_camera.h
+    ground_tiles.cpp
+    ground_tiles.h
     liquid_surface.cpp
     liquid_surface.h
     playfield_terrain.cpp

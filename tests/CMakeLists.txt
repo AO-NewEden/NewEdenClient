@@ -6,6 +6,7 @@ include(Catch)
 add_library(bc7decomp STATIC "${CMAKE_SOURCE_DIR}/third_party/bc7enc_rdo/bc7decomp.cpp")
 
 add_executable(neweden-data-tests
+    background_work_test.cpp
     dds_file_test.cpp
     playfield_ground_test.cpp
     playfield_water_test.cpp

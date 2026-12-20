@@ -43,3 +43,11 @@ offset_top = 16.0
 [node name="Message" type="Label" parent="Interface"]
 offset_left = 16.0
 offset_top = 48.0
+
+[node name="Progress" type="ProgressBar" parent="Interface"]
+visible = false
+offset_left = 16.0
+offset_top = 80.0
+offset_right = 416.0
+offset_bottom = 104.0
+step = 1.0

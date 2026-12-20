@@ -13,9 +13,6 @@
 
 namespace neweden {
 
-class ResourceDatabase;
-class TextureCache;
-
 // Draws the ground of an outdoor playfield, with the original tiles.
 //
 // The game counts z towards the north and Godot counts it towards the south, so game position
@@ -25,8 +22,9 @@ class PlayfieldTerrain : public godot::Node3D
     GDCLASS(PlayfieldTerrain, godot::Node3D)
 
 public:
-    // Replaces the ground. Returns false and sets error if it can't be drawn.
-    bool load(const ResourceDatabase &database, const TextureCache &cache, PlayfieldGround ground,
+    // Replaces the ground. Tiles has a layer for each of its tileTextures, from GroundTiles. Returns
+    // false and sets error if it can't be drawn.
+    bool load(PlayfieldGround ground, const godot::Ref<godot::Texture2DArray> &tiles,
               std::string &error);
 
     // The middle of the playfield, on the ground.
@@ -38,9 +36,6 @@ protected:
 private:
     float heightAt(std::uint32_t column, std::uint32_t row) const;
     godot::Vector3 normalAt(std::uint32_t column, std::uint32_t row) const;
-    godot::Ref<godot::Texture2DArray> loadTiles(const ResourceDatabase &database,
-                                                const TextureCache &cache,
-                                                std::string &error) const;
     godot::Ref<godot::Material> createMaterial(const godot::Ref<godot::Texture2DArray> &tiles) const;
     godot::Ref<godot::Mesh> createChunk(std::uint32_t firstColumn, std::uint32_t firstRow) const;
 
