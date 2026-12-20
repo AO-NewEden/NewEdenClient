@@ -12,6 +12,7 @@ The project is at its very beginning. It opens a test scene and has no game feat
 - A C++20 compiler
 - Python 3, which Godot's C++ bindings use while building
 - MinGW-w64, only for building the Windows version on Linux
+- Catch2 version 3, only for the tests
 
 ## Build
 
@@ -48,9 +49,27 @@ godot --path game
 
 The test scene shows a cube, with the client and Godot versions in the top left corner.
 
+## Test
+
+```sh
+cmake --preset linux-debug -B ../build/linux-debug -DNEWEDEN_TESTS=ON
+cmake --build ../build/linux-debug --target neweden-data-tests
+ctest --test-dir ../build/linux-debug --output-on-failure
+```
+
+The tests make their own small files and don't need the game.
+
 ## Game files
 
 This repository contains no Anarchy Online files, and none may be added to it.
+
+The client reads them from your own installation and never changes them. `rdbinfo` lists what an
+installation's database contains, and `--verify` also reads every record:
+
+```sh
+cmake --build ../build/linux-debug --target rdbinfo
+../build/linux-debug/tools/rdbinfo/rdbinfo <game folder>/cd_image/data/db --verify
+```
 
 ## Licence
 

@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: MIT
+find_package(Catch2 3 REQUIRED)
+include(Catch)
+
+add_executable(neweden-data-tests resource_database_test.cpp)
+target_compile_options(neweden-data-tests PRIVATE -Wall -Wextra)
+target_compile_definitions(neweden-data-tests PRIVATE
+    TEST_FOLDER="${CMAKE_CURRENT_BINARY_DIR}/files"
+)
+target_link_libraries(neweden-data-tests PRIVATE neweden-data Catch2::Catch2WithMain)
+
+catch_discover_tests(neweden-data-tests)

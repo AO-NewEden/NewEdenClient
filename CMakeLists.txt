@@ -25,4 +25,12 @@ set(GODOTCPP_DEPRECATED OFF CACHE BOOL "Use functions that Godot has deprecated"
 set(GODOTCPP_SYSTEM_HEADERS ON CACHE BOOL "Keep godot-cpp's own warnings out of our build")
 
 add_subdirectory(third_party/godot-cpp EXCLUDE_FROM_ALL)
+add_subdirectory(src/data)
 add_subdirectory(src/client)
+add_subdirectory(tools/rdbinfo)
+
+option(NEWEDEN_TESTS "Build the tests (needs Catch2)" OFF)
+if(NEWEDEN_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()
