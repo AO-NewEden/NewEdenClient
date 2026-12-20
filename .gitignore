@@ -1,6 +1,10 @@
 # Decompiled Lost Eden code: local reference only
 /decompiled/
 
+# Built libraries and Godot's import cache
+/game/bin/
+/game/.godot/
+
 # Local agent notes and graphs
 .claude/
 graphify-out/

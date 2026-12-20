@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: MIT
+#include "register_types.h"
+
+#include "startup_label.h"
+
+#include <gdextension_interface.h>
+#include <godot_cpp/godot.hpp>
+
+void initialize_neweden(godot::ModuleInitializationLevel level)
+{
+    if (level != godot::MODULE_INITIALIZATION_LEVEL_SCENE)
+        return;
+
+    GDREGISTER_CLASS(neweden::StartupLabel);
+}
+
+void uninitialize_neweden(godot::ModuleInitializationLevel)
+{
+}
+
+extern "C" GDExtensionBool GDE_EXPORT neweden_library_init(
+        GDExtensionInterfaceGetProcAddress getProcAddress,
+        GDExtensionClassLibraryPtr library,
+        GDExtensionInitialization *initialization)
+{
+    godot::GDExtensionBinding::InitObject init(getProcAddress, library, initialization);
+
+    init.register_initializer(initialize_neweden);
+    init.register_terminator(uninitialize_neweden);
+    init.set_minimum_library_initialization_level(godot::MODULE_INITIALIZATION_LEVEL_SCENE);
+
+    return init.init();
+}

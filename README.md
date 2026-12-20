@@ -1,0 +1,60 @@
+# NewEdenClient
+
+An open source, cross-platform Anarchy Online client, written in C++ with the
+[Godot](https://godotengine.org) engine.
+
+The project is at its very beginning. It opens a test scene and has no game features yet.
+
+## Requirements
+
+- Godot 4.7 or newer
+- CMake 3.25 or newer, and Ninja
+- A C++20 compiler
+- Python 3, which Godot's C++ bindings use while building
+- MinGW-w64, only for building the Windows version on Linux
+
+## Build
+
+Get the source with Godot's C++ bindings:
+
+```sh
+git clone --recurse-submodules https://github.com/AO-NewEden/NewEdenClient.git
+```
+
+Then, in the `NewEdenClient` folder, choose a preset and a build folder outside the source:
+
+```sh
+cmake --preset linux-debug -B ../build/linux-debug
+cmake --build ../build/linux-debug --target neweden
+```
+
+| Preset | Use |
+| --- | --- |
+| `linux-debug` | The Godot editor on Linux |
+| `linux-release` | Exported games for Linux |
+| `windows-debug` | The Godot editor on Windows |
+| `windows-release` | Exported games for Windows |
+
+The finished library goes into `game/bin/`, where Godot looks for it.
+
+## Run
+
+Import the project once, then start it:
+
+```sh
+godot --headless --path game --import
+godot --path game
+```
+
+The test scene shows a cube, with the client and Godot versions in the top left corner.
+
+## Game files
+
+This repository contains no Anarchy Online files, and none may be added to it.
+
+## Licence
+
+[MIT](LICENSE). Godot's C++ bindings, in `third_party/godot-cpp`, are also under the MIT licence.
+
+NewEdenClient is an independent community project. It is not affiliated with or endorsed by Funcom
+Oslo AS. Anarchy Online is a trademark of its owner.
