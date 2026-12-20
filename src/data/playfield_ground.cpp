@@ -22,6 +22,7 @@ constexpr std::size_t NameSize = 32;
 
 constexpr std::size_t TextureNameSize = 24;
 constexpr std::array JpegMark{std::byte{0xff}, std::byte{0xd8}};
+constexpr std::array PngMark{std::byte{0x89}, std::byte{'P'}, std::byte{'N'}, std::byte{'G'}};
 
 constexpr std::size_t GroundHeaderSize = 26; // up to the list of tile textures
 constexpr std::array GroundMark{std::byte{'C'}, std::byte{'H'}, std::byte{'G'}, std::byte{'A'}};
@@ -220,16 +221,20 @@ std::optional<PlayfieldGround> readPlayfieldGround(std::span<const std::byte> re
     return ground;
 }
 
-std::optional<std::span<const std::byte>> findGroundImage(std::span<const std::byte> record,
-                                                          std::string &error)
+std::optional<GroundImage> findGroundImage(std::span<const std::byte> record, std::string &error)
 {
     // Most records have the texture's name before the image.
     for (const std::size_t offset : {RecordHeaderSize, RecordHeaderSize + TextureNameSize}) {
-        if (record.size() >= offset + JpegMark.size()
-            && std::ranges::equal(record.subspan(offset, JpegMark.size()), JpegMark))
-            return record.subspan(offset);
+        const Bytes file = record.subspan(std::min(offset, record.size()));
+        const auto startsWith = [&](Bytes mark) {
+            return file.size() >= mark.size() && std::ranges::equal(file.first(mark.size()), mark);
+        };
+        if (startsWith(JpegMark))
+            return GroundImage{GroundImage::Format::Jpeg, file};
+        if (startsWith(PngMark))
+            return GroundImage{GroundImage::Format::Png, file};
     }
-    error = "the ground texture has no JPEG image";
+    error = "the ground texture has no JPEG or PNG image";
     return std::nullopt;
 }
 

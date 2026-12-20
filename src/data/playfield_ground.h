@@ -42,9 +42,15 @@ std::optional<std::string> readPlayfieldName(std::span<const std::byte> record, 
 std::optional<PlayfieldGround> readPlayfieldGround(std::span<const std::byte> record,
                                                    std::string &error);
 
-// The JPEG file inside a GroundTexture record. It is part of the record, so keep that.
-std::optional<std::span<const std::byte>> findGroundImage(std::span<const std::byte> record,
-                                                          std::string &error);
+// The image file inside a GroundTexture record. Its bytes are part of the record, so keep that.
+struct GroundImage
+{
+    enum class Format { Jpeg, Png };
+
+    Format format = Format::Jpeg;
+    std::span<const std::byte> file;
+};
+std::optional<GroundImage> findGroundImage(std::span<const std::byte> record, std::string &error);
 
 // False for the small unnamed playfields, whose ground is stored in a way we can't read yet.
 bool isKnownGroundFormat(std::span<const std::byte> record);

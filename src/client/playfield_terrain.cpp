@@ -30,18 +30,21 @@ godot::Ref<godot::Image> loadTile(const ResourceDatabase &database, std::uint32_
     const auto record = database.read(RecordType::GroundTexture, id, error);
     if (!record)
         return {};
-    const auto jpeg = findGroundImage(*record, error);
-    if (!jpeg)
+    const auto found = findGroundImage(*record, error);
+    if (!found)
         return {};
 
     godot::PackedByteArray bytes;
-    bytes.resize(std::int64_t(jpeg->size()));
-    std::memcpy(bytes.ptrw(), jpeg->data(), jpeg->size());
+    bytes.resize(std::int64_t(found->file.size()));
+    std::memcpy(bytes.ptrw(), found->file.data(), found->file.size());
 
     godot::Ref<godot::Image> image;
     image.instantiate();
-    if (image->load_jpg_from_buffer(bytes) != godot::OK || image->is_empty()) {
-        error = "its JPEG image is damaged";
+    const godot::Error result = found->format == GroundImage::Format::Png
+            ? image->load_png_from_buffer(bytes)
+            : image->load_jpg_from_buffer(bytes);
+    if (result != godot::OK || image->is_empty()) {
+        error = "its image is damaged";
         return {};
     }
     image->convert(godot::Image::FORMAT_RGBA8);
