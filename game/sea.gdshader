@@ -7,7 +7,12 @@ render_mode cull_disabled, world_vertex_coords, depth_draw_always, shadows_disab
 #include "res://surf.gdshaderinc"
 
 uniform sampler2D foam_pattern : filter_linear_mipmap_anisotropic, repeat_enable;
-uniform vec4 water_colour = vec4(0.0, 0.094, 0.416, 0.8); // not linear, like COLOR in liquid.gdshader
+// The original's deep blue out at sea, turning teal as the water gets shallower (Joe). Not linear,
+// like COLOR in liquid.gdshader.
+uniform vec4 water_colour = vec4(0.0, 0.094, 0.416, 0.8);
+uniform vec4 shallow_colour = vec4(0.02, 0.33, 0.36, 0.8);
+uniform float shallow_depth = 2.0; // metres; teal up to here
+uniform float deep_depth = 18.0; // metres; deep blue from here
 
 varying vec2 place; // where this bit of water would be without waves
 varying vec3 surface;
@@ -50,9 +55,10 @@ void fragment()
 	vec2 tilt = ripple_tilt(place, eye_distance);
 	NORMAL = facing_normal(normalize(surface + vec3(tilt.x, 0.0, tilt.y)), VIEW, VIEW_MATRIX);
 
+	vec4 colour = mix(shallow_colour, water_colour, smoothstep(shallow_depth, deep_depth, sea.a));
 	float thickness = max(thickness_at(SCREEN_UV, INV_PROJECTION_MATRIX, eye_distance), 0.0);
 	vec3 clear;
-	vec3 behind = see_through(water_colour, SCREEN_UV, tilt, INV_PROJECTION_MATRIX, eye_distance,
+	vec3 behind = see_through(colour, SCREEN_UV, tilt, INV_PROJECTION_MATRIX, eye_distance,
 			thickness, clear);
 
 	// Foam: tumbling on breaking waves and trailing behind them, where waves hit a wall, and along
@@ -76,7 +82,7 @@ void fragment()
 			+ texture(foam_pattern, place.yx / 2.3 - drift).r * 0.4;
 	float white = smoothstep(0.9 - foam, 1.4 - foam, pattern + 0.15 * foam);
 
-	vec3 tint = pow(water_colour.rgb, vec3(2.2));
+	vec3 tint = pow(colour.rgb, vec3(2.2));
 	ALBEDO = mix(tint * (1.0 - clear), vec3(0.85), white);
 	EMISSION = behind * (1.0 - white);
 	ROUGHNESS = mix(0.08, 0.9, white);
