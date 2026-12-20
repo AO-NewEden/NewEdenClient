@@ -2,9 +2,10 @@
 
 ## Modern Anarchy Online
 
-`src/data/playfield_water.cpp`, `src/data/placed_objects.cpp`, `src/data/image_file.cpp`,
-`src/client/liquid_surface.cpp`, `game/liquid.gdshader` and `game/water.gdshaderinc` follow the
-playfield reader, object placement reader, texture reader, liquid colours and water shading of
+`src/data/playfield_water.cpp`, `src/data/placed_objects.cpp`, `src/data/object_archive.cpp`,
+`src/data/image_file.cpp`, `src/client/liquid_surface.cpp`, `game/liquid.gdshader` and
+`game/water.gdshaderinc` follow the playfield reader, object placement reader, object archive reader,
+texture reader, liquid colours and water shading of
 [Modern Anarchy Online](https://github.com/dracul89/modern-anarchy-online).
 
 ```text

@@ -3,6 +3,7 @@
 add_library(neweden-data STATIC
     background_work.cpp
     background_work.h
+    byte_reader.h
     dds_file.cpp
     dds_file.h
     image_file.cpp
@@ -10,6 +11,8 @@ add_library(neweden-data STATIC
     little_endian.h
     mipmaps.cpp
     mipmaps.h
+    object_archive.cpp
+    object_archive.h
     original_texture.cpp
     original_texture.h
     placed_objects.cpp

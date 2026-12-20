@@ -6,9 +6,9 @@
 // has the numbers of the playfield's objects that reach into it, four lists of objects, and lights.
 #include "placed_objects.h"
 
+#include "byte_reader.h"
 #include "little_endian.h"
 
-#include <bit>
 #include <cmath>
 #include <numbers>
 #include <utility>
@@ -27,50 +27,16 @@ constexpr int TurnShift = 7; // of the turn, above the flags
 
 using Quaternion = std::array<float, 4>;
 
-// Reads until something is missing. After that, it returns zeros and stays failed.
-class Reader
+std::array<float, 3> readPosition(ByteReader &reader)
 {
-public:
-    explicit Reader(std::span<const std::byte> data) : m_data(data) { }
-
-    std::uint32_t number(std::size_t size) // up to 4 bytes
-    {
-        const auto bytes = take(size);
-        std::uint32_t value = 0;
-        for (std::size_t i = 0; i < bytes.size(); ++i)
-            value |= std::to_integer<std::uint32_t>(bytes[i]) << (8 * i);
-        return value;
+    std::array<float, 3> values{};
+    for (float &value : values) {
+        value = reader.real();
+        if (!std::isfinite(value))
+            reader.fail();
     }
-
-    std::array<float, 3> position()
-    {
-        std::array<float, 3> values{};
-        for (float &value : values) {
-            value = std::bit_cast<float>(number(4));
-            if (!std::isfinite(value))
-                m_failed = true;
-        }
-        return values;
-    }
-
-    std::span<const std::byte> take(std::size_t size)
-    {
-        if (m_failed || size > m_data.size()) {
-            m_failed = true;
-            return {};
-        }
-        const auto result = m_data.first(size);
-        m_data = m_data.subspan(size);
-        return result;
-    }
-
-    bool failed() const { return m_failed; }
-    bool isAtEnd() const { return !m_failed && m_data.empty(); }
-
-private:
-    std::span<const std::byte> m_data;
-    bool m_failed = false;
-};
+    return values;
+}
 
 Quaternion turnAround(int axis, float degrees)
 {
@@ -116,10 +82,10 @@ void unpackSheared(std::uint32_t packed, PlacedObject &object)
     object.shear = float(packed / FullTurn / Stretches) / 100 - 1.25f;
 }
 
-PlacedObject readObject(Reader &reader)
+PlacedObject readObject(ByteReader &reader)
 {
     PlacedObject object;
-    object.position = reader.position();
+    object.position = readPosition(reader);
     const std::uint32_t flags = reader.number(4);
     object.model = reader.number(4);
     object.scale = float(reader.number(1)) / 100 + 0.1f;
@@ -144,7 +110,7 @@ PlacedObject readObject(Reader &reader)
     return object;
 }
 
-void readObjects(Reader &reader, std::vector<PlacedObject> &objects)
+void readObjects(ByteReader &reader,std::vector<PlacedObject> &objects)
 {
     const std::uint32_t count = reader.number(2);
     for (std::uint32_t i = 0; i < count && !reader.failed(); ++i) {
@@ -154,12 +120,12 @@ void readObjects(Reader &reader, std::vector<PlacedObject> &objects)
     }
 }
 
-void readLights(Reader &reader, std::vector<PlacedLight> &lights)
+void readLights(ByteReader &reader,std::vector<PlacedLight> &lights)
 {
     const std::uint32_t count = reader.number(2);
     for (std::uint32_t i = 0; i < count && !reader.failed(); ++i) {
         PlacedLight light;
-        light.position = reader.position();
+        light.position = readPosition(reader);
         light.rotation = unpackTurn(reader.number(4) >> TurnShift);
         const std::uint32_t flags = reader.number(1);
         for (std::uint8_t &value : light.color)
@@ -200,7 +166,7 @@ std::vector<std::size_t> readZoneStarts(std::span<const std::byte> file, std::si
 // The objects of the whole playfield. Returns false if it's damaged.
 bool readCommonPart(std::span<const std::byte> part, PlacedObjects &result)
 {
-    Reader reader(part);
+    ByteReader reader(part);
     if (reader.number(4) != NoCommonPart) {
         readObjects(reader, result.objects);
         // Nothing needs these yet. It isn't clear how the two lists differ.
@@ -214,7 +180,7 @@ bool readCommonPart(std::span<const std::byte> part, PlacedObjects &result)
 
 bool readZone(std::span<const std::byte> zone, PlacedObjects &result)
 {
-    Reader reader(zone);
+    ByteReader reader(zone);
     const std::uint32_t common = reader.number(2);
     reader.take(std::size_t(common) * 2); // they are read already
     for (int list = 0; list < 4; ++list)
