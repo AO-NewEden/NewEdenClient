@@ -1,3 +1,6 @@
 [submodule "godot-cpp"]
 	path = third_party/godot-cpp
 	url = https://github.com/godotengine/godot-cpp.git
+[submodule "zlib"]
+	path = third_party/zlib
+	url = https://github.com/madler/zlib.git

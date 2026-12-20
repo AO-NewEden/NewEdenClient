@@ -64,7 +64,8 @@ The tests make their own small files and don't need the game.
 This repository contains no Anarchy Online files, and none may be added to it.
 
 The client reads them from your own installation and never changes them. `rdbinfo` lists what an
-installation's database contains, and `--verify` also reads every record:
+installation's database contains. `--verify` also reads every record, and `--playfields` lists the
+outdoor playfields with their size:
 
 ```sh
 cmake --build ../build/linux-debug --target rdbinfo
@@ -73,7 +74,9 @@ cmake --build ../build/linux-debug --target rdbinfo
 
 ## Licence
 
-[MIT](LICENSE). Godot's C++ bindings, in `third_party/godot-cpp`, are also under the MIT licence.
+[MIT](LICENSE). The libraries in `third_party` keep their own licences: MIT for `godot-cpp`, and the
+zlib licence for `zlib`. Work this project builds on is credited in
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 NewEdenClient is an independent community project. It is not affiliated with or endorsed by Funcom
 Oslo AS. Anarchy Online is a trademark of its owner.

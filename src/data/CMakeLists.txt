@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: MIT
 # Game file reading. Must not depend on Godot.
 add_library(neweden-data STATIC
+    little_endian.h
+    playfield_ground.cpp
+    playfield_ground.h
     resource_database.cpp
     resource_database.h
 )
@@ -8,4 +11,5 @@ add_library(neweden-data STATIC
 target_compile_features(neweden-data PUBLIC cxx_std_20)
 target_compile_options(neweden-data PRIVATE -Wall -Wextra)
 target_include_directories(neweden-data PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(neweden-data PRIVATE ZLIB::ZLIBSTATIC)
 set_target_properties(neweden-data PROPERTIES POSITION_INDEPENDENT_CODE ON)

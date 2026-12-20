@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "resource_database.h"
 
+#include "little_endian.h"
+
 #include <algorithm>
 #include <array>
 #include <cstdio>
@@ -29,18 +31,6 @@ constexpr unsigned MaxExtraDataFiles = 999; // the file name has three digits
 constexpr std::uint16_t RecordMark = 0xfafa;
 constexpr std::size_t RecordPrefixSize = 10; // mark, allocated size, used size
 constexpr std::size_t RecordKeySize = 12; // type, id, content size
-
-std::uint16_t little16(std::span<const std::byte> data, std::size_t offset)
-{
-    return std::uint16_t(std::to_integer<unsigned>(data[offset])
-                         | std::to_integer<unsigned>(data[offset + 1]) << 8);
-}
-
-std::uint32_t little32(std::span<const std::byte> data, std::size_t offset)
-{
-    return std::uint32_t(little16(data, offset))
-            | std::uint32_t(little16(data, offset + 2)) << 16;
-}
 
 std::uint32_t big32(std::span<const std::byte> data, std::size_t offset)
 {

@@ -1,15 +1,17 @@
 # SPDX-License-Identifier: MIT
 cmake_minimum_required(VERSION 3.25)
 
-project(NewEdenClient VERSION 0.1.0 LANGUAGES CXX)
+project(NewEdenClient VERSION 0.1.0 LANGUAGES C CXX)
 
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_BINARY_DIR)
     message(FATAL_ERROR "Build in a separate folder: cmake --preset <name> -B <folder>")
 endif()
 
-if(NOT EXISTS "${CMAKE_SOURCE_DIR}/third_party/godot-cpp/CMakeLists.txt")
-    message(FATAL_ERROR "godot-cpp is missing. Run: git submodule update --init")
-endif()
+foreach(library godot-cpp zlib)
+    if(NOT EXISTS "${CMAKE_SOURCE_DIR}/third_party/${library}/CMakeLists.txt")
+        message(FATAL_ERROR "${library} is missing. Run: git submodule update --init")
+    endif()
+endforeach()
 
 # Godot loads debug libraries in the editor and release libraries in exported games.
 if(CMAKE_BUILD_TYPE STREQUAL "Release")
@@ -25,6 +27,17 @@ set(GODOTCPP_DEPRECATED OFF CACHE BOOL "Use functions that Godot has deprecated"
 set(GODOTCPP_SYSTEM_HEADERS ON CACHE BOOL "Keep godot-cpp's own warnings out of our build")
 
 add_subdirectory(third_party/godot-cpp EXCLUDE_FROM_ALL)
+
+# The same zlib on every platform. Godot has its own copy, so ours must stay hidden.
+set(ZLIB_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+set(ZLIB_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+set(ZLIB_INSTALL OFF CACHE BOOL "" FORCE)
+add_subdirectory(third_party/zlib EXCLUDE_FROM_ALL)
+set_target_properties(zlibstatic PROPERTIES
+    C_VISIBILITY_PRESET hidden
+    POSITION_INDEPENDENT_CODE ON
+)
+
 add_subdirectory(src/data)
 add_subdirectory(src/client)
 add_subdirectory(tools/rdbinfo)
