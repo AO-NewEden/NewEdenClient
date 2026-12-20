@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <numbers>
 
 using namespace neweden;
 using Catch::Approx;
@@ -45,8 +46,9 @@ const SeaMap::Point &at(const SeaMap &map, std::uint32_t column, std::uint32_t r
     return map.points.at(std::size_t(row) * map.width + column);
 }
 
-// A closed box, from low to high.
-Model makeBox(std::array<float, 3> low, std::array<float, 3> high)
+// A closed box, from low to high. With a rise, its top climbs that far from its west end to its
+// east end, like a ramp.
+Model makeBox(std::array<float, 3> low, std::array<float, 3> high, float rise = 0)
 {
     Model model;
     model.materials.emplace_back();
@@ -55,6 +57,8 @@ Model makeBox(std::array<float, 3> low, std::array<float, 3> high)
         Model::Vertex vertex;
         for (std::size_t axis = 0; axis < 3; ++axis)
             vertex.position[axis] = (corner >> axis) & 1 ? high[axis] : low[axis];
+        if ((corner & 2) && !(corner & 1))
+            vertex.position[1] -= rise;
         part.vertices.push_back(vertex);
     }
     // Two triangles for each side; which way they face doesn't matter here.
@@ -91,13 +95,46 @@ TEST_CASE("The sea knows its depth and the way to the shore")
         CHECK(point.distance == Approx(250 - x).margin(0.01));
         CHECK(point.depth == Approx((250 - x) * 0.1f).margin(0.01));
         CHECK(point.level == Approx(10));
-        CHECK(point.steepness == Approx(0.1).margin(0.001));
+        const SeaMap::Shore &shore = map.shores.front();
+        CHECK(point.impact == Approx(shore.steepness * shore.energy).margin(0.001));
     }
     REQUIRE(map.shores.size() == Cells + 1);
     for (const SeaMap::Shore &shore : map.shores) {
         CHECK(shore.x == Approx(250).margin(0.01));
         CHECK(shore.level == Approx(10));
+        CHECK(shore.steepness == Approx(0.1).margin(0.001));
     }
+}
+
+TEST_CASE("Waves lose their force on a long shallow approach, not in deep water")
+{
+    // A static wall in the middle, once in deep water and once at the end of a gentle shelf
+    // that rises towards it.
+    const Model pillar = makeBox({-4, -5, -4}, {4, 20, 4});
+    const std::vector statics{place(pillar, 200, 200)};
+    const SeaMap deep = findSea(makeGround([](float, float) { return 0.0f; }), makeWater(10),
+                                statics);
+    const SeaMap shelf = findSea(makeGround([](float x, float z) {
+        return std::max(0.0f, 9.8f - 0.05f * std::hypot(x - 200, z - 200));
+    }), makeWater(10), statics);
+    REQUIRE_FALSE(deep.shores.empty());
+    REQUIRE_FALSE(shelf.shores.empty());
+    for (const SeaMap::Shore &shore : deep.shores)
+        CHECK(shore.energy > 0.9f);
+    for (const SeaMap::Shore &shore : shelf.shores) {
+        CHECK(shore.energy < 0.3f);
+        CHECK(shore.steepness >= 2.7f); // still a wall, only the waves are spent
+    }
+
+    // On a beach, the gentler the slope, the less of the waves' force is left at the shore.
+    const auto beachEnergy = [](float slope) {
+        const SeaMap map = findSea(makeGround([=](float x, float) {
+            return 10 + (x - 250) * slope;
+        }), makeWater(10));
+        return map.shores.at(map.shores.size() / 2).energy;
+    };
+    CHECK(beachEnergy(0.05f) < beachEnergy(0.2f));
+    CHECK(beachEnergy(0.2f) < beachEnergy(1.0f));
 }
 
 TEST_CASE("The nearest shore of an island is found from every side")
@@ -224,6 +261,25 @@ TEST_CASE("Every static that cuts the water counts, however thin, and no other")
     CHECK(open.shores.empty());
 }
 
+TEST_CASE("A static's shore is as steep as its surface where it meets the water")
+{
+    const auto flat = [](float, float) { return 0.0f; };
+    // A ramp 40 m long whose top climbs from 8 to 16 m, out of the sea at x = 190, with walls at
+    // its sides and its east end.
+    const Model ramp = makeBox({-20, 5, -10}, {20, 16, 10}, 8);
+    const SeaMap map = findSea(makeGround(flat), makeWater(10), std::vector{place(ramp, 200, 200)});
+    const auto nearest = [&](float x, float z) {
+        return *std::ranges::min_element(map.shores, {}, [&](const SeaMap::Shore &shore) {
+            return std::hypot(shore.x - x, shore.z - z);
+        });
+    };
+    CHECK(nearest(186, 200).steepness == Approx(0.2f).margin(0.01)); // waves wash up it
+    // Its sides are walls that waves hit with full spray, from 70 degrees.
+    const float fullSpray = std::tan(70 * std::numbers::pi_v<float> / 180);
+    CHECK(nearest(205, 214).steepness >= fullSpray);
+    CHECK(nearest(224, 200).steepness >= fullSpray);
+}
+
 TEST_CASE("Waves can't rise through a static above the water")
 {
     const auto flat = [](float, float) { return 0.0f; };
@@ -246,6 +302,55 @@ TEST_CASE("Waves can't rise through a static above the water")
     CHECK(std::ranges::all_of(map.room, [](float room) {
         return room >= 0 && room <= SeaMap::MostRise;
     }));
+}
+
+TEST_CASE("The sea never shows in a hollow behind higher ground or a static")
+{
+    // A flat beach from x = 250, low enough for the waves to run up, and a hollow at x = 300 to
+    // 316 that they could reach too, unless something is in the way. Past x = 320 the land rises.
+    const auto ground = [](float hollow, float ridge) {
+        return makeGround([=](float x, float) {
+            if (x < 250)
+                return 10 + (x - 250) * 0.1f;
+            if (x < 270)
+                return 10.2f;
+            if (x < 290)
+                return ridge;
+            return x < 320 ? hollow : 13.0f;
+        });
+    };
+    // The sea's panels end at x = 260, so the hollow is land, as in the game.
+    const std::vector<WaterTriangle> water{{0, {{{0, 10, 0}, {260, 10, 0}, {0, 10, Side}}}},
+                                           {0, {{{260, 10, 0}, {260, 10, Side}, {0, 10, Side}}}}};
+    const auto seaIn = [](const SeaMap &map) {
+        for (const std::uint32_t column : {76u, 77u, 78u}) { // x = 304 to 312
+            if (at(map, column, 50).distance == SeaMap::NoSea)
+                return false;
+        }
+        return true;
+    };
+
+    const SeaMap open = findSea(ground(10.5f, 10.2f), water);
+    CHECK(at(open, 64, 50).distance < 0); // the beach, x = 256
+    CHECK(at(open, 64, 50).distance != SeaMap::NoSea);
+    CHECK(seaIn(open));
+
+    // Behind a ridge 3 m high.
+    CHECK_FALSE(seaIn(findSea(ground(10.5f, 13), water)));
+
+    // Behind a sea wall standing on the beach. The sea still reaches the wall itself.
+    const Model wall = makeBox({-2, 9, -1000}, {2, 14, 1000});
+    const SeaMap walled =
+            findSea(ground(10.5f, 10.2f), water, std::vector{place(wall, 280, 200)});
+    CHECK_FALSE(seaIn(walled));
+    for (const std::uint32_t column : {68u, 69u, 70u}) // x = 272 to 280
+        CHECK(at(walled, column, 50).distance != SeaMap::NoSea);
+
+    // Below the calm sea: the sea's panels don't cover it, so it's dry land, also where a rock
+    // stands in it.
+    CHECK_FALSE(seaIn(findSea(ground(8, 10.2f), water)));
+    const Model rock = makeBox({-3, 7, -3}, {3, 12, 3});
+    CHECK_FALSE(seaIn(findSea(ground(8, 10.2f), water, std::vector{place(rock, 308, 200)})));
 }
 
 TEST_CASE("Water far outside the playfield is harmless")

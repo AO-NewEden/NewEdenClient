@@ -9,7 +9,9 @@ uniform sampler2D noise : filter_linear_mipmap, repeat_enable;
 uniform float wave_height : hint_range(0.0, 4.0) = 1.5; // metres, for the largest surf
 uniform float wave_period : hint_range(2.0, 20.0) = 7.0; // seconds
 uniform float surf_width : hint_range(20.0, 200.0) = 75.0; // metres, from the shore outwards
-uniform float run_up : hint_range(0.0, 2.0) = 0.5; // metres, how high waves wash up a beach
+// Metres, how high waves wash up a beach. Against a wall they rise 1.8 times as high, which must stay
+// below SeaMap::MostRunUp (src/data/sea_map.h).
+uniform float run_up : hint_range(0.0, 0.55) = 0.5;
 uniform float swell_height : hint_range(0.0, 2.0) = 0.45; // metres, far from the shore
 
 float wave_phase(vec2 place, float to_shore)
@@ -27,7 +29,7 @@ float wave_size(float number, vec2 place)
 	return (0.5 + 0.5 * size) * smoothstep(0.2, 0.6, along);
 }
 
-// From 0 on a beach to 1 on rocks and walls.
+// From 0 on a beach, or where waves reach the shore spent, to 1 on rocks and walls in deep water.
 float shore_wall(vec4 sea)
 {
 	return smoothstep(0.45, 1.1, sea.b);

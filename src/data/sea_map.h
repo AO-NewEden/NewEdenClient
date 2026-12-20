@@ -19,11 +19,16 @@ struct SeaMap
 {
     static constexpr float NoSea = -1000; // the distance inside lakes and rivers
 
+    // How far the waves raise the sea at the shore, at most. The sea runs up the land only where
+    // the land between is lower than that: never into a hollow behind higher ground or a static.
+    // surf.gdshaderinc keeps its run-up below it.
+    static constexpr float MostRunUp = 1; // metres
+
     struct Point
     {
         float level = 0; // of the calm sea; on land, the level at the nearest shore
         float distance = NoSea; // metres to the nearest shore, below zero on land
-        float steepness = 0; // of the nearest shore: how many metres it rises for each metre inland
+        float impact = 0; // how hard waves hit the nearest shore: its steepness times its energy
         float depth = 0; // of the calm sea, below zero where the ground is higher
     };
 
@@ -33,9 +38,17 @@ struct SeaMap
         float x = 0;
         float level = 0;
         float z = 0;
-        float steepness = 0;
+        float steepness = 0; // how many metres it rises for each metre inland
         float depth = 0; // of the sea just before the land
+        // The share of the waves' force that reaches it, from 1 where deep water runs right up to
+        // it to almost 0 at the end of a long shallow approach, where the waves have broken and
+        // the sea floor's friction has used them up.
+        float energy = 1;
     };
+
+    // Waves break in water shallower than this, and lose their force over this far of it.
+    static constexpr float BreakingDepth = 2.5f; // metres, as surf.gdshaderinc breaks its waves
+    static constexpr float FrictionLength = 20; // metres for the force to fall to about a third
 
     // One point for each corner of the playfield's cells, row by row. Empty if there is no sea.
     std::uint32_t width = 0;

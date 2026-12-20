@@ -2,7 +2,8 @@
 // Draws the spray where waves hit rocks and steep shores. Every instance is one puff that starts at
 // a place on the shore each time a wave arrives there.
 //
-// INSTANCE_CUSTOM: the shore's steepness, the depth before it, and two random numbers.
+// INSTANCE_CUSTOM: the shore's steepness, the share of the waves' force that reaches it, and two
+// random numbers.
 shader_type spatial;
 render_mode cull_disabled, world_vertex_coords, depth_draw_never, shadows_disabled;
 
@@ -16,13 +17,11 @@ void vertex()
 	vec3 start = MODEL_MATRIX[3].xyz;
 	float phase = wave_phase(start.xz, 0.0);
 	float age = fract(phase) * wave_period - INSTANCE_CUSTOM.w * 0.35;
-	float force = wave_size(floor(phase), start.xz) * smoothstep(0.45, 1.1, INSTANCE_CUSTOM.x)
-			* clamp(INSTANCE_CUSTOM.y, 0.3, 1.0) * wave_height;
+	float force = wave_size(floor(phase), start.xz) * smoothstep(1.428, 2.747, INSTANCE_CUSTOM.x) // 55 to 70 degrees
+			* INSTANCE_CUSTOM.y * wave_height;
 
 	// Thrown up and back out to sea, then it falls like everything else.
-	float sea = sea_at(start.xz).g;
-	vec2 seaward = vec2(sea_at(start.xz + vec2(2.0, 0.0)).g - sea,
-			sea_at(start.xz + vec2(0.0, 2.0)).g - sea) / 2.0;
+	vec2 seaward = seaward_at(start.xz, 2.0);
 	float up = sqrt(force) * mix(3.0, 9.0, INSTANCE_CUSTOM.z);
 	float life = max(up * 2.0 / 9.81, 0.01);
 	float part = age / life;

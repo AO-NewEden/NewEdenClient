@@ -21,9 +21,12 @@ constexpr float OpenSea = 10000; // the distance to a shore that doesn't exist
 constexpr float Infinity = std::numeric_limits<float>::infinity();
 constexpr float Dry = -Infinity;
 constexpr std::uint32_t None = 0xffffffff;
-// A static's waterline rises this many cells for each cell inland: a wall that waves hit.
-constexpr float StaticWall = 1.5f;
+// How steep a static's shore is, in metres up for each metre across: its surface's own slope where
+// it meets the water, from a gentle ramp that waves wash up to a wall that they hit.
+constexpr float LeastStaticSlope = 0.05f;
+constexpr float MostStaticSlope = 3; // about 72 degrees, past where spray is at its fullest
 constexpr std::int64_t MostSteps = 4096; // cells along one triangle's waterline
+constexpr std::int64_t LevelReach = 16; // cells to look for water around a static
 
 class SeaFinder
 {
@@ -32,7 +35,8 @@ public:
               std::span<const PlacedModel> statics)
         : m_ground(ground), m_width(ground.cellsAcross + 1), m_height(ground.cellsDown + 1),
           m_levels(std::size_t(m_width) * m_height, Dry),
-          m_staticTops(m_levels.size(), Dry), m_statics(statics)
+          m_staticTops(m_levels.size(), Dry), m_staticSlopes(m_levels.size(), Infinity),
+          m_statics(statics)
     {
         for (const WaterTriangle &triangle : water) {
             if (triangle.type == StillWater)
@@ -54,12 +58,8 @@ public:
             if (!placed.model)
                 continue;
             const auto [low, high] = bounds(placed);
-            const std::size_t middle =
-                    nearestPoint((low[0] + high[0]) / 2, (low[2] + high[2]) / 2);
-            if (middle == None || m_levels[middle] == Dry)
-                continue;
-            const float level = m_levels[middle];
-            if (high[1] < level || low[1] > level + SeaMap::MostRise)
+            const float level = levelNear((low[0] + high[0]) / 2, (low[2] + high[2]) / 2);
+            if (level == Dry || high[1] < level || low[1] > level + SeaMap::MostRise)
                 continue;
             for (const Model::Part &part : placed.model->parts) {
                 for (std::size_t i = 0; i + 2 < part.corners.size(); i += 3) {
@@ -144,15 +144,79 @@ public:
                 SeaMap::Point &point = map.points[i];
                 point.level = sea[i] ? levels[i] : shore.level;
                 point.distance = sea[i] ? distance : -distance;
-                point.steepness = shore.steepness;
+                point.impact = shore.steepness * shore.energy;
                 // The real ground: the shaders draw the wet sand on it, never on a static.
                 point.depth = point.level - bareGroundAt(column, row);
             }
         }
+        hideBehindRidges(map, sea);
         for (int i = 0; i < 3; ++i)
-            smoothSteepness(map);
+            smoothImpact(map);
         findRoom(map);
         return map;
+    }
+
+    // Floods from the sea across the land that the waves can run up. Low land that the flood
+    // can't reach, because higher ground or a static is in the way, gets no sea. Neither does land
+    // below the calm sea that the original's water doesn't cover: it is dry. Where a static stands
+    // on such land, the bare ground under it decides, unless the sea reaches up to it.
+    void hideBehindRidges(SeaMap &map, const std::vector<char> &sea) const
+    {
+        const auto bare = [&](std::size_t i) {
+            return bareGroundAt(std::uint32_t(i % m_width), std::uint32_t(i / m_width));
+        };
+        // The waves can run across it: it's land between the calm sea and the highest run-up,
+        // with no static on it.
+        const auto passable = [&](std::size_t i) {
+            const float ground = groundAt(std::uint32_t(i % m_width), std::uint32_t(i / m_width));
+            const float level = map.points[i].level;
+            return map.points[i].distance != SeaMap::NoSea && ground >= level
+                    && ground < level + SeaMap::MostRunUp;
+        };
+        std::vector<char> reached = sea;
+        std::vector<std::size_t> next;
+        for (std::size_t i = 0; i < sea.size(); ++i) {
+            if (sea[i])
+                next.push_back(i);
+        }
+        while (!next.empty()) {
+            const std::size_t i = next.back();
+            next.pop_back();
+            const auto column = std::uint32_t(i % m_width);
+            const auto row = std::uint32_t(i / m_width);
+            const auto offer = [&](std::size_t other) {
+                if (!reached[other] && passable(other)) {
+                    reached[other] = 1;
+                    next.push_back(other);
+                }
+            };
+            if (column > 0)
+                offer(i - 1);
+            if (column + 1 < m_width)
+                offer(i + 1);
+            if (row > 0)
+                offer(i - m_width);
+            if (row + 1 < m_height)
+                offer(i + m_width);
+        }
+        const auto touchesReached = [&](std::size_t i) {
+            const auto column = std::uint32_t(i % m_width);
+            const auto row = std::uint32_t(i / m_width);
+            return (column > 0 && reached[i - 1]) || (column + 1 < m_width && reached[i + 1])
+                    || (row > 0 && reached[i - m_width])
+                    || (row + 1 < m_height && reached[i + m_width]);
+        };
+        for (std::size_t i = 0; i < sea.size(); ++i) {
+            const SeaMap::Point &point = map.points[i];
+            if (sea[i] || reached[i] || point.distance == SeaMap::NoSea
+                || m_levels[i] > bare(i) // the original's water covers it
+                || bare(i) >= point.level + SeaMap::MostRunUp)
+                continue;
+            const bool hasStatic = groundAt(std::uint32_t(i % m_width), std::uint32_t(i / m_width))
+                    > bare(i);
+            if (!hasStatic || !touchesReached(i))
+                map.points[i].distance = SeaMap::NoSea;
+        }
     }
 
 private:
@@ -173,31 +237,78 @@ private:
     }
 
     // Raises the points along a static's waterline, so that it becomes a steep shore. Its inside
-    // is cut off from the open sea, so it gets no sea.
+    // is cut off from the open sea, so it gets no sea. The line where the highest run-up would meet
+    // it counts too, so that a sea wall on a beach stops the waves.
     void addStatic(const PlacedModel &placed)
     {
         if (!placed.model)
             return;
         const auto [low, high] = bounds(placed);
-        const std::size_t middle = nearestPoint((low[0] + high[0]) / 2, (low[2] + high[2]) / 2);
-        if (middle == None)
-            return;
-        const float level = m_levels[middle];
-        if (level == Dry || low[1] > level || high[1] < level)
+        const float level = levelNear((low[0] + high[0]) / 2, (low[2] + high[2]) / 2);
+        if (level == Dry || low[1] > level + SeaMap::MostRunUp || high[1] < level)
             return;
 
-        const float top = level + StaticWall * m_ground.cellSize;
         for (const Model::Part &part : placed.model->parts) {
             for (std::size_t i = 0; i + 2 < part.corners.size(); i += 3) {
                 std::array<std::array<float, 3>, 3> corners;
                 for (std::size_t k = 0; k < 3; ++k)
                     corners[k] = placed.placement.apply(
                             part.vertices[part.corners[i + k]].position);
-                const std::vector<std::array<float, 2>> line = waterline(corners, level);
-                for (std::size_t k = 0; k < line.size(); ++k)
-                    raiseAlong(line[k], line[(k + 1) % line.size()], top);
+                const float slope = slopeOf(corners);
+                for (const bool runUp : {false, true}) {
+                    const std::vector<std::array<float, 2>> line =
+                            waterline(corners, runUp ? level + SeaMap::MostRunUp : level);
+                    for (std::size_t k = 0; k < line.size(); ++k)
+                        raiseAlong(line[k], line[(k + 1) % line.size()], level, slope, runUp);
+                }
             }
         }
+    }
+
+    // How many metres the triangle rises for each metre across, within the statics' limits.
+    static float slopeOf(const std::array<std::array<float, 3>, 3> &corners)
+    {
+        const auto &[a, b, c] = corners;
+        const std::array<float, 3> u{b[0] - a[0], b[1] - a[1], b[2] - a[2]};
+        const std::array<float, 3> v{c[0] - a[0], c[1] - a[1], c[2] - a[2]};
+        const float x = u[1] * v[2] - u[2] * v[1];
+        const float y = u[2] * v[0] - u[0] * v[2];
+        const float z = u[0] * v[1] - u[1] * v[0];
+        const float across = std::hypot(x, z);
+        if (std::abs(y) * MostStaticSlope <= across)
+            return MostStaticSlope;
+        return std::max(across / std::abs(y), LeastStaticSlope);
+    }
+
+    // The water's level at the nearest point that has water, if there is one within reach. Statics
+    // on a beach often stand past the end of the sea's panels.
+    float levelNear(float x, float z) const
+    {
+        const std::size_t middle = nearestPoint(x, z);
+        if (middle == None)
+            return Dry;
+        const auto column = std::int64_t(middle % m_width);
+        const auto row = std::int64_t(middle / m_width);
+        for (std::int64_t reach = 0; reach <= LevelReach; ++reach) {
+            float best = Dry;
+            std::int64_t bestSquare = 0;
+            for (std::int64_t r = row - reach; r <= row + reach; ++r) {
+                for (std::int64_t c = column - reach; c <= column + reach; ++c) {
+                    const bool onRing = std::max(std::abs(r - row), std::abs(c - column)) == reach;
+                    if (!onRing || r < 0 || c < 0 || r >= m_height || c >= m_width)
+                        continue;
+                    const float level = m_levels[index(std::uint32_t(c), std::uint32_t(r))];
+                    const std::int64_t square = (r - row) * (r - row) + (c - column) * (c - column);
+                    if (level != Dry && (best == Dry || square < bestSquare)) {
+                        best = level;
+                        bestSquare = square;
+                    }
+                }
+            }
+            if (best != Dry)
+                return best;
+        }
+        return Dry;
     }
 
     // The lowest and highest corner of the box around the placed model.
@@ -247,8 +358,11 @@ private:
     }
 
     // Raises every point on the way from one place to the other, stepping only along the rows and
-    // columns, so that water can't slip through between two raised points.
-    void raiseAlong(std::array<float, 2> from, std::array<float, 2> to, float top)
+    // columns, so that water can't slip through between two raised points. With onlyLand, points
+    // under the calm water stay as they are: a deck low over the sea has water under it. Where
+    // several surfaces meet the water at one point, the gentlest decides.
+    void raiseAlong(std::array<float, 2> from, std::array<float, 2> to, float level, float slope,
+                    bool onlyLand)
     {
         auto column = std::int64_t(std::round(from[0] / m_ground.cellSize));
         auto row = std::int64_t(std::round(from[1] / m_ground.cellSize));
@@ -266,8 +380,14 @@ private:
         std::int64_t rowsDone = 0;
         while (true) {
             if (column >= 0 && row >= 0 && column < m_width && row < m_height) {
-                float &raised = m_staticTops[index(std::uint32_t(column), std::uint32_t(row))];
-                raised = std::max(raised, top);
+                const auto c = std::uint32_t(column);
+                const auto r = std::uint32_t(row);
+                const std::size_t i = index(c, r);
+                const bool underWater = m_levels[i] > bareGroundAt(c, r);
+                if ((!onlyLand || !underWater) && slope < m_staticSlopes[i]) {
+                    m_staticSlopes[i] = slope;
+                    m_staticTops[i] = level + slope * m_ground.cellSize;
+                }
             }
             if (columnsDone == across && rowsDone == down)
                 break;
@@ -401,8 +521,13 @@ private:
             shore.x = std::lerp(float(column), float(otherColumn), part) * m_ground.cellSize;
             shore.z = std::lerp(float(row), float(otherRow), part) * m_ground.cellSize;
             shore.level = level;
-            shore.steepness = (land - bottom) / m_ground.cellSize;
+            // A static's own surface decides, not the sea floor in front of it.
+            const float staticSlope = m_staticSlopes[index(otherColumn, otherRow)];
+            shore.steepness = staticSlope != Infinity ? staticSlope
+                                                      : (land - bottom) / m_ground.cellSize;
             shore.depth = level - bottom;
+            shore.energy = energyAt(column, row, std::int64_t(column) - otherColumn,
+                                    std::int64_t(row) - otherRow, part * m_ground.cellSize);
             shores.push_back(shore);
         };
         for (std::uint32_t row = 0; row < m_height; ++row) {
@@ -414,6 +539,36 @@ private:
             }
         }
         return shores;
+    }
+
+    // The share of the waves' force that reaches a shore. Walks out to sea from its wet point, which
+    // lies `before` metres from it, one cell at a time, to where the water is deep enough that the
+    // waves don't break. Land on the way, as in a narrow channel, ends it as shallow.
+    float energyAt(std::uint32_t column, std::uint32_t row, std::int64_t columnStep,
+                   std::int64_t rowStep, float before) const
+    {
+        // Past this far, almost nothing would be left anyway.
+        const float farthest = 4 * SeaMap::FrictionLength;
+        const auto mostCells = std::int64_t(std::ceil(farthest / m_ground.cellSize));
+        float shallow = farthest; // metres of breaking water before the shore
+        for (std::int64_t k = 0; k <= mostCells; ++k) {
+            const std::int64_t c = column + k * columnStep;
+            const std::int64_t r = row + k * rowStep;
+            if (c < 0 || r < 0 || c >= m_width || r >= m_height) {
+                shallow = before + float(k) * m_ground.cellSize; // the open sea beyond the edge
+                break;
+            }
+            const auto cc = std::uint32_t(c);
+            const auto rr = std::uint32_t(r);
+            const float level = m_levels[index(cc, rr)];
+            if (level == Dry || groundAt(cc, rr) >= level)
+                break;
+            if (level - bareGroundAt(cc, rr) >= SeaMap::BreakingDepth) {
+                shallow = before + float(k) * m_ground.cellSize;
+                break;
+            }
+        }
+        return std::exp(-shallow / SeaMap::FrictionLength);
     }
 
     // For every point, which shore is the nearest. Points learn it from their neighbours, in one
@@ -509,7 +664,7 @@ private:
     }
 
     // Neighbouring points can have different nearest shores, and waves must not change abruptly.
-    void smoothSteepness(SeaMap &map) const
+    void smoothImpact(SeaMap &map) const
     {
         const std::vector<SeaMap::Point> before = map.points;
         for (std::uint32_t row = 1; row + 1 < m_height; ++row) {
@@ -517,9 +672,9 @@ private:
                 float sum = 0;
                 for (std::uint32_t r = row - 1; r <= row + 1; ++r) {
                     for (std::uint32_t c = column - 1; c <= column + 1; ++c)
-                        sum += before[index(c, r)].steepness;
+                        sum += before[index(c, r)].impact;
                 }
-                map.points[index(column, row)].steepness = sum / 9;
+                map.points[index(column, row)].impact = sum / 9;
             }
         }
     }
@@ -529,6 +684,7 @@ private:
     std::uint32_t m_height;
     std::vector<float> m_levels; // of the water, whether or not the ground is higher
     std::vector<float> m_staticTops; // where statics meet the water, Dry elsewhere
+    std::vector<float> m_staticSlopes; // of the statics' surfaces there, Infinity elsewhere
     std::span<const PlacedModel> m_statics;
 };
 

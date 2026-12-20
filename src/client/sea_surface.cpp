@@ -30,7 +30,10 @@ constexpr int Rings = 6;
 // The mesh follows the camera in steps of twice the largest cell, so that no vertex slides along.
 constexpr float CameraStep = float(2 << Rings) * SmallestCell;
 
-constexpr float SteepShore = 0.45f; // a shore that waves hit instead of washing up
+// A shore that waves hit and throw spray up, at 55 degrees or more: rocks and walls, not beaches.
+// spray.gdshader starts its spray at the same steepness, and gives full spray from 70 degrees.
+constexpr float SteepShore = 1.428f;
+constexpr float SpentWaves = 0.05f; // waves that reach a shore with less force throw no spray
 constexpr int PuffsPerShore = 24;
 
 class SeaMesh
@@ -154,13 +157,13 @@ godot::Ref<godot::MultiMesh> createSpray(const SeaMap &sea)
 
     godot::PackedFloat32Array puffs;
     for (const SeaMap::Shore &shore : sea.shores) {
-        if (shore.steepness < SteepShore)
+        if (shore.steepness < SteepShore || shore.energy < SpentWaves)
             continue;
         for (int i = 0; i < PuffsPerShore; ++i) {
             for (const float value : {1.f, 0.f, 0.f, shore.x + (next() - 0.5f) * 4, //
                                       0.f, 1.f, 0.f, shore.level, //
                                       0.f, 0.f, 1.f, -shore.z + (next() - 0.5f) * 4, //
-                                      shore.steepness, shore.depth, next(), next()})
+                                      shore.steepness, shore.energy, next(), next()})
                 puffs.push_back(value);
         }
     }

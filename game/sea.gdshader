@@ -31,7 +31,7 @@ void vertex()
 	VERTEX.y = sea.r + height;
 
 	// Breaking crests tip over towards the shore.
-	vec2 seaward = vec2(sea_x.g - sea.g, sea_z.g - sea.g) / 0.75;
+	vec2 seaward = seaward_at(place, 0.75);
 	if (sea.g > 1.0)
 		VERTEX.xz -= seaward * crest * 0.7 * (1.0 - smoothstep(100.0, 250.0, eye_distance));
 

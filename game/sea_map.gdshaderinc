@@ -2,7 +2,8 @@
 // Reads the map of the open sea, which the client makes from the ground (src/data/sea_map.h).
 
 // One texel for each corner of the ground's cells: the calm sea's level, the distance to the shore
-// (below zero on land), the steepness of the shore, and the depth (below zero above the sea).
+// (below zero on land), how hard waves hit the shore (its steepness, less the force they lose on a
+// shallow approach), and the depth (below zero above the sea).
 uniform sampler2D sea_map : filter_linear, repeat_disable;
 uniform float cell_size = 4.0;
 
@@ -36,6 +37,17 @@ bool is_sea(vec2 place)
 	vec2 last = vec2(textureSize(sea_map, 0) - 1);
 	return all(greaterThanEqual(cell, vec2(0.0))) && all(lessThanEqual(cell, last))
 			&& sea_at(place).g > -SEA_EDGE;
+}
+
+// The way out to sea from the shore, a direction of length 1, measured over step metres. None where
+// the distance to the shore jumps, next to water that isn't the sea.
+vec2 seaward_at(vec2 place, float step)
+{
+	float here = sea_at(place).g;
+	vec2 slope = vec2(sea_at(place + vec2(step, 0.0)).g - here,
+			sea_at(place + vec2(0.0, step)).g - here) / step;
+	float steepness = length(slope);
+	return steepness > 0.01 && steepness < 2.0 ? slope / steepness : vec2(0.0);
 }
 
 // The ground's height, on the same triangles that the ground is drawn with.
