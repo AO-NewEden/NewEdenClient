@@ -11,6 +11,8 @@ add_library(neweden-data STATIC
     little_endian.h
     mipmaps.cpp
     mipmaps.h
+    model.cpp
+    model.h
     object_archive.cpp
     object_archive.h
     original_texture.cpp

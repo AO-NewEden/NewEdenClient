@@ -99,7 +99,7 @@ The client uses a folder `textures` next to its program, or the one given with
 `--textures=<target folder>`. Textures that are missing there are converted when they are needed.
 
 `rdbinfo` lists what an
-installation's database contains. `--verify` also reads every record, and `--playfields` lists the
+installation's database contains. `--verify` also reads every record and model, and `--playfields` lists the
 outdoor playfields with their size, liquids and placed objects:
 
 ```sh

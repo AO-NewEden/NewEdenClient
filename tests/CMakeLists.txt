@@ -9,6 +9,7 @@ add_executable(neweden-data-tests
     background_work_test.cpp
     dds_file_test.cpp
     image_file_test.cpp
+    model_test.cpp
     object_archive_test.cpp
     original_texture_test.cpp
     placed_objects_test.cpp

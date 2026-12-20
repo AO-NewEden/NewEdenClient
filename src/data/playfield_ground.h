@@ -13,6 +13,8 @@ namespace neweden {
 namespace RecordType {
 constexpr std::uint32_t Playfield = 1000001;
 constexpr std::uint32_t Ground = 1000009;
+constexpr std::uint32_t Model = 1010001;
+constexpr std::uint32_t LowDetailModel = 1010026; // with the same id as its Model
 constexpr std::uint32_t ObjectTexture = 1010004;
 constexpr std::uint32_t GroundTexture = 1010006;
 } // namespace RecordType

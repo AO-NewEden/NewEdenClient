@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Lists what a game installation's resource database contains, and can check every record.
+#include "model.h"
 #include "placed_objects.h"
 #include "playfield_ground.h"
 #include "playfield_water.h"
@@ -39,13 +40,23 @@ std::size_t verifyRecords(const ResourceDatabase &database)
 {
     std::size_t damaged = 0;
     std::string error;
+    std::size_t models = 0;
     for (const auto &entry : database.entries()) {
-        if (!database.read(entry.type, entry.id, error)) {
+        const auto record = database.read(entry.type, entry.id, error);
+        if (!record) {
             std::cerr << error << '\n';
             ++damaged;
+        } else if (entry.type == neweden::RecordType::Model
+                   || entry.type == neweden::RecordType::LowDetailModel) {
+            if (neweden::readModel(*record, error)) {
+                ++models;
+            } else {
+                std::cerr << entry.type << ':' << entry.id << ": " << error << '\n';
+                ++damaged;
+            }
         }
     }
-    std::cout << "Damaged: " << damaged << " records\n";
+    std::cout << "Readable models: " << models << "\nDamaged: " << damaged << " records\n";
     return damaged;
 }
 
