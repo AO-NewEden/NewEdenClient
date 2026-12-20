@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Uses small pictures made here, never files from the game.
+#include "image_file.h"
+
+#include <zlib.h>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <cstdint>
+#include <cstdlib>
+#include <vector>
+
+using neweden::readImage;
+
+namespace {
+
+using File = std::vector<unsigned char>;
+
+void put(File &file, std::uint32_t value, int size, bool bigEndian = false)
+{
+    for (int i = 0; i < size; ++i)
+        file.push_back((unsigned char)(value >> (8 * (bigEndian ? size - 1 - i : i))));
+}
+
+void putChunk(File &file, const std::string &type, const File &contents)
+{
+    put(file, std::uint32_t(contents.size()), 4, true);
+    const std::size_t start = file.size();
+    file.insert(file.end(), type.begin(), type.end());
+    file.insert(file.end(), contents.begin(), contents.end());
+    put(file, std::uint32_t(crc32(0, &file[start], uInt(file.size() - start))), 4, true);
+}
+
+// 2 x 1 pixels: half transparent red, then solid blue.
+File makePng()
+{
+    File file{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'};
+    putChunk(file, "IHDR", {0, 0, 0, 2, 0, 0, 0, 1, 8, 6, 0, 0, 0});
+    const File row{0, 255, 0, 0, 128, 0, 0, 255, 255};
+    File packed(compressBound(uLong(row.size())));
+    uLongf size = uLongf(packed.size());
+    REQUIRE(compress(packed.data(), &size, row.data(), uLong(row.size())) == Z_OK);
+    packed.resize(size);
+    putChunk(file, "IDAT", packed);
+    putChunk(file, "IEND", {});
+    return file;
+}
+
+// 1 x 2 pixels without alpha: green above blue. BMP files start with the lowest row.
+File makeBmp()
+{
+    File file{'B', 'M'};
+    for (const std::uint32_t value : {62u, 0u, 54u, 40u, 1u, 2u})
+        put(file, value, 4);
+    put(file, 1, 2);
+    put(file, 24, 2);
+    for (const std::uint32_t value : {0u, 8u, 0u, 0u, 0u, 0u})
+        put(file, value, 4);
+    for (const int value : {255, 0, 0, 0, 0, 255, 0, 0})
+        file.push_back((unsigned char)value);
+    return file;
+}
+
+// 8 x 8 pixels of one colour: 200, 100, 50.
+const File Jpeg{
+    0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01,
+    0x00, 0x01, 0x00, 0x00, 0xff, 0xdb, 0x00, 0x43, 0x00, 0x03, 0x02, 0x02, 0x03, 0x02, 0x02, 0x03,
+    0x03, 0x03, 0x03, 0x04, 0x03, 0x03, 0x04, 0x05, 0x08, 0x05, 0x05, 0x04, 0x04, 0x05, 0x0a, 0x07,
+    0x07, 0x06, 0x08, 0x0c, 0x0a, 0x0c, 0x0c, 0x0b, 0x0a, 0x0b, 0x0b, 0x0d, 0x0e, 0x12, 0x10, 0x0d,
+    0x0e, 0x11, 0x0e, 0x0b, 0x0b, 0x10, 0x16, 0x10, 0x11, 0x13, 0x14, 0x15, 0x15, 0x15, 0x0c, 0x0f,
+    0x17, 0x18, 0x16, 0x14, 0x18, 0x12, 0x14, 0x15, 0x14, 0xff, 0xdb, 0x00, 0x43, 0x01, 0x03, 0x04,
+    0x04, 0x05, 0x04, 0x05, 0x09, 0x05, 0x05, 0x09, 0x14, 0x0d, 0x0b, 0x0d, 0x14, 0x14, 0x14, 0x14,
+    0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14,
+    0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14,
+    0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0xff, 0xc0,
+    0x00, 0x11, 0x08, 0x00, 0x08, 0x00, 0x08, 0x03, 0x01, 0x11, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11,
+    0x01, 0xff, 0xc4, 0x00, 0x14, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0xff, 0xc4, 0x00, 0x14, 0x10, 0x01, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xc4, 0x00,
+    0x15, 0x01, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x07, 0x08, 0xff, 0xc4, 0x00, 0x14, 0x11, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xda, 0x00, 0x0c, 0x03, 0x01,
+    0x00, 0x02, 0x11, 0x03, 0x11, 0x00, 0x3f, 0x00, 0x20, 0x3d, 0x48, 0x3f, 0xff, 0xd9};
+
+std::vector<int> pixels(const File &file)
+{
+    std::string error;
+    const auto image = readImage(std::as_bytes(std::span(file)), error);
+    INFO(error);
+    REQUIRE(image);
+    REQUIRE(image->pixels.size() == std::size_t(image->width) * image->height * 4);
+    std::vector<int> values{int(image->width), int(image->height)};
+    for (const std::byte value : image->pixels)
+        values.push_back(std::to_integer<int>(value));
+    return values;
+}
+
+// As the game stores many of its images.
+File hidden(File file, unsigned char number)
+{
+    file[0] = number;
+    file[1] = file[2] = file[3] = 0;
+    return file;
+}
+
+} // namespace
+
+TEST_CASE("PNG images keep their transparency")
+{
+    CHECK(pixels(makePng()) == std::vector{2, 1, 255, 0, 0, 128, 0, 0, 255, 255});
+}
+
+TEST_CASE("BMP images are the right way up")
+{
+    CHECK(pixels(makeBmp()) == std::vector{1, 2, 0, 255, 0, 255, 0, 0, 255, 255});
+}
+
+TEST_CASE("JPEG images are read")
+{
+    const auto values = pixels(Jpeg);
+    REQUIRE(values.size() == 2 + 8 * 8 * 4);
+    CHECK((values[0] == 8 && values[1] == 8));
+    CHECK(std::abs(values[2] - 200) <= 2);
+    CHECK(std::abs(values[3] - 100) <= 2);
+    CHECK(std::abs(values[4] - 50) <= 2);
+    CHECK(values[5] == 255);
+}
+
+TEST_CASE("Images with a hidden format are read")
+{
+    for (const unsigned char number : {0, 2, 14})
+        CHECK(pixels(hidden(makePng(), number)) == pixels(makePng()));
+    for (const unsigned char number : {1, 3, 15})
+        CHECK(pixels(hidden(Jpeg, number)) == pixels(Jpeg));
+}
+
+TEST_CASE("Files that aren't a readable image are refused")
+{
+    File hugePng{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'};
+    putChunk(hugePng, "IHDR", {0x7f, 0xff, 0xff, 0xff, 0x7f, 0xff, 0xff, 0xff, 8, 6, 0, 0, 0});
+    File cutPng = makePng();
+    cutPng.resize(40);
+    for (const File &file : {File(), File{0x89, 'P'}, File(100, 'x'), hidden(File(100, 0), 16),
+                             hidden(File(100, 'x'), 2), hugePng, cutPng}) {
+        CAPTURE(file.size());
+        std::string error;
+        CHECK_FALSE(readImage(std::as_bytes(std::span(file)), error));
+        CHECK_FALSE(error.empty());
+    }
+}

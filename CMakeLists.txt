@@ -7,9 +7,9 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_BINARY_DIR)
     message(FATAL_ERROR "Build in a separate folder: cmake --preset <name> -B <folder>")
 endif()
 
-foreach(library bc7enc_rdo godot-cpp zlib)
-    if(NOT EXISTS "${CMAKE_SOURCE_DIR}/third_party/${library}/CMakeLists.txt")
-        message(FATAL_ERROR "${library} is missing. Run: git submodule update --init")
+foreach(file bc7enc_rdo/bc7enc.cpp godot-cpp/CMakeLists.txt stb/stb_image.h zlib/CMakeLists.txt)
+    if(NOT EXISTS "${CMAKE_SOURCE_DIR}/third_party/${file}")
+        message(FATAL_ERROR "third_party/${file} is missing. Run: git submodule update --init")
     endif()
 endforeach()
 

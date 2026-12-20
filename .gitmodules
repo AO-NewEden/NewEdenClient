@@ -7,3 +7,6 @@
 [submodule "bc7enc_rdo"]
 	path = third_party/bc7enc_rdo
 	url = https://github.com/richgel999/bc7enc_rdo.git
+[submodule "stb"]
+	path = third_party/stb
+	url = https://github.com/nothings/stb.git

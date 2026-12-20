@@ -2,6 +2,7 @@
 #include "ground_tiles.h"
 
 #include "dds_file.h"
+#include "image_file.h"
 #include "playfield_ground.h"
 #include "resource_database.h"
 
@@ -30,26 +31,23 @@ godot::PackedByteArray toGodot(std::span<const std::byte> bytes)
     return result;
 }
 
-std::optional<TextureImage> unpackTile(const GroundImage &source, std::string &error)
+std::optional<TextureImage> unpackTile(std::span<const std::byte> file, std::string &error)
 {
-    godot::Ref<godot::Image> image;
-    image.instantiate();
-    const godot::PackedByteArray bytes = toGodot(source.file);
-    const godot::Error result = source.format == GroundImage::Format::Png
-            ? image->load_png_from_buffer(bytes)
-            : image->load_jpg_from_buffer(bytes);
-    if (result != godot::OK || image->is_empty()) {
-        error = "its image is damaged";
+    auto tile = readImage(file, error);
+    if (!tile)
         return {};
-    }
-    image->convert(godot::Image::FORMAT_RGB8); // the ground is never transparent
-    image->convert(godot::Image::FORMAT_RGBA8);
-    if (image->get_size() != godot::Vector2i(TileSide, TileSide))
-        image->resize(TileSide, TileSide, godot::Image::INTERPOLATE_CUBIC);
+    for (std::size_t i = 3; i < tile->pixels.size(); i += 4)
+        tile->pixels[i] = std::byte(255); // the ground is never transparent
+    if (tile->width == TileSide && tile->height == TileSide)
+        return tile;
 
+    const auto image = godot::Image::create_from_data(
+            std::int32_t(tile->width), std::int32_t(tile->height), false,
+            godot::Image::FORMAT_RGBA8, toGodot(tile->pixels));
+    image->resize(TileSide, TileSide, godot::Image::INTERPOLATE_CUBIC);
     const godot::PackedByteArray pixels = image->get_data();
-    TextureImage tile{TileSide, TileSide, std::vector<std::byte>(std::size_t(pixels.size()))};
-    std::memcpy(tile.pixels.data(), pixels.ptr(), tile.pixels.size());
+    tile = TextureImage{TileSide, TileSide, std::vector<std::byte>(std::size_t(pixels.size()))};
+    std::memcpy(tile->pixels.data(), pixels.ptr(), tile->pixels.size());
     return tile;
 }
 
@@ -76,7 +74,7 @@ godot::Ref<godot::Image> loadTile(const ResourceDatabase &database, const Textur
         return {};
 
     const auto decode = [&source](std::string &reason) { return unpackTile(*source, reason); };
-    const auto file = cache.load({RecordType::GroundTexture, id}, source->file, decode, error);
+    const auto file = cache.load({RecordType::GroundTexture, id}, *source, decode, error);
     if (file.empty())
         return {};
     const auto image = openDds(file);

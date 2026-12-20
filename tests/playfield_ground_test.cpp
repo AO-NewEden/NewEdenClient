@@ -157,8 +157,7 @@ TEST_CASE("Tiles in records without tile types have shorter numbers")
 TEST_CASE("A ground texture's image is found with and without a name before it")
 {
     const std::string header(12, '\0');
-    const auto format = GENERATE(GroundImage::Format::Jpeg, GroundImage::Format::Png);
-    const std::string image = format == GroundImage::Format::Png ? "\x89PNG image" : "\xff\xd8 image";
+    const std::string image = GENERATE("\x89PNG image", "\xff\xd8 image");
     const std::string name = GENERATE(std::string(), std::string(24, 'n'));
     const std::string record = header + name + image;
 
@@ -166,9 +165,7 @@ TEST_CASE("A ground texture's image is found with and without a name before it")
     const auto found = findGroundImage(std::as_bytes(std::span(record)), error);
     INFO(error);
     REQUIRE(found);
-    CHECK(found->format == format);
-    CHECK(std::string(reinterpret_cast<const char *>(found->file.data()), found->file.size())
-          == image);
+    CHECK(std::string(reinterpret_cast<const char *>(found->data()), found->size()) == image);
 }
 
 TEST_CASE("A ground texture without an image is refused")

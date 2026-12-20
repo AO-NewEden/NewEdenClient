@@ -19,7 +19,7 @@ namespace neweden {
 namespace {
 
 // Raise this when the conversion changes, so that every texture is converted again.
-constexpr std::uint32_t ConverterVersion = 1;
+constexpr std::uint32_t ConverterVersion = 2;
 
 // Our notes are in a part of the DDS header that other programs leave alone.
 constexpr std::size_t NotesStart = 32;

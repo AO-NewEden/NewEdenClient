@@ -221,7 +221,8 @@ std::optional<PlayfieldGround> readPlayfieldGround(std::span<const std::byte> re
     return ground;
 }
 
-std::optional<GroundImage> findGroundImage(std::span<const std::byte> record, std::string &error)
+std::optional<std::span<const std::byte>> findGroundImage(std::span<const std::byte> record,
+                                                          std::string &error)
 {
     // Most records have the texture's name before the image.
     for (const std::size_t offset : {RecordHeaderSize, RecordHeaderSize + TextureNameSize}) {
@@ -229,10 +230,8 @@ std::optional<GroundImage> findGroundImage(std::span<const std::byte> record, st
         const auto startsWith = [&](Bytes mark) {
             return file.size() >= mark.size() && std::ranges::equal(file.first(mark.size()), mark);
         };
-        if (startsWith(JpegMark))
-            return GroundImage{GroundImage::Format::Jpeg, file};
-        if (startsWith(PngMark))
-            return GroundImage{GroundImage::Format::Png, file};
+        if (startsWith(JpegMark) || startsWith(PngMark))
+            return file;
     }
     error = "the ground texture has no JPEG or PNG image";
     return std::nullopt;

@@ -5,6 +5,8 @@ add_library(neweden-data STATIC
     background_work.h
     dds_file.cpp
     dds_file.h
+    image_file.cpp
+    image_file.h
     little_endian.h
     mipmaps.cpp
     mipmaps.h
@@ -25,5 +27,6 @@ add_library(neweden-data STATIC
 target_compile_features(neweden-data PUBLIC cxx_std_20)
 target_compile_options(neweden-data PRIVATE -Wall -Wextra)
 target_include_directories(neweden-data PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_include_directories(neweden-data SYSTEM PRIVATE "${CMAKE_SOURCE_DIR}/third_party/stb")
 target_link_libraries(neweden-data PRIVATE bc7enc ZLIB::ZLIBSTATIC PUBLIC Threads::Threads)
 set_target_properties(neweden-data PROPERTIES POSITION_INDEPENDENT_CODE ON)
