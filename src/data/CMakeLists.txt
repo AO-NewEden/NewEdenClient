@@ -1,7 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Game file reading. Must not depend on Godot.
 add_library(neweden-data STATIC
+    dds_file.cpp
+    dds_file.h
     little_endian.h
+    mipmaps.cpp
+    mipmaps.h
     playfield_ground.cpp
     playfield_ground.h
     playfield_water.cpp
