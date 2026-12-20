@@ -37,10 +37,14 @@ struct PlayfieldGround
     std::vector<std::uint16_t> tileTextures; // ids of GroundTexture records
 };
 
-// Both take a record's contents. They return nothing and set error if it's damaged.
+// These take a record's contents. They return nothing and set error if it's damaged.
 std::optional<std::string> readPlayfieldName(std::span<const std::byte> record, std::string &error);
 std::optional<PlayfieldGround> readPlayfieldGround(std::span<const std::byte> record,
                                                    std::string &error);
+
+// The JPEG file inside a GroundTexture record. It is part of the record, so keep that.
+std::optional<std::span<const std::byte>> findGroundImage(std::span<const std::byte> record,
+                                                          std::string &error);
 
 // False for the small unnamed playfields, whose ground is stored in a way we can't read yet.
 bool isKnownGroundFormat(std::span<const std::byte> record);

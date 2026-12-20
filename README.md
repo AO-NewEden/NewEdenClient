@@ -3,7 +3,8 @@
 An open source, cross-platform Anarchy Online client, written in C++ with the
 [Godot](https://godotengine.org) engine.
 
-The project is at its very beginning. It opens a test scene and has no game features yet.
+The project is at its very beginning. It draws the ground of outdoor playfields, and has no game
+features yet.
 
 ## Requirements
 
@@ -40,14 +41,23 @@ The finished library goes into `game/bin/`, where Godot looks for it.
 
 ## Run
 
-Import the project once, then start it:
+Import the project once, then start it with the folder of your Anarchy Online installation, the one
+that contains `cd_image`:
 
 ```sh
 godot --headless --path game --import
-godot --path game
+godot --path game -- --game=<game folder> --playfield=565
 ```
 
-The test scene shows a cube, with the client and Godot versions in the top left corner.
+This draws the ground of Newland Desert. Try 540 for Old Athen; `rdbinfo --playfields` lists the
+others. Buildings, plants and water are still missing.
+
+| Control | Action |
+| --- | --- |
+| W, A, S, D | Fly |
+| E, Q | Up, down |
+| Shift | Faster |
+| Right mouse button, held | Look around |
 
 ## Test
 

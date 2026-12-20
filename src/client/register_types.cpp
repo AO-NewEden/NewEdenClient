@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "register_types.h"
 
+#include "fly_camera.h"
+#include "playfield_terrain.h"
+#include "playfield_test.h"
 #include "startup_label.h"
 
 #include <gdextension_interface.h>
@@ -11,7 +14,11 @@ void initialize_neweden(godot::ModuleInitializationLevel level)
     if (level != godot::MODULE_INITIALIZATION_LEVEL_SCENE)
         return;
 
-    GDREGISTER_CLASS(neweden::StartupLabel);
+    // Runtime classes do nothing while a scene is open in the editor.
+    GDREGISTER_RUNTIME_CLASS(neweden::FlyCamera);
+    GDREGISTER_RUNTIME_CLASS(neweden::PlayfieldTerrain);
+    GDREGISTER_RUNTIME_CLASS(neweden::PlayfieldTest);
+    GDREGISTER_RUNTIME_CLASS(neweden::StartupLabel);
 }
 
 void uninitialize_neweden(godot::ModuleInitializationLevel)

@@ -1,5 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-only
 add_library(neweden SHARED
+    fly_camera.cpp
+    fly_camera.h
+    playfield_terrain.cpp
+    playfield_terrain.h
+    playfield_test.cpp
+    playfield_test.h
     register_types.cpp
     register_types.h
     startup_label.cpp
@@ -9,7 +15,7 @@ add_library(neweden SHARED
 target_compile_features(neweden PRIVATE cxx_std_20)
 target_compile_definitions(neweden PRIVATE NEWEDEN_VERSION="${PROJECT_VERSION}")
 target_compile_options(neweden PRIVATE -Wall -Wextra)
-target_link_libraries(neweden PRIVATE godot-cpp)
+target_link_libraries(neweden PRIVATE godot-cpp neweden-data)
 
 if(WIN32)
     # Players don't have the MinGW runtime libraries.

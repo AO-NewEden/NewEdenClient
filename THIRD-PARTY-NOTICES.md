@@ -2,7 +2,8 @@
 
 ## AO-VK
 
-`src/data/playfield_ground.cpp` follows the ground format notes and decoding tool of
+`src/data/playfield_ground.cpp`, `src/client/playfield_terrain.cpp` and `game/ground.gdshader` follow
+the ground format notes, decoding tool and ground renderer of
 [AO-VK](https://github.com/wannabuh/ao-vk), as published in
 [AO-VK Live](https://github.com/Vitecval/ao-vk-live).
 

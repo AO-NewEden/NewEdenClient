@@ -20,6 +20,9 @@ constexpr std::size_t RecordHeaderSize = 12; // type, id, version
 constexpr std::size_t NameOffset = RecordHeaderSize + 8;
 constexpr std::size_t NameSize = 32;
 
+constexpr std::size_t TextureNameSize = 24;
+constexpr std::array JpegMark{std::byte{0xff}, std::byte{0xd8}};
+
 constexpr std::size_t GroundHeaderSize = 26; // up to the list of tile textures
 constexpr std::array GroundMark{std::byte{'C'}, std::byte{'H'}, std::byte{'G'}, std::byte{'A'}};
 
@@ -215,6 +218,19 @@ std::optional<PlayfieldGround> readPlayfieldGround(std::span<const std::byte> re
         }
     }
     return ground;
+}
+
+std::optional<std::span<const std::byte>> findGroundImage(std::span<const std::byte> record,
+                                                          std::string &error)
+{
+    // Most records have the texture's name before the image.
+    for (const std::size_t offset : {RecordHeaderSize, RecordHeaderSize + TextureNameSize}) {
+        if (record.size() >= offset + JpegMark.size()
+            && std::ranges::equal(record.subspan(offset, JpegMark.size()), JpegMark))
+            return record.subspan(offset);
+    }
+    error = "the ground texture has no JPEG image";
+    return std::nullopt;
 }
 
 } // namespace neweden
