@@ -10,6 +10,7 @@ add_executable(neweden-data-tests
     dds_file_test.cpp
     image_file_test.cpp
     original_texture_test.cpp
+    placed_objects_test.cpp
     playfield_ground_test.cpp
     playfield_water_test.cpp
     resource_database_test.cpp

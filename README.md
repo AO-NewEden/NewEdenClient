@@ -100,7 +100,7 @@ The client uses a folder `textures` next to its program, or the one given with
 
 `rdbinfo` lists what an
 installation's database contains. `--verify` also reads every record, and `--playfields` lists the
-outdoor playfields with their size and liquids:
+outdoor playfields with their size, liquids and placed objects:
 
 ```sh
 cmake --build ../build/linux-debug --target rdbinfo

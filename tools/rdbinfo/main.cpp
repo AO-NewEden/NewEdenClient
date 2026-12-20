@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Lists what a game installation's resource database contains, and can check every record.
+#include "placed_objects.h"
 #include "playfield_ground.h"
 #include "playfield_water.h"
 #include "resource_database.h"
@@ -7,8 +8,14 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <map>
+#include <optional>
+#include <set>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -42,10 +49,25 @@ std::size_t verifyRecords(const ResourceDatabase &database)
     return damaged;
 }
 
-// Lists every playfield with ground: its id, name, size, heights and liquids. Returns how many are
-// damaged.
-std::size_t listPlayfields(const ResourceDatabase &database)
+// The objects placed in an outdoor playfield. Folder is the database's; their files are beside it.
+std::optional<neweden::PlacedObjects> readObjects(const std::filesystem::path &folder,
+                                                  std::uint32_t playfield, std::string &error)
 {
+    const auto path = folder / ".." / "statels" / (std::to_string(playfield) + ".pf");
+    std::ifstream stream(path, std::ios::binary);
+    if (!stream) {
+        error = "it has no file with object placements";
+        return std::nullopt;
+    }
+    const std::string file{std::istreambuf_iterator<char>(stream), {}};
+    return neweden::readPlacedObjects(std::as_bytes(std::span(file)), error);
+}
+
+// Lists every playfield with ground: its id, name, size, heights, liquids, objects and lights.
+// Returns how many are damaged.
+std::size_t listPlayfields(const ResourceDatabase &database, const std::filesystem::path &folder)
+{
+    std::size_t withoutObjects = 0;
     std::size_t readable = 0;
     std::size_t unknown = 0;
     std::size_t damaged = 0;
@@ -84,11 +106,23 @@ std::size_t listPlayfields(const ResourceDatabase &database)
             std::cout << "\tliquid " << type << ": " << triangles << " triangles";
         if (!neweden::findSea(*ground, *water).points.empty())
             std::cout << "\tsea";
+        const auto objects = readObjects(folder, entry.id, error);
+        if (objects) {
+            std::set<std::uint32_t> models;
+            for (const auto &object : objects->objects)
+                models.insert(object.model);
+            std::cout << '\t' << objects->objects.size() << " objects of " << models.size()
+                      << " models\t" << objects->lights.size() << " lights";
+        }
         std::cout << '\n';
+        if (!objects) {
+            std::cerr << entry.id << ": " << error << '\n';
+            ++withoutObjects;
+        }
         ++readable;
     }
     std::cout << "Ground: " << readable << " readable, " << unknown << " in an unknown format, "
-              << damaged << " damaged\n";
+              << damaged << " damaged\nWithout readable objects: " << withoutObjects << '\n';
     return damaged;
 }
 
@@ -110,7 +144,7 @@ int main(int argc, char **argv)
     }
 
     if (option == "--playfields")
-        return listPlayfields(*database) == 0 ? 0 : 1;
+        return listPlayfields(*database, argv[1]) == 0 ? 0 : 1;
 
     listTypes(*database);
     if (option == "--verify")

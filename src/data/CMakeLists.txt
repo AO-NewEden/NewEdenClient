@@ -12,6 +12,8 @@ add_library(neweden-data STATIC
     mipmaps.h
     original_texture.cpp
     original_texture.h
+    placed_objects.cpp
+    placed_objects.h
     playfield_ground.cpp
     playfield_ground.h
     playfield_water.cpp
