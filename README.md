@@ -80,7 +80,12 @@ The tests make their own small files and don't need the game.
 
 This repository contains no Anarchy Online files, and none may be added to it.
 
-The client reads them from your own installation and never changes them. `rdbinfo` lists what an
+The client reads them from your own installation and never changes them. The first visit to a playfield
+takes longer, because its textures are converted for the graphics card. They are kept in
+`~/.cache/NewEdenClient` on Linux and `%LOCALAPPDATA%\NewEdenClient` on Windows. That folder can be
+deleted at any time.
+
+`rdbinfo` lists what an
 installation's database contains. `--verify` also reads every record, and `--playfields` lists the
 outdoor playfields with their size and liquids:
 

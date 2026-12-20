@@ -47,6 +47,10 @@ public:
 
     std::filesystem::path filePath(const Texture &texture) const;
 
+    // Deletes unfinished files that a crash left behind. Files from the last hour stay, because
+    // another client could be writing them.
+    void removeLeftovers() const;
+
 private:
     std::filesystem::path m_folder;
 };

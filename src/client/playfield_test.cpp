@@ -6,6 +6,7 @@
 #include "resource_database.h"
 #include "sea_map.h"
 #include "sea_surface.h"
+#include "texture_cache.h"
 
 #include <godot_cpp/classes/camera3d.hpp>
 #include <godot_cpp/classes/label.hpp>
@@ -27,6 +28,11 @@ constexpr float StartHeight = 40; // metres above the ground
 godot::String text(const std::string &utf8)
 {
     return godot::String::utf8(utf8.c_str());
+}
+
+std::filesystem::path toPath(const godot::String &path)
+{
+    return reinterpret_cast<const char8_t *>(path.utf8().get_data());
 }
 
 } // namespace
@@ -74,11 +80,9 @@ godot::String PlayfieldTest::load()
         return "The test scene is incomplete";
 
     const std::uint64_t start = godot::Time::get_singleton()->get_ticks_msec();
-    const godot::CharString utf8 = folder.path_join("cd_image/data/db").utf8();
-    const std::filesystem::path path(reinterpret_cast<const char8_t *>(utf8.get_data()));
-
     std::string error;
-    const auto database = ResourceDatabase::open(path, error);
+    const auto database = ResourceDatabase::open(toPath(folder.path_join("cd_image/data/db")),
+                                                 error);
     if (!database)
         return godot::vformat("Can't read the game's database: %s", text(error));
     if (playfield < 0 || playfield > UINT32_MAX)
@@ -92,10 +96,14 @@ godot::String PlayfieldTest::load()
     if (!water)
         return godot::vformat("Can't read playfield %d: %s", playfield, text(error));
 
+    const TextureCache textures(toPath(
+            godot::OS::get_singleton()->get_cache_dir().path_join("NewEdenClient/textures")));
+    textures.removeLeftovers();
+
     const float cellSize = ground->cellSize;
     if (!sea->load(findSea(*ground, *water), cellSize, error)
         || !liquids->load(*water, sea->map(), cellSize, error)
-        || !terrain->load(*database, std::move(*ground), error))
+        || !terrain->load(*database, textures, std::move(*ground), error))
         return godot::vformat("Can't draw playfield %d: %s", playfield, text(error));
 
     if (view.is_empty()) {

@@ -14,6 +14,7 @@
 namespace neweden {
 
 class ResourceDatabase;
+class TextureCache;
 
 // Draws the ground of an outdoor playfield, with the original tiles.
 //
@@ -25,7 +26,8 @@ class PlayfieldTerrain : public godot::Node3D
 
 public:
     // Replaces the ground. Returns false and sets error if it can't be drawn.
-    bool load(const ResourceDatabase &database, PlayfieldGround ground, std::string &error);
+    bool load(const ResourceDatabase &database, const TextureCache &cache, PlayfieldGround ground,
+              std::string &error);
 
     // The middle of the playfield, on the ground.
     godot::Vector3 middle() const;
@@ -37,6 +39,7 @@ private:
     float heightAt(std::uint32_t column, std::uint32_t row) const;
     godot::Vector3 normalAt(std::uint32_t column, std::uint32_t row) const;
     godot::Ref<godot::Texture2DArray> loadTiles(const ResourceDatabase &database,
+                                                const TextureCache &cache,
                                                 std::string &error) const;
     godot::Ref<godot::Material> createMaterial(const godot::Ref<godot::Texture2DArray> &tiles) const;
     godot::Ref<godot::Mesh> createChunk(std::uint32_t firstColumn, std::uint32_t firstRow) const;

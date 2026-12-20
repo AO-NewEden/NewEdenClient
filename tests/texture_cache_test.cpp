@@ -3,6 +3,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <chrono>
 #include <fstream>
 #include <future>
 
@@ -169,6 +170,26 @@ TEST_CASE("Textures work even if they can't be saved")
     CHECK_FALSE(test.load().empty());
     CHECK_FALSE(test.error.empty());
     CHECK(test.fileCount() == 0);
+}
+
+TEST_CASE("Only old unfinished files are deleted")
+{
+    TestCache test("cache-leftovers");
+    test.cache.removeLeftovers(); // there is no folder yet
+    test.load();
+    const auto texture = test.cache.filePath(test.texture);
+    const auto fresh = texture.parent_path() / "1-color.dds.1-1.tmp";
+    const auto old = texture.parent_path() / "2-color.dds.1-2.tmp";
+    const auto longAgo = std::filesystem::file_time_type::clock::now() - std::chrono::hours(2);
+    std::ofstream(fresh) << "being written";
+    std::ofstream(old) << "left behind";
+    std::filesystem::last_write_time(old, longAgo);
+    std::filesystem::last_write_time(texture, longAgo);
+
+    test.cache.removeLeftovers();
+    CHECK(std::filesystem::exists(texture));
+    CHECK(std::filesystem::exists(fresh));
+    CHECK_FALSE(std::filesystem::exists(old));
 }
 
 TEST_CASE("Several threads can load the same texture")

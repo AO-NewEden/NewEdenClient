@@ -8,6 +8,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <fstream>
 #include <random>
 #include <system_error>
@@ -24,6 +25,8 @@ constexpr std::uint32_t ConverterVersion = 1;
 constexpr std::size_t NotesStart = 32;
 constexpr std::size_t NotesEnd = 76;
 constexpr std::uint32_t Mark = 0x4344454e; // "NEDC"
+
+constexpr const char *TemporaryExtension = ".tmp";
 
 using Notes = std::array<std::uint32_t, 5>;
 
@@ -83,7 +86,7 @@ std::string temporaryEnding()
 {
     static const std::uint32_t client = std::random_device()();
     static std::atomic<std::uint32_t> count = 0;
-    return "." + std::to_string(client) + "-" + std::to_string(count++) + ".tmp";
+    return "." + std::to_string(client) + "-" + std::to_string(count++) + TemporaryExtension;
 }
 
 // Writes under another name first, so that nobody ever finds half a file.
@@ -144,6 +147,22 @@ std::filesystem::path TextureCache::filePath(const Texture &texture) const
     if (texture.cutoff > 0)
         name += "-cutoff" + std::to_string(texture.cutoff);
     return m_folder / std::to_string(texture.type) / (name + ".dds");
+}
+
+void TextureCache::removeLeftovers() const
+{
+    const auto oldest = std::filesystem::file_time_type::clock::now() - std::chrono::hours(1);
+    std::error_code problem;
+    std::vector<std::filesystem::path> leftovers;
+    for (std::filesystem::recursive_directory_iterator entry(m_folder, problem), end;
+         !problem && entry != end; entry.increment(problem)) {
+        std::error_code unknown;
+        if (entry->path().extension() == TemporaryExtension && entry->is_regular_file(unknown)
+            && entry->last_write_time(unknown) < oldest && !unknown)
+            leftovers.push_back(entry->path());
+    }
+    for (const std::filesystem::path &leftover : leftovers)
+        std::filesystem::remove(leftover, problem);
 }
 
 std::vector<std::byte> TextureCache::load(const Texture &texture,
