@@ -1,9 +1,11 @@
-[gd_resource type="Environment" load_steps=4 format=3]
+[gd_resource type="Environment" load_steps=5 format=3]
 
 [ext_resource type="Shader" path="res://night_sky.gdshader" id="shader"]
+[ext_resource type="Texture2D" path="res://wave_noise.tres" id="noise"]
 
 [sub_resource type="ShaderMaterial" id="sky_material"]
 shader = ExtResource("shader")
+shader_parameter/ring_noise = ExtResource("noise")
 
 [sub_resource type="Sky" id="sky"]
 sky_material = SubResource("sky_material")

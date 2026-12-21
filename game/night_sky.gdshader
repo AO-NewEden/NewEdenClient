@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Rubi-Ka's night sky: the original game's stars and galaxies, with its three moons in front of them,
-// and the air's faint glow above the horizon. The stars are a map of the sky, see
+// Rubi-Ka's night sky: the original game's stars and galaxies, with the planet's rings and its three
+// moons in front of them, and the air's faint glow above the horizon. The stars are a map of the sky, see
 // src/data/sky_dome.h.
 shader_type sky;
 
@@ -18,8 +18,56 @@ uniform float moon_brightness = 0.75;
 // Where the sun is, below the horizon. It lights the moons, and so makes their phases.
 uniform vec3 sun_direction = vec3(0.45, -0.35, 0.82);
 
-uniform vec3 air_colour : source_color = vec3(0.13, 0.17, 0.25);
+// The rings lie around the planet's equator, as the original's opening film shows them. From here,
+// away from the equator, they are an arch in the sky.
+uniform sampler2D ring_noise : filter_linear, repeat_enable;
+uniform vec3 ring_colour : source_color = vec3(0.3, 0.4, 0.58);
+uniform float ring_brightness = 0.6;
+uniform float latitude = 32.0; // degrees; the higher, the lower the arch
+uniform float ring_heading = 195.0; // degrees clockwise from north, of the arch's top
+
+uniform vec3 air_colour: source_color = vec3(0.13, 0.17, 0.25);
 uniform vec3 ground_colour : source_color = vec3(0.03, 0.04, 0.06);
+
+float band(float place, float inner, float outer, float inner_edge, float outer_edge)
+{
+	return smoothstep(inner - inner_edge, inner + inner_edge, place)
+			* (1.0 - smoothstep(outer - outer_edge, outer + outer_edge, place));
+}
+
+// How much of the rings there is in a direction. Distances are in radii of the planet, from its
+// middle.
+float rings(vec3 eye)
+{
+	float across = radians(ring_heading);
+	float up = radians(latitude);
+	vec3 top = vec3(sin(across), 0.0, -cos(across));
+	vec3 axis = vec3(0.0, sin(up), 0.0) - top * cos(up);
+	vec3 here = vec3(0.0, 1.0, 0.0);
+	float towards = dot(eye, axis);
+	if (towards > -0.001)
+		return 0.0; // on the other side of the sky
+	vec3 place = here - eye * dot(here, axis) / towards;
+	float away = length(place);
+	if (away > 3.4)
+		return 0.0;
+
+	float density = 0.5 * band(away, 1.42, 1.52, 0.03, 0.03) + 0.8 * band(away, 1.75, 2.15, 0.06, 0.1)
+			+ 0.6 * band(away, 2.4, 3.0, 0.08, 0.2) + 0.1 * band(away, 1.4, 3.0, 0.1, 0.3);
+	// Soft ringlets, and dust that gathers along them.
+	float ringlets = textureLod(ring_noise, vec2(away * 0.45, 0.37), 0.0).r;
+	vec3 east = cross(axis, here);
+	float around = atan(dot(place, normalize(east)), dot(place, cross(axis, normalize(east)))) / TAU;
+	float dust = textureLod(ring_noise, vec2(away * 0.6, around * 3.0), 0.0).r * 0.6
+			+ textureLod(ring_noise, vec2(away * 2.3, around * 13.0), 0.0).r * 0.4;
+	density *= 0.6 + 0.4 * smoothstep(0.25, 0.75, ringlets) + 0.9 * (dust - 0.5);
+
+	// The planet's shadow falls on the part behind it.
+	vec3 sun = normalize(sun_direction);
+	float along = dot(place, sun);
+	float lit = along > 0.0 ? 1.0 : smoothstep(0.97, 1.05, length(place - sun * along));
+	return density * mix(0.06, 1.0, lit);
+}
 
 void sky()
 {
@@ -28,6 +76,8 @@ void sky()
 	// Thick air near the horizon hides the stars.
 	float clear = smoothstep(0.0, 22.0, up);
 	vec3 colour = textureLod(stars, place, 0.0).rgb * star_brightness * clear;
+	float ring = rings(EYEDIR);
+	colour = colour * (1.0 - ring * 0.45) + ring_colour * ring_brightness * ring * mix(0.35, 1.0, clear);
 
 	for (int i = 0; i < 3 && has_moons; i++) {
 		vec3 middle = normalize(moon_directions[i]);
