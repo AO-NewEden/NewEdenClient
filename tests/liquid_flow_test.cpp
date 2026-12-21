@@ -207,6 +207,28 @@ TEST_CASE("A river without a lake runs off the edge of the map, or into the sea"
     CHECK(speedAt(toSea, 220, 120) == std::array<float, 2>{0, 0}); // the sea has waves instead
 }
 
+TEST_CASE("A river runs to a pipe under a road, and on behind it")
+{
+    // The road crosses the river between x = 112 and x = 128.
+    PlayfieldGround ground = makeRiver(false);
+    for (std::uint32_t row = 0; row <= Cells; ++row) {
+        for (std::uint32_t column = 28; column <= 32; ++column)
+            ground.heights[std::size_t(row) * ground.gridWidth + column] = 20;
+    }
+    const std::vector<WaterTriangle> water = riverWater(Level);
+    const LiquidFlow apart = findRiverFlow(ground, water, SeaMap());
+    CHECK(speedAt(apart, 180, 120) == std::array<float, 2>{0, 0});
+
+    const RiverEnd pipe[]{{104, 120, false}, {136, 120, true}};
+    const LiquidFlow joined = findRiverFlow(ground, water, SeaMap(), pipe);
+    for (const float x : {40.0f, 80.0f, 180.0f, 220.0f})
+        CHECK(speedAt(joined, x, 120)[0] > 0.7f);
+
+    // The other way around, it runs against the fall's direction to leave in the west.
+    const RiverEnd back[]{{136, 120, false}, {Side, 120, true}};
+    CHECK(speedAt(findRiverFlow(ground, water, SeaMap(), back), 180, 120)[0] < -0.7f);
+}
+
 TEST_CASE("Lava and water don't make each other flow")
 {
     CHECK(findRiverFlow(makeGround(), poolWith({Into}), SeaMap()).speeds.empty());

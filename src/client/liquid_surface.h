@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
-#include "biome.h"
 #include "playfield_ground.h"
 #include "playfield_water.h"
 #include "sea_map.h"
@@ -11,6 +10,7 @@
 #include <godot_cpp/classes/multi_mesh_instance3d.hpp>
 #include <godot_cpp/classes/texture2d.hpp>
 
+#include <cstdint>
 #include <span>
 #include <string>
 
@@ -23,10 +23,10 @@ class LiquidSurface : public godot::MeshInstance3D
 
 public:
     // Replaces the liquids, and leaves out what SeaSurface draws: the sea, and SeaSurface::map() of
-    // it. The ground tells how deep they are. The biome decides how clean water looks. Returns false
-    // and sets error if they can't be drawn.
-    bool load(std::span<const WaterTriangle> original, const PlayfieldGround &ground, Biome biome,
-              const SeaMap &sea, const godot::Ref<godot::Texture2D> &seaMap, std::string &error);
+    // it. The ground tells how deep they are. The playfield's biome decides how clean water looks,
+    // unless it's muddy, see isMuddy(). Returns false and sets error if they can't be drawn.
+    bool load(std::span<const WaterTriangle> original, const PlayfieldGround &ground,
+              std::uint32_t playfield, const SeaMap &sea, const godot::Ref<godot::Texture2D> &seaMap, std::string &error);
 
 protected:
     static void _bind_methods();

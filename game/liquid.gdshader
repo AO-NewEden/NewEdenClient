@@ -36,6 +36,7 @@ uniform float mirror_wind : hint_range(0.0, 1.0) = 0.0; // how steep the small w
 uniform float own_colour : hint_range(0.0, 1.0) = 0.65; // how much of it clean water mirrors no sky
 uniform float least_facing : hint_range(0.0, 0.1) = 0.08; // of clean water, see facing_normal()
 uniform float river_waves : hint_range(0.0, 1.0) = 0.27; // how steep they are where it runs fast
+uniform float wave_light : hint_range(0.0, 1.0) = 1.0; // how much the light on their sides shows
 uniform vec3 river_colour : source_color = vec3(0.09, 0.2, 0.24);
 
 // The mats of algae that float on ponds with scum, dark where they are thin.
@@ -275,8 +276,8 @@ void fragment()
 		}
 	}
 	// Its waves also show by the light on their sides, where the water mirrors little.
-	float glint = 1.0 + clamp((river.tilt.x + river.tilt.y) * 0.9 + (river.streaks - 0.4) * 0.7, -0.75, 1.8)
-			* runs;
+	float glint = 1.0 + clamp((river.tilt.x + river.tilt.y) * 0.9 * wave_light + (river.streaks - 0.4) * 0.7,
+			-0.75, 1.8) * runs;
 	vec4 weed = vec4(0.0);
 	if (swamp) {
 		float pixel = max(length(dFdx(world.xz)), length(dFdy(world.xz)));

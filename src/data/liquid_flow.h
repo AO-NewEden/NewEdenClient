@@ -3,6 +3,7 @@
 
 #include "playfield_ground.h"
 #include "playfield_water.h"
+#include "river_ends.h"
 #include "sea_map.h"
 
 #include <array>
@@ -33,7 +34,9 @@ LiquidFlow findLavaFlow(const PlayfieldGround &ground, std::span<const WaterTria
 // The same for plain water. What falls bring to a river without taking it away again runs out to the
 // sea or over the edge of the map. If it reaches neither, it ends up in the widest part, a lake. The
 // speeds go on for a few points over the banks, so that they don't sink towards them.
+//
+// Ends add what the game's files don't tell. A pool that has ends to leave through only uses those.
 LiquidFlow findRiverFlow(const PlayfieldGround &ground, std::span<const WaterTriangle> water,
-                         const SeaMap &sea);
+                         const SeaMap &sea, std::span<const RiverEnd> ends = {});
 
 } // namespace neweden

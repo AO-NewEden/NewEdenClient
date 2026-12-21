@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "liquid_surface.h"
 
+#include "biome.h"
 #include "lava_vents.h"
 #include "liquid_flow.h"
 #include "liquid_shape.h"
@@ -118,12 +119,19 @@ LakeLook lakeLook(Biome biome, Water water)
             {0.015f, 0.035f, 0.04f}, 0.35f}; // a forest lake: almost black, from the bank on
 }
 
-void setLakeLooks(godot::ShaderMaterial &material, Biome biome)
+// A river full of mud: brown, and greenish where it's deep.
+const LakeLook MuddyRiver{{0.34f, 0.28f, 0.17f}, {0.29f, 0.25f, 0.15f}, {0.25f, 0.25f, 0.15f},
+                          {0.20f, 0.24f, 0.145f}, 0.06f};
+const godot::Vector4 MuddyDepths(1.2f, 2.8f, 3.8f, 5.0f); // metres; these rivers are shallow
+const godot::Color MuddyFoam(0.80f, 0.72f, 0.60f);
+
+void setLakeLooks(godot::ShaderMaterial &material, Biome biome, bool muddy)
 {
     godot::PackedColorArray shallow, middle, deep, deepest;
     godot::PackedFloat32Array clear;
     for (const Water water : {Water::Clean, Water::Oasis, Water::Brown, Water::Scum, Water::Swamp}) {
-        const LakeLook look = lakeLook(biome, water);
+        const LakeLook look = muddy && water == Water::Clean ? MuddyRiver
+                                                             : lakeLook(biome, water);
         shallow.push_back(look.shallow);
         middle.push_back(look.middle);
         deep.push_back(look.deep);
@@ -147,6 +155,14 @@ void setLakeLooks(godot::ShaderMaterial &material, Biome biome)
         material.set_shader_parameter("least_facing", 0.01f);
     } else { // rivers keep the colour of the lakes
         material.set_shader_parameter("river_colour", lakeLook(biome, Water::Clean).middle * 1.3f);
+    }
+    if (muddy) { // it hides what is in it, but mirrors the banks and a little of the sky
+        material.set_shader_parameter("wave_light", 0.3f); // more would look like a bed of gravel
+        material.set_shader_parameter("lake_depths", MuddyDepths);
+        material.set_shader_parameter("river_colour", godot::Color(0.29f, 0.27f, 0.165f));
+        material.set_shader_parameter("foam_colour", MuddyFoam);
+        material.set_shader_parameter("own_colour", 0.4f);
+        material.set_shader_parameter("least_facing", 0.01f);
     }
 }
 
@@ -472,7 +488,8 @@ bool LiquidSurface::showQuads(godot::MultiMeshInstance3D *&node,
 }
 
 bool LiquidSurface::load(std::span<const WaterTriangle> original, const PlayfieldGround &ground,
-                         Biome biome, const SeaMap &sea, const godot::Ref<godot::Texture2D> &seaMap,
+                         std::uint32_t playfield, const SeaMap &sea,
+                         const godot::Ref<godot::Texture2D> &seaMap,
                          std::string &error)
 {
     set_mesh({});
@@ -489,6 +506,7 @@ bool LiquidSurface::load(std::span<const WaterTriangle> original, const Playfiel
 
     const std::vector<WaterTriangle> water = markSteepWater(original);
     const Surface lava = createLava(water);
+    const Biome biome = biomeOf(playfield);
     const Surface others = createWater(water, ground, biome);
     if (lava.positions.is_empty() && others.positions.is_empty())
         return true;
@@ -502,8 +520,8 @@ bool LiquidSurface::load(std::span<const WaterTriangle> original, const Playfiel
             return false;
         material->set_shader_parameter("has_sea", seaMap.is_valid());
         material->set_shader_parameter("sea_map", seaMap);
-        setLakeLooks(**material, biome);
-        showFlow(**material, findRiverFlow(ground, water, sea));
+        setLakeLooks(**material, biome, isMuddy(playfield));
+        showFlow(**material, findRiverFlow(ground, water, sea, riverEnds(playfield)));
         addSurface(**mesh, others, material);
         if (!showQuads(m_spray, createSpray(water, ground), "res://fall_spray.tres", HighestSpray,
                        error))

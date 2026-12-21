@@ -46,6 +46,8 @@ add_library(neweden-data STATIC
     png_text.h
     resource_database.cpp
     resource_database.h
+    river_ends.cpp
+    river_ends.h
     sea_map.cpp
     sea_map.h
     sky_dome.cpp

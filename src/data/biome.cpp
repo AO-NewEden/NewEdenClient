@@ -40,7 +40,14 @@ Biome biomeOf(std::uint32_t playfield)
 bool isInland(std::uint32_t playfield)
 {
     return playfield == 566 // Newland City, by the lake in Newland
+            || playfield == 585 // Aegean, with a river along two sides
             || playfield == 800; // Borealis, above a mountain lake
+}
+
+bool isMuddy(std::uint32_t playfield)
+{
+    return playfield == 585 // Aegean
+            || playfield == 586; // Wartorn Valley, with the end of the same river
 }
 
 bool mirrorsLand(Biome biome, std::uint32_t liquidType)

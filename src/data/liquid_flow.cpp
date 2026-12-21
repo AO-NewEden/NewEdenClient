@@ -41,10 +41,12 @@ class FlowFinder
 {
 public:
     FlowFinder(const Kind &kind, const PlayfieldGround &ground,
-               std::span<const WaterTriangle> water, const SeaMap &sea)
+               std::span<const WaterTriangle> water, const SeaMap &sea,
+               std::span<const RiverEnd> ends)
         : m_kind(kind), m_ground(ground), m_sea(sea), m_width(ground.cellsAcross + 1),
           m_height(ground.cellsDown + 1), m_levels(std::size_t(m_width) * m_height, Dry),
-          m_inflow(m_levels.size(), 0), m_pressure(m_levels.size(), 0), m_downhill(m_levels.size())
+          m_inflow(m_levels.size(), 0), m_exits(m_levels.size(), 0),
+          m_pressure(m_levels.size(), 0), m_downhill(m_levels.size())
     {
         for (const WaterTriangle &triangle : water) {
             if (triangle.type == kind.still)
@@ -66,6 +68,8 @@ public:
             if (water[i].type == kind.still + 1)
                 addFall(water[i], drops[i]);
         }
+        for (const RiverEnd &end : ends)
+            addEnd(end);
         for (std::size_t i = 0; i < m_levels.size(); ++i) {
             if (m_levels[i] != Dry)
                 m_downhill[i] = downhillAt(i);
@@ -252,6 +256,32 @@ private:
         return result;
     }
 
+    // A river's end lies at the nearest water.
+    void addEnd(const RiverEnd &end)
+    {
+        constexpr int Reach = 8; // points
+        const auto column = std::int64_t(std::lround(end.x / m_ground.cellSize));
+        const auto row = std::int64_t(std::lround(end.z / m_ground.cellSize));
+        std::optional<std::size_t> nearest;
+        std::int64_t least = Reach * Reach + 1;
+        for (std::int64_t r = row - Reach; r <= row + Reach; ++r) {
+            for (std::int64_t c = column - Reach; c <= column + Reach; ++c) {
+                if (r < 0 || c < 0 || r >= std::int64_t(m_height) || c >= std::int64_t(m_width))
+                    continue;
+                const std::size_t i = index(std::uint32_t(c), std::uint32_t(r));
+                const std::int64_t away = (c - column) * (c - column) + (r - row) * (r - row);
+                if (m_levels[i] != Dry && away < least) {
+                    least = away;
+                    nearest = i;
+                }
+            }
+        }
+        if (nearest && end.enters)
+            m_inflow[*nearest] += 1;
+        else if (nearest)
+            m_exits[*nearest] = 1;
+    }
+
     // Calls back with every neighbour that is in the liquid too.
     template<typename Visit>
     void forNeighbours(std::size_t i, const Visit &visit) const
@@ -358,8 +388,11 @@ private:
     void balance(const std::vector<std::size_t> &pool)
     {
         std::vector<float> shares(pool.size(), 1);
-        if (m_kind.leaves) {            for (std::size_t p = 0; p < pool.size(); ++p)
-                shares[p] = isOutlet(pool[p]) ? 1.0f : 0.0f;
+        if (m_kind.leaves) {
+            const bool hasExits = std::ranges::any_of(
+                    pool, [this](std::size_t i) { return m_exits[i] != 0; });
+            for (std::size_t p = 0; p < pool.size(); ++p)
+                shares[p] = (hasExits ? m_exits[pool[p]] != 0 : isOutlet(pool[p])) ? 1.0f : 0.0f;
             if (std::ranges::count(shares, 0.0f) == std::ptrdiff_t(shares.size())) {
                 const std::vector<float> distances = distancesFromBank(pool);
                 for (std::size_t p = 0; p < pool.size(); ++p)
@@ -525,30 +558,32 @@ private:
     std::uint32_t m_height;
     std::vector<float> m_levels; // of the liquid, Dry where there is none
     std::vector<float> m_inflow; // from falls, below zero where they take it away
+    std::vector<char> m_exits; // 1 where a river's end takes away what is left
     std::vector<float> m_pressure;
     std::vector<std::array<float, 2>> m_downhill; // a direction, or zero where it's level
 };
 
 LiquidFlow findFlow(const Kind &kind, const PlayfieldGround &ground,
-                    std::span<const WaterTriangle> water, const SeaMap &sea)
+                    std::span<const WaterTriangle> water, const SeaMap &sea,
+                    std::span<const RiverEnd> ends)
 {
     const bool exists = std::ranges::any_of(water, [&](const WaterTriangle &triangle) {
         return triangle.type == kind.still;
     });
-    return exists ? FlowFinder(kind, ground, water, sea).find() : LiquidFlow();
+    return exists ? FlowFinder(kind, ground, water, sea, ends).find() : LiquidFlow();
 }
 
 } // namespace
 
 LiquidFlow findLavaFlow(const PlayfieldGround &ground, std::span<const WaterTriangle> water)
 {
-    return findFlow(Lava, ground, water, SeaMap());
+    return findFlow(Lava, ground, water, SeaMap(), {});
 }
 
 LiquidFlow findRiverFlow(const PlayfieldGround &ground, std::span<const WaterTriangle> water,
-                         const SeaMap &sea)
+                         const SeaMap &sea, std::span<const RiverEnd> ends)
 {
-    return findFlow(Water, ground, water, sea);
+    return findFlow(Water, ground, water, sea, ends);
 }
 
 } // namespace neweden
