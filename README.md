@@ -59,7 +59,10 @@ the game's coordinates and degrees. This stands at the water's edge of ICC Shutt
 godot --path game -- --game=<game folder> --playfield=4582 --view=985,24,765,80,-10
 ```
 
-Add `--night` to see it by moonlight.
+A day on Rubi-Ka lasts six hours, and the sky follows your computer's clock: the large sun rises at
+midnight, 6:00, 12:00 and 18:00, and sets three hours later. `--time=4:30` starts at another time, and
+`--time=2026-12-31T4:30` on another day, as the moons are elsewhere then. `--time-speed=60` shows an
+hour in a minute, and `--time-speed=0` stops the sky.
 
 | Control | Action |
 | --- | --- |

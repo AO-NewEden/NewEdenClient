@@ -8,8 +8,6 @@ add_library(neweden SHARED
     ground_tiles.h
     liquid_surface.cpp
     liquid_surface.h
-    night_sky.cpp
-    night_sky.h
     object_textures.cpp
     object_textures.h
     playfield_objects.cpp
@@ -20,6 +18,8 @@ add_library(neweden SHARED
     playfield_test.h
     register_types.cpp
     register_types.h
+    rubi_ka_sky.cpp
+    rubi_ka_sky.h
     sea_surface.cpp
     sea_surface.h
     startup_label.cpp

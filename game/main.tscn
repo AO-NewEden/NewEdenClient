@@ -1,9 +1,11 @@
-[gd_scene load_steps=5 format=3]
+[gd_scene load_steps=6 format=3]
 
-[ext_resource type="Shader" path="res://day_sky.gdshader" id="day_sky"]
+[ext_resource type="Shader" path="res://sky.gdshader" id="sky_shader"]
+[ext_resource type="Texture2D" path="res://wave_noise.tres" id="noise"]
 
 [sub_resource type="ShaderMaterial" id="sky_material"]
-shader = ExtResource("day_sky")
+shader = ExtResource("sky_shader")
+shader_parameter/ring_noise = ExtResource("noise")
 
 [sub_resource type="Sky" id="sky"]
 sky_material = SubResource("sky_material")
@@ -12,6 +14,7 @@ sky_material = SubResource("sky_material")
 background_mode = 2
 sky = SubResource("sky")
 ambient_light_source = 3
+ambient_light_color = Color(0.17, 0.225, 0.35, 1)
 
 [node name="Main" type="PlayfieldTest"]
 
@@ -22,38 +25,32 @@ environment = SubResource("environment")
 rotation_degrees = Vector3(-12, 0, 0)
 far = 6000.0
 
-[node name="Suns" type="Node3D" parent="."]
+[node name="Sky" type="RubiKaSky" parent="."]
 
-[node name="Large" type="DirectionalLight3D" parent="Suns"]
+[node name="Sun" type="DirectionalLight3D" parent="Sky"]
 rotation_degrees = Vector3(-40, 50, 0)
+sky_mode = 1
 shadow_enabled = true
 directional_shadow_max_distance = 600.0
 
-[node name="Small" type="DirectionalLight3D" parent="Suns"]
-rotation_degrees = Vector3(-48.27, 30.81, 0)
-sky_mode = 2
-
-[node name="Night" type="NightSky" parent="."]
+[node name="LargeMoon" type="DirectionalLight3D" parent="Sky"]
 visible = false
-
-[node name="Large" type="DirectionalLight3D" parent="Night"]
-rotation_degrees = Vector3(-33.4, 52.1, 0)
 light_color = Color(1, 0.96, 0.88, 1)
 light_energy = 0.19
 sky_mode = 1
 shadow_enabled = true
 directional_shadow_max_distance = 600.0
 
-[node name="Small" type="DirectionalLight3D" parent="Night"]
-rotation_degrees = Vector3(-29.59, -61.3, 0)
+[node name="SmallMoon" type="DirectionalLight3D" parent="Sky"]
+visible = false
 light_color = Color(1, 0.35, 0.28, 1)
 light_energy = 0.07
 sky_mode = 1
 shadow_enabled = true
 directional_shadow_max_distance = 600.0
 
-[node name="Medium" type="DirectionalLight3D" parent="Night"]
-rotation_degrees = Vector3(-48.21, -19.27, 0)
+[node name="MediumMoon" type="DirectionalLight3D" parent="Sky"]
+visible = false
 light_color = Color(0.28, 0.36, 1, 1)
 light_energy = 0.17
 sky_mode = 1

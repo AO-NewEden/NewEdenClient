@@ -14,7 +14,6 @@
 #include <godot_cpp/classes/label.hpp>
 #include <godot_cpp/classes/os.hpp>
 #include <godot_cpp/classes/progress_bar.hpp>
-#include <godot_cpp/classes/rendering_server.hpp>
 #include <godot_cpp/classes/time.hpp>
 #include <godot_cpp/classes/world_environment.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
@@ -32,7 +31,6 @@ namespace {
 
 constexpr std::int64_t NewlandDesert = 565;
 constexpr float StartHeight = 40; // metres above the ground
-constexpr float NightLight = 0.05f; // of the light by day
 
 godot::String text(const std::string &utf8)
 {
@@ -60,8 +58,10 @@ void PlayfieldTest::_ready()
 
 void PlayfieldTest::_process(double)
 {
-    if (!m_loading)
+    if (!m_loading) {
+        m_shownObjects->setLamps(m_sky->lampLight());
         return;
+    }
     if (!m_tiles->isFinished()) {
         showProgress("ground textures", m_tiles->done(), m_tiles->count());
         return;
@@ -73,13 +73,11 @@ void PlayfieldTest::_process(double)
         showProgress("object textures", m_objectTextures->done(), m_objectTextures->count());
         return;
     }
-    if (m_night && !m_night->isFinished()) {
-        showProgress("the night sky", m_night->done(), m_night->count());
+    if (!m_sky->isFinished()) {
+        showProgress("the night sky", m_sky->done(), m_sky->count());
         return;
     }
-    godot::String error = finish();
-    if (error.is_empty() && m_night)
-        error = makeNight();
+    const godot::String error = finish();
     m_tiles.reset();
     m_objectTextures.reset();
     m_objects = {};
@@ -126,20 +124,8 @@ void PlayfieldTest::showEnd(const godot::String &error)
         message->set_text(error);
     if (auto *progress = get_node<godot::ProgressBar>("Interface/Progress"))
         progress->hide();
-    set_process(false);
-}
-
-// Puts the moons and the stars in the place of the suns and their sky.
-godot::String PlayfieldTest::makeNight()
-{
-    auto *world = get_node<godot::WorldEnvironment>("WorldEnvironment");
-    auto *suns = get_node<godot::Node3D>("Suns");
-    if (!world || !suns || !m_night->replaceSky(*world))
-        return "The test scene has no night";
-    suns->hide();
-    // For shaders that add light of their own.
-    godot::RenderingServer::get_singleton()->global_shader_parameter_set("daylight", NightLight);
-    return {};
+    if (!error.is_empty())
+        set_process(false);
 }
 
 // Reads the playfield, and starts loading its ground textures in the background.
@@ -148,6 +134,9 @@ godot::String PlayfieldTest::start()
     godot::String folder;
     godot::String installed;
     m_playfield = NewlandDesert;
+    m_sky = get_node<RubiKaSky>("Sky");
+    if (!m_sky)
+        return "The test scene has no sky";
     for (const godot::String &argument : godot::OS::get_singleton()->get_cmdline_user_args()) {
         const godot::String value = argument.get_slice("=", 1);
         if (argument.begins_with("--game=")) {
@@ -158,10 +147,10 @@ godot::String PlayfieldTest::start()
             m_playfield = value.to_int();
         } else if (argument.begins_with("--view=") && value.split_floats(",").size() == 5) {
             m_view = value.split_floats(",");
-        } else if (argument == godot::String("--night")) {
-            m_night = get_node<NightSky>("Night");
-            if (!m_night)
-                return "The test scene has no night";
+        } else if (argument.begins_with("--time=") && m_sky->setTime(value)) {
+            continue;
+        } else if (argument.begins_with("--time-speed=") && value.is_valid_float()) {
+            m_sky->setSpeed(value.to_float());
         } else {
             return godot::vformat("Unknown option: %s", argument);
         }
@@ -177,8 +166,7 @@ godot::String PlayfieldTest::start()
         return godot::vformat("Can't read the game's database: %s", text(error));
     if (m_playfield < 0 || m_playfield > UINT32_MAX)
         return godot::vformat("There is no playfield %d", m_playfield);
-    if (m_night)
-        m_night->prepare(*database);
+    m_sky->prepare(*database);
 
     const auto id = std::uint32_t(m_playfield);
     const auto groundRecord = database->read(RecordType::Ground, id, error);
@@ -209,7 +197,8 @@ godot::String PlayfieldTest::finish()
     auto *sea = get_node<SeaSurface>("Sea");
     auto *objects = get_node<PlayfieldObjects>("Objects");
     auto *camera = get_node<godot::Camera3D>("Camera");
-    if (!terrain || !liquids || !sea || !objects || !camera)
+    const auto *world = get_node<godot::WorldEnvironment>("WorldEnvironment");
+    if (!terrain || !liquids || !sea || !objects || !camera || !world)
         return "The test scene is incomplete";
 
     std::string error;
@@ -227,10 +216,13 @@ godot::String PlayfieldTest::finish()
         || !liquids->load(m_water, m_ground, biome, sea->map(), error)
         || !terrain->load(std::move(m_ground), *textures, error))
         return godot::vformat("Can't draw playfield %d: %s", m_playfield, text(error));
-    objects->load(m_objects, m_objectTextures->textures(), m_night != nullptr);
+    objects->load(m_objects, m_objectTextures->textures());
+    m_shownObjects = objects;
+    if (!m_sky->showIn(*world))
+        return "The test scene's sky is incomplete";
 
     if (auto *flying = godot::Object::cast_to<FlyCamera>(camera))
-        flying->setPlayfield(m_playfield, m_night != nullptr);
+        flying->setPlayfield(m_playfield, m_sky);
     if (m_view.is_empty()) {
         camera->set_position(terrain->middle() + godot::Vector3(0, StartHeight, 0));
     } else {

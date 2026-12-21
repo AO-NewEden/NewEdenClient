@@ -5,6 +5,8 @@
 #include "placed_objects.h"
 
 #include <godot_cpp/classes/node3d.hpp>
+#include <godot_cpp/classes/omni_light3d.hpp>
+#include <godot_cpp/classes/standard_material3d.hpp>
 #include <godot_cpp/classes/texture2d.hpp>
 
 #include <array>
@@ -39,16 +41,28 @@ class PlayfieldObjects : public godot::Node3D
     GDCLASS(PlayfieldObjects, godot::Node3D)
 
 public:
-    // Textures has to hold every texture that objects lists. At night the lamps are on.
+    // Textures has to hold every texture that objects lists. The lamps are off at first.
     void load(const ObjectsToDraw &objects,
-              const std::unordered_map<std::uint32_t, godot::Ref<godot::Texture2D>> &textures,
-              bool isNight);
+              const std::unordered_map<std::uint32_t, godot::Ref<godot::Texture2D>> &textures);
+
+    // How bright the lamps are, from 0 to 1.
+    void setLamps(float light);
 
 protected:
     static void _bind_methods();
 
 private:
+    struct Lamp
+    {
+        godot::OmniLight3D *light = nullptr;
+        float energy = 0; // when it's fully on
+    };
+
     void addLampLights(const ObjectsToDraw &objects);
+
+    std::vector<Lamp> m_lamps;
+    std::vector<godot::Ref<godot::StandardMaterial3D>> m_lampCovers;
+    float m_lampLight = 0;
 };
 
 } // namespace neweden

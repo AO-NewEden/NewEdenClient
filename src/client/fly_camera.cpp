@@ -2,6 +2,7 @@
 #include "fly_camera.h"
 
 #include "png_text.h"
+#include "rubi_ka_sky.h"
 
 #include <godot_cpp/classes/dir_access.hpp>
 #include <godot_cpp/classes/file_access.hpp>
@@ -102,7 +103,8 @@ void FlyCamera::saveScreenshot() const
                                                turn, turned.x))},
             {"View", ascii(godot::vformat("--playfield=%d --view=%.1f,%.1f,%.1f,%.1f,%.1f%s",
                                           m_playfield, place.x, place.y, -place.z, turn, turned.x,
-                                          m_isNight ? " --night" : ""))}};
+                                          m_sky ? " --time=" + m_sky->timeText()
+                                                : godot::String()))}};
 
     const godot::PackedByteArray picture =
             get_viewport()->get_texture()->get_image()->save_png_to_buffer();

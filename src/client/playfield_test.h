@@ -2,11 +2,11 @@
 #pragma once
 
 #include "ground_tiles.h"
-#include "night_sky.h"
 #include "object_textures.h"
 #include "playfield_ground.h"
 #include "playfield_objects.h"
 #include "playfield_water.h"
+#include "rubi_ka_sky.h"
 
 #include <godot_cpp/classes/node3d.hpp>
 
@@ -20,19 +20,19 @@ namespace neweden {
 // The test scene. It draws the playfield chosen on the command line, after "--":
 //
 //   --game=<the game's folder> --playfield=<id> --view=<x>,<height>,<z>,<turn>,<tilt>
-//   --textures=<a folder filled by neweden-textures> --night
+//   --textures=<a folder filled by neweden-textures> --time=<time> --time-speed=<number>
 //
-// Without --textures, it looks for a folder "textures" next to the program. With --night, the moons
-// shine instead of the suns.
+// Without --textures, it looks for a folder "textures" next to the program. The sky follows the
+// computer's clock, or starts at the time, see RubiKaSky::setTime(). It moves that many times as fast
+// as in reality, and not at all with 0.
 //
 // The view is where the camera starts, in the game's coordinates. Turn is in degrees clockwise from
 // north, and tilt in degrees above the horizon.
 //
 // Its scene has to contain a PlayfieldTerrain "Terrain", a LiquidSurface "Liquids", a SeaSurface
 // "Sea", a PlayfieldObjects "Objects", a Camera3D "Camera", a Label "Interface/Message", which shows
-// what is going on or what went wrong, and a ProgressBar "Interface/Progress". For the night it also
-// needs a WorldEnvironment "WorldEnvironment", a Node3D "Suns" with the lights of the day, and a
-// NightSky "Night".
+// what is going on or what went wrong, a ProgressBar "Interface/Progress", a WorldEnvironment
+// "WorldEnvironment", and a RubiKaSky "Sky".
 class PlayfieldTest : public godot::Node3D
 {
     GDCLASS(PlayfieldTest, godot::Node3D)
@@ -48,14 +48,14 @@ private:
     // These return what went wrong, or nothing.
     godot::String start();
     godot::String finish();
-    godot::String makeNight();
 
     void readObjects(const godot::String &gameFolder);
     void showProgress(const godot::String &what, std::size_t done, std::size_t count);
     void showEnd(const godot::String &error);
 
     std::int64_t m_playfield = 0;
-    NightSky *m_night = nullptr; // only with --night
+    RubiKaSky *m_sky = nullptr;
+    PlayfieldObjects *m_shownObjects = nullptr; // once it's loaded
     godot::PackedFloat64Array m_view;
     std::uint64_t m_startTime = 0;
     std::shared_ptr<const ResourceDatabase> m_database;

@@ -45,6 +45,8 @@ add_library(neweden-data STATIC
     sea_map.h
     sky_dome.cpp
     sky_dome.h
+    sky_motion.cpp
+    sky_motion.h
     texture_cache.cpp
     texture_cache.h
     texture_compressor.cpp
