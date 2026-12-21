@@ -39,10 +39,11 @@ void vertex()
 	float top = up * up / 19.62;
 	float settled = max(age - rising, 0.0);
 	// Wide from the start, as the wave front is; it swells as it rises, and the wind stretches it.
-	// No two are the same size, so that together they billow.
+	// No two are the same size, so that together they billow. A weak hit makes them fainter rather
+	// than much smaller, or they would come apart into separate balls.
 	veil = smoothstep(0.0, 1.5, settled);
 	float own = mix(0.6, 1.4, fract(one * 13.7 + two * 5.3));
-	float swell = force * own * mix(1.2, 2.6, climb) * (1.0 + 0.5 * veil);
+	float swell = sqrt(force) * own * mix(1.5, 3.2, climb) * (1.0 + 0.5 * veil);
 
 	// It bursts out from the face of the shore, not from inside it.
 	vec2 seaward = seaward_at(start.xz, 2.0);
@@ -57,7 +58,8 @@ void vertex()
 	vec2 corner = UV * 2.0 - 1.0;
 	VERTEX = middle + INV_VIEW_MATRIX[0].xyz * corner.x * size.x - INV_VIEW_MATRIX[1].xyz * corner.y * size.y;
 	NORMAL = vec3(0.0, 1.0, 0.0);
-	density = smoothstep(0.0, 0.1, age) * (1.0 - smoothstep(rising, life, age));
+	density = smoothstep(0.0, 0.1, age) * (1.0 - smoothstep(rising, life, age))
+			* smoothstep(0.1, 0.8, force);
 	look = vec2(one, two) * 7.0;
 }
 

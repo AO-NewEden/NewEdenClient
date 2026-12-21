@@ -7,6 +7,7 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <utility>
 
 namespace neweden {
@@ -27,6 +28,7 @@ constexpr float LeastStaticSlope = 0.05f;
 constexpr float MostStaticSlope = 3; // about 72 degrees, past where spray is at its fullest
 constexpr std::int64_t MostSteps = 4096; // cells along one triangle's waterline
 constexpr std::int64_t LevelReach = 16; // cells to look for water around a static
+constexpr float ExposureStep = 0.5f; // metres between checks of whether a static is above ground
 
 class SeaFinder
 {
@@ -36,7 +38,7 @@ public:
         : m_ground(ground), m_width(ground.cellsAcross + 1), m_height(ground.cellsDown + 1),
           m_levels(std::size_t(m_width) * m_height, Dry),
           m_staticTops(m_levels.size(), Dry), m_staticSlopes(m_levels.size(), Infinity),
-          m_runUpBarriers(m_levels.size(), 0),
+          m_staticDepths(m_levels.size(), 0), m_runUpBarriers(m_levels.size(), 0),
           m_statics(statics)
     {
         for (const WaterTriangle &triangle : water) {
@@ -76,8 +78,8 @@ public:
 
     // Under the triangle, the water may rise no higher than the triangle where it lies above the
     // calm sea. Where it lies below, it's under water, and its waterline is a shore instead.
-    static void lowerRoom(SeaMap &map, const std::array<std::array<float, 3>, 3> &corners,
-                          float level)
+    void lowerRoom(SeaMap &map, const std::array<std::array<float, 3>, 3> &corners,
+                   float level) const
     {
         const auto &[a, b, c] = corners;
         if (std::max({a[1], b[1], c[1]}) < level
@@ -108,7 +110,10 @@ public:
                         a[1] + toB * (double(b[1]) - a[1]) + toC * (double(c[1]) - a[1]);
                 const auto rise = float(height - level);
                 float &room = map.room[std::size_t(row) * map.roomWidth + column];
-                if (rise >= 0)
+                // What is buried in the ground is no ceiling.
+                const float ground = groundUnder(float(column) * SeaMap::RoomCell,
+                                                 float(row) * SeaMap::RoomCell);
+                if (rise >= 0 && (ground == Infinity || float(height) > ground))
                     room = std::min(room, rise);
             }
         }
@@ -261,7 +266,68 @@ private:
                     const std::vector<std::array<float, 2>> line =
                             waterline(corners, runUp ? level + SeaMap::MostRunUp : level);
                     for (std::size_t k = 0; k < line.size(); ++k)
-                        raiseAlong(line[k], line[(k + 1) % line.size()], level, slope, runUp);
+                        raiseExposed(line[k], line[(k + 1) % line.size()], level, slope, runUp);
+                }
+            }
+        }
+    }
+
+    // The height of the ground's surface, on the triangles it is drawn with: every cell is split
+    // from its south-east to its north-west corner. Infinity outside the playfield.
+    float groundUnder(float x, float z) const
+    {
+        const float column = x / m_ground.cellSize;
+        const float row = z / m_ground.cellSize;
+        if (!(column >= 0 && row >= 0 && column < float(m_width - 1) && row < float(m_height - 1)))
+            return Infinity;
+        const auto c = std::uint32_t(column);
+        const auto r = std::uint32_t(row);
+        const float u = column - float(c);
+        const float v = row - float(r);
+        const float southEast = bareGroundAt(c + 1, r);
+        const float northWest = bareGroundAt(c, r + 1);
+        if (u + v < 1) {
+            const float corner = bareGroundAt(c, r);
+            return corner + (southEast - corner) * u + (northWest - corner) * v;
+        }
+        const float corner = bareGroundAt(c + 1, r + 1);
+        return corner + (northWest - corner) * (1 - u) + (southEast - corner) * (1 - v);
+    }
+
+    // Raises the pieces of a static's line that count: those above the ground's surface right
+    // there. The run-up line only counts on land, because in the sea the calm line does.
+    void raiseExposed(std::array<float, 2> from, std::array<float, 2> to, float level, float slope,
+                      bool runUp)
+    {
+        const float length = std::hypot(to[0] - from[0], to[1] - from[1]);
+        const int steps = std::clamp(int(std::ceil(std::min(length, 1e6f) / ExposureStep)), 1, 4096);
+        const float height = runUp ? level + SeaMap::MostRunUp : level;
+        std::optional<std::array<float, 2>> start; // of the piece that is above the ground
+        std::array<float, 2> last{};
+        float depth = 0; // of the water at the piece, at most
+        for (int i = 0; i <= steps; ++i) {
+            const float part = float(i) / float(steps);
+            const std::array<float, 2> place{std::lerp(from[0], to[0], part),
+                                             std::lerp(from[1], to[1], part)};
+            const float ground = groundUnder(place[0], place[1]);
+            const bool counts = ground < height && !(runUp && ground < level);
+            if (counts) {
+                if (!start)
+                    start = place;
+                last = place;
+                depth = std::max(depth, level - ground);
+            }
+            // Pieces are no longer than a cell, because the depth can change along the line.
+            if (start
+                && (!counts || i == steps
+                    || std::hypot(place[0] - (*start)[0], place[1] - (*start)[1])
+                            >= m_ground.cellSize)) {
+                raiseAlong(*start, last, level, slope, depth, runUp);
+                start.reset();
+                depth = 0;
+                if (counts) { // the next piece goes on from here
+                    start = place;
+                    depth = std::max(level - ground, 0.0f);
                 }
             }
         }
@@ -362,9 +428,10 @@ private:
     // Raises every point on the way from one place to the other, stepping only along the rows and
     // columns, so that water can't slip through between two raised points. Where several surfaces
     // meet the water at one point, the gentlest decides. The run-up line also marks its points as
-    // barriers to the run-up, and only on land: a deck low over the sea has water under it.
+    // barriers to the run-up, and only on land: a deck low over the sea has water under it. Depth is
+    // that of the water where the static really stands, up to half a cell from the point.
     void raiseAlong(std::array<float, 2> from, std::array<float, 2> to, float level, float slope,
-                    bool runUp)
+                    float depth, bool runUp)
     {
         auto column = std::int64_t(std::round(from[0] / m_ground.cellSize));
         auto row = std::int64_t(std::round(from[1] / m_ground.cellSize));
@@ -385,14 +452,13 @@ private:
                 const auto c = std::uint32_t(column);
                 const auto r = std::uint32_t(row);
                 const std::size_t i = index(c, r);
-                // Only the part above the ground counts: below it, the line is buried. The run-up
-                // line is for statics on land; in the sea, the calm line does it.
-                const float ground = bareGroundAt(c, r);
-                const bool underWater = m_levels[i] > ground;
-                const bool exposed = (runUp ? level + SeaMap::MostRunUp : level) > ground;
-                if (exposed && !(runUp && underWater)) {
+                // The nearest point to something on the beach can still lie in the water.
+                const bool underWater = m_levels[i] > bareGroundAt(c, r);
+                if (underWater != runUp) {
                     if (runUp)
                         m_runUpBarriers[i] = 1;
+                    else
+                        m_staticDepths[i] = std::max(m_staticDepths[i], depth);
                     if (slope < m_staticSlopes[i]) {
                         m_staticSlopes[i] = slope;
                         m_staticTops[i] = level + slope * m_ground.cellSize;
@@ -538,6 +604,11 @@ private:
             shore.depth = level - bottom;
             shore.energy = energyAt(column, row, std::int64_t(column) - otherColumn,
                                     std::int64_t(row) - otherRow, part * m_ground.cellSize);
+            // However near deep water is, no wave is higher than the water before the shore allows.
+            const float staticDepth = m_staticDepths[index(otherColumn, otherRow)];
+            shore.energy *= std::min((staticDepth > 0 ? staticDepth : shore.depth)
+                                             / SeaMap::BreakingDepth,
+                                     1.0f);
             // A static standing on the beach is hit only by the run-up, which has less left the
             // higher up the sand it stands.
             const float foot = bareGroundAt(otherColumn, otherRow) - level;
@@ -700,6 +771,7 @@ private:
     std::vector<float> m_levels; // of the water, whether or not the ground is higher
     std::vector<float> m_staticTops; // where statics meet the water, Dry elsewhere
     std::vector<float> m_staticSlopes; // of the statics' surfaces there, Infinity elsewhere
+    std::vector<float> m_staticDepths; // of the water where they stand in it, 0 elsewhere
     std::vector<char> m_runUpBarriers; // land where statics stop the run-up
     std::span<const PlacedModel> m_statics;
 };

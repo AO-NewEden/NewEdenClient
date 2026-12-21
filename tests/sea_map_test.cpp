@@ -126,6 +126,15 @@ TEST_CASE("Waves lose their force on a long shallow approach, not in deep water"
         CHECK(shore.steepness >= 2.7f); // still a wall, only the waves are spent
     }
 
+    // On a ledge under 0.3 m of water, with the deep sea right beside it, the waves are too low
+    // to throw up spray.
+    const SeaMap ledge = findSea(makeGround([](float x, float z) {
+        return std::max(std::abs(x - 200), std::abs(z - 200)) < 10 ? 9.7f : 0.0f;
+    }), makeWater(10), statics);
+    REQUIRE_FALSE(ledge.shores.empty());
+    CHECK(findSpraySources(ledge, 0.2f).empty());
+    CHECK_FALSE(findSpraySources(deep, 0.2f).empty());
+
     // On a beach, the gentler the slope, the less of the waves' force is left at the shore.
     const auto beachEnergy = [](float slope) {
         const SeaMap map = findSea(makeGround([=](float x, float) {
@@ -309,13 +318,32 @@ TEST_CASE("Only the part of a static above the ground counts")
         CHECK(nearest(with).energy < nearest(bare).energy);
     }
 
-    // What is buried changes nothing.
-    const SeaMap with = findSea(makeGround(beach), makeWater(10), std::vector{hidden});
-    REQUIRE(with.shores.size() == bare.shores.size());
-    for (std::size_t i = 0; i < with.shores.size(); ++i) {
-        CHECK(with.shores[i].steepness == Approx(bare.shores[i].steepness));
-        CHECK(with.shores[i].energy == Approx(bare.shores[i].energy));
-    }
+    // What is buried changes nothing. On a bank that rises from 5 to 20 m between the map's points
+    // at x = 248 and 252, a post at x = 249.8 is under the ground, though the point nearest to it
+    // lies in the sea.
+    const auto bank = [](float x, float) { return x < 250 ? 5.0f : 20.0f; };
+    const Model post = makeBox({-0.1f, 0, -0.1f}, {0.1f, 11, 0.1f});
+    const auto same = [](const SeaMap &a, const SeaMap &b) {
+        REQUIRE(a.shores.size() == b.shores.size());
+        for (std::size_t i = 0; i < a.shores.size(); ++i) {
+            CHECK(a.shores[i].x == Approx(b.shores[i].x));
+            CHECK(a.shores[i].steepness == Approx(b.shores[i].steepness));
+            CHECK(a.shores[i].energy == Approx(b.shores[i].energy));
+        }
+        CHECK(a.room == b.room);
+    };
+    // The water's depth counts where the static stands, not at the map's nearest point: the same
+    // post, out of the ground and closer to the sea, stands in 1.25 m of water, not in 5 m. That
+    // is half of what the largest waves need.
+    const Model tall = makeBox({-0.1f, 0, -0.1f}, {0.1f, 30, 0.1f});
+    const SeaMap shallow = findSea(makeGround(bank), makeWater(10),
+                                   std::vector{place(tall, 249.1f, 200)});
+    CHECK(nearest(shallow).steepness >= 2.7f);
+    CHECK(nearest(shallow).energy <= 1.25f / SeaMap::BreakingDepth);
+
+    same(findSea(makeGround(beach), makeWater(10), std::vector{hidden}), bare);
+    same(findSea(makeGround(bank), makeWater(10), std::vector{place(post, 249.8f, 200)}),
+         findSea(makeGround(bank), makeWater(10)));
 }
 
 TEST_CASE("A wave crest throws up one spray where it hits something")
