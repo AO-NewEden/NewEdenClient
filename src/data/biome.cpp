@@ -45,11 +45,12 @@ bool isInland(std::uint32_t playfield)
 
 bool mirrorsLand(Biome biome, std::uint32_t liquidType)
 {
-    if (biome == Biome::Mountain)
-        return liquidType == StillLiquid::Plain;
+    if (liquidType == StillLiquid::Swamp)
+        return true;
+    if (liquidType == StillLiquid::Plain)
+        return biome != Biome::Green;
     return biome == Biome::Desert
-            && (liquidType == StillLiquid::Plain || liquidType == StillLiquid::Swamp
-                || liquidType == StillLiquid::Brown || liquidType == StillLiquid::BlueGreen);
+            && (liquidType == StillLiquid::Brown || liquidType == StillLiquid::BlueGreen);
 }
 
 } // namespace neweden

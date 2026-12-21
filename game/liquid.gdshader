@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Draws lakes, rivers and other liquids, but not lava. COLOR is the liquid's colour, and its alpha
 // how hard it is to see through. UV.x is 1 for water that can be part of the open sea.
-// UV2.x is 1 for clean water, 2 for swamp water, 3 for the brown water of deserts and 4 for their
-// ponds with scum. It's 5 for toxic sludge, which glows day and night. UV2.y is 1 for liquids that lie still, and 2 if they also mirror the land around
-// them. CUSTOM0.xy is the direction the nearest fall runs in across the map, CUSTOM0.z how much this
-// looks like it, and CUSTOM0.w how much a fall that lands here churns it up, see
-// src/data/liquid_shape.h.
+// UV2.x is 1 for clean water, 2 for the oases of deserts, 3 for their brown water, 4 for their ponds
+// with scum, and 5 for swamps. It's 6 for toxic sludge, which glows day and night. UV2.y is 1 for
+// liquids that lie still, and 2 if they also mirror the land around them. CUSTOM0.xy is the direction the
+// nearest fall runs in across the map, CUSTOM0.z how much this looks like it, and CUSTOM0.w how much
+// a fall that lands here churns it up, see src/data/liquid_shape.h.
 //
 // Still water is calm, clear at its edge, and changes colour as it gets deeper. The biome of the
 // playfield decides its looks, see lakeLook(). Slime and the like only get darker. Falling water
@@ -16,17 +16,18 @@ render_mode cull_disabled, depth_draw_always; // or a pool would show through th
 #include "res://water.gdshaderinc"
 #include "res://sea_map.gdshaderinc"
 #include "res://ground_depth.gdshaderinc"
+#include "res://swamp.gdshaderinc"
 
 global uniform float daylight; // 1 by day, and near 0 at night
 uniform bool has_sea = false;
 
 // Still water's colours at these depths in metres, for each kind of water in UV2.x.
 uniform vec4 lake_depths = vec4(1.2, 3.5, 6.5, 10.0);
-uniform vec3 lake_shallow[4] : source_color;
-uniform vec3 lake_middle[4] : source_color;
-uniform vec3 lake_deep[4] : source_color;
-uniform vec3 lake_deepest[4] : source_color;
-uniform float lake_clear[4]; // metres that let about a third of the light through
+uniform vec3 lake_shallow[5] : source_color;
+uniform vec3 lake_middle[5] : source_color;
+uniform vec3 lake_deep[5] : source_color;
+uniform vec3 lake_deepest[5] : source_color;
+uniform float lake_clear[5]; // metres that let about a third of the light through
 uniform float lake_ripples : hint_range(0.0, 1.0) = 0.3; // of the ripples on other liquids
 uniform float mirror_ripples : hint_range(0.0, 1.0) = 0.12;
 uniform float mirror_strength : hint_range(0.0, 1.0) = 0.5; // 0.5 is like real water
@@ -185,9 +186,10 @@ void fragment()
 		discard; // sea.gdshader draws it
 
 	float eye_distance = length(VERTEX);
-	bool toxic = UV2.x > 4.5;
+	bool toxic = UV2.x > 5.5;
 	bool lake = UV2.x > 0.5 && !toxic && UV2.y > 0.5;
-	int look = clamp(int(UV2.x - 0.5), 0, 3);
+	int look = clamp(int(UV2.x - 0.5), 0, 4);
+	bool swamp = lake && look == 4;
 	bool mirrors = lake && UV2.y > 1.5;
 	vec2 tilt = ripple_tilt(world.xz, eye_distance);
 	if (lake)
@@ -199,6 +201,17 @@ void fragment()
 		float gust = 0.7 + 0.6 * ripple(world.xz / 160.0 + TIME * 0.003).x;
 		tilt += waves * vec2(0.5, 1.0) * mirror_wind * max(gust, 0.2)
 				/ (1.0 + eye_distance / 90.0);
+	}
+	vec4 weed = vec4(0.0);
+	if (swamp) {
+		float pixel = max(length(dFdx(world.xz)), length(dFdy(world.xz)));
+		float below = depth_below(world);
+		weed = duckweed_at(world.xz, below, pixel);
+		vec4 pads = lily_pads_at(world, pixel);
+		weed = vec4(mix(weed.rgb, pads.rgb, pads.a), max(weed.a, pads.a));
+		weed.a *= 1.0 - smoothstep(0.0, 0.3, near_fall.z + near_fall.w); // falls wash it away
+		// It holds small waves down, but the rings of bubbles rock it a little.
+		tilt = tilt * (1.0 - weed.a) + bubble_rings(world.xz, below) * mix(1.0, 0.3, weed.a);
 	}
 	vec3 normal = normalize(surface + vec3(tilt.x, 0.0, tilt.y));
 	if (near_fall.z > 0.0) {
@@ -235,7 +248,7 @@ void fragment()
 	ROUGHNESS = 0.08;
 	SPECULAR = lake ? 0.12 : 0.25; // a lake's own colour shows more than the sky's
 	if (mirrors) {
-		SPECULAR = mirror_strength;
+		SPECULAR = swamp ? 0.3 : mirror_strength; // it even mirrors the sky darkly
 		RADIANCE = mirrored(VERTEX, reflect(-VIEW, NORMAL), PROJECTION_MATRIX,
 				INV_PROJECTION_MATRIX);
 		// A big lake keeps its own colour far away, where it would mirror little but the sky.
@@ -250,6 +263,12 @@ void fragment()
 		EMISSION *= (1.0 - sunken) * (1.0 - scum.a);
 		ROUGHNESS = mix(ROUGHNESS, 0.85, scum.a);
 		SPECULAR *= 1.0 - scum.a * 0.8;
+	}
+	if (swamp) {
+		ALBEDO = mix(ALBEDO, weed.rgb, weed.a);
+		EMISSION *= 1.0 - weed.a;
+		ROUGHNESS = mix(ROUGHNESS, 0.6, weed.a);
+		SPECULAR *= 1.0 - smoothstep(0.0, 0.4, weed.a) * 0.75; // no glint around every leaf
 	}
 	float shore = 0.15; // metres, so that there is no hard line along it
 	if (dot(near_fall.xy, near_fall.xy) > 0.01 && near_fall.z + near_fall.w > 0.0) {

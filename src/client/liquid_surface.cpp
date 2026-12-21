@@ -58,19 +58,20 @@ std::optional<godot::Color> liquidColour(std::uint32_t type)
     }
 }
 
-enum class Water { None, Clean, Swamp, Brown, Scum, Toxic }; // as in liquid.gdshader
+enum class Water { None, Clean, Oasis, Brown, Scum, Swamp, Toxic }; // as in liquid.gdshader
 
 Water waterKind(std::uint32_t type, Biome biome)
 {
     switch (type & ~1u) {
     case 0:
+        return biome == Biome::Swamp ? Water::Swamp : Water::Clean;
     case 12:
     case 18:
         return Water::Clean;
     case 10:
         return biome == Biome::Desert ? Water::Scum : Water::Clean;
     case 4:
-        return Water::Swamp;
+        return biome == Biome::Desert ? Water::Oasis : Water::Swamp;
     case 8:
         return biome == Biome::Desert ? Water::Brown : Water::None; // elsewhere it's mud
     case StillLiquid::Toxic:
@@ -92,7 +93,10 @@ struct LakeLook
 
 LakeLook lakeLook(Biome biome, Water water)
 {
-    if (biome == Biome::Desert && water == Water::Swamp) // a dark and murky oasis
+    if (water == Water::Swamp) // almost black from rotten leaves, as in a bayou
+        return {{0.06f, 0.055f, 0.03f}, {0.035f, 0.04f, 0.025f}, {0.025f, 0.03f, 0.02f},
+                {0.02f, 0.025f, 0.02f}, 0.12f};
+    if (water == Water::Oasis) // dark and murky
         return {{0.17f, 0.24f, 0.17f}, {0.11f, 0.24f, 0.21f}, {0.08f, 0.20f, 0.20f},
                 {0.06f, 0.16f, 0.18f}, 0.4f};
     if (biome == Biome::Desert && water == Water::Brown) // a shallow one: grey green, clear edge
@@ -104,7 +108,7 @@ LakeLook lakeLook(Biome biome, Water water)
     if (biome == Biome::Desert) // a big lake: deep teal almost to its shore
         return {{0.07f, 0.32f, 0.29f}, {0.03f, 0.29f, 0.28f}, {0.01f, 0.26f, 0.26f},
                 {0.01f, 0.22f, 0.23f}, 0.15f};
-    if (biome == Biome::Swamp || water == Water::Swamp) // murky, from olive to almost black
+    if (biome == Biome::Swamp) // murky, from olive to almost black
         return {{0.27f, 0.27f, 0.13f}, {0.17f, 0.19f, 0.09f}, {0.10f, 0.12f, 0.06f},
                 {0.06f, 0.08f, 0.04f}, 0.35f};
     if (biome == Biome::Mountain) // brown from the forest's soil, and almost black where it's deep
@@ -118,7 +122,7 @@ void setLakeLooks(godot::ShaderMaterial &material, Biome biome)
 {
     godot::PackedColorArray shallow, middle, deep, deepest;
     godot::PackedFloat32Array clear;
-    for (const Water water : {Water::Clean, Water::Swamp, Water::Brown, Water::Scum}) {
+    for (const Water water : {Water::Clean, Water::Oasis, Water::Brown, Water::Scum, Water::Swamp}) {
         const LakeLook look = lakeLook(biome, water);
         shallow.push_back(look.shallow);
         middle.push_back(look.middle);

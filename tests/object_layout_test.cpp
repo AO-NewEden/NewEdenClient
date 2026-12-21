@@ -152,13 +152,14 @@ TEST_CASE("Objects in still water, or around water that mirrors them, are drawn 
     objects.push_back(objectAt(2, 2)); // the same, but dry
     CHECK(groupObjects(objects, 128).size() == 2);
 
-    // Swamp water in a desert mirrors what is around it, but not what is far away.
-    objects = {objectAt(2, 2), objectAt(20, 2), objectAt(500, 2)};
-    markObjectsAtWater(objects, models, pondAt(4, StillLiquid::Swamp), Biome::Desert,
-                       SeaMap());
-    CHECK(objects[0].beforeWater == PlacedObject::BeforeWater::Only);
-    CHECK(objects[1].beforeWater == PlacedObject::BeforeWater::Only);
-    CHECK(objects[2].beforeWater == PlacedObject::BeforeWater::No);
+    // Swamp water mirrors what is around it, but not what is far away.
+    for (const Biome biome : {Biome::Green, Biome::Desert, Biome::Swamp}) {
+        objects = {objectAt(2, 2), objectAt(20, 2), objectAt(500, 2)};
+        markObjectsAtWater(objects, models, pondAt(4, StillLiquid::Swamp), biome, SeaMap());
+        CHECK(objects[0].beforeWater == PlacedObject::BeforeWater::Only);
+        CHECK(objects[1].beforeWater == PlacedObject::BeforeWater::Only);
+        CHECK(objects[2].beforeWater == PlacedObject::BeforeWater::No);
+    }
 
     // Around these, leaves stay soft, but not where they are seen through the water.
     for (const std::uint32_t type : {StillLiquid::BlueGreen, StillLiquid::Plain}) {
