@@ -65,6 +65,7 @@ godot --path game -- --game=<game folder> --playfield=4582 --view=985,24,765,80,
 | E, Q | Up, down |
 | Shift | Faster |
 | Right mouse button, held | Look around |
+| P | Print the current view as a `--view` option |
 
 ## Test
 

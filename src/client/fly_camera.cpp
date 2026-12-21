@@ -2,8 +2,11 @@
 #include "fly_camera.h"
 
 #include <godot_cpp/classes/input.hpp>
+#include <godot_cpp/classes/input_event_key.hpp>
 #include <godot_cpp/classes/input_event_mouse_button.hpp>
 #include <godot_cpp/classes/input_event_mouse_motion.hpp>
+#include <godot_cpp/core/math.hpp>
+#include <godot_cpp/variant/utility_functions.hpp>
 
 #include <algorithm>
 
@@ -48,6 +51,13 @@ void FlyCamera::_unhandled_input(const godot::Ref<godot::InputEvent> &event)
         return;
     }
 
+    const godot::Ref<godot::InputEventKey> key = event;
+    if (key.is_valid() && key->is_pressed() && !key->is_echo()
+        && key->get_physical_keycode() == godot::KEY_P) {
+        printView();
+        return;
+    }
+
     const godot::Ref<godot::InputEventMouseMotion> motion = event;
     if (motion.is_valid() && input->get_mouse_mode() == godot::Input::MOUSE_MODE_CAPTURED) {
         const godot::Vector2 moved = motion->get_relative() * TurnPerPixel;
@@ -56,6 +66,16 @@ void FlyCamera::_unhandled_input(const godot::Ref<godot::InputEvent> &event)
         rotation.y -= moved.x;
         set_rotation(rotation);
     }
+}
+
+// In the game's coordinates, as PlayfieldTest's --view takes them.
+void FlyCamera::printView() const
+{
+    const godot::Vector3 place = get_position();
+    const godot::Vector3 turned = get_rotation_degrees();
+    const double turn = godot::Math::fposmod(-double(turned.y), 360.0);
+    godot::UtilityFunctions::print(godot::vformat("--view=%.1f,%.1f,%.1f,%.0f,%.0f", place.x,
+                                                  place.y, -place.z, turn, turned.x));
 }
 
 } // namespace neweden
