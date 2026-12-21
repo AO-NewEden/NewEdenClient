@@ -21,6 +21,7 @@ struct ObjectsToDraw
 {
     std::vector<PlacedObject> objects;
     std::map<std::uint32_t, Model> models;
+    std::map<std::uint32_t, Model> simpleModels; // the game's own, to draw far away; not for all
     std::vector<std::uint32_t> textures; // every ObjectTexture the models and swaps use
 };
 
@@ -29,7 +30,8 @@ ObjectsToDraw readObjectModels(const ResourceDatabase &database,
                                std::vector<PlacedObject> objects);
 
 // Draws a playfield's placed objects. Copies of a model that stand near each other are drawn
-// together, and disappear together in the distance: the bigger the model, the farther away.
+// together, and disappear together in the distance: the bigger the model, the farther away. Those
+// that show from far away are drawn in larger groups there, with a simpler model if the game has one.
 class PlayfieldObjects : public godot::Node3D
 {
     GDCLASS(PlayfieldObjects, godot::Node3D)

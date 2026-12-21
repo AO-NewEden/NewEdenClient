@@ -22,13 +22,19 @@ namespace neweden {
 namespace {
 
 constexpr float Square = 128; // metres; objects in one are drawn together
+constexpr std::int32_t FarSquares = 4; // how many of these a square far away is wide
+constexpr float HalfDiagonal = 0.71f; // of a square's side: the farthest from its middle
+constexpr float FarLevel = 300; // metres; nothing nearer than this is drawn in the simpler way
+// Radius in metres. The simpler models of larger things, such as rocks and buildings, look different
+// enough to notice when they change.
+constexpr float LargestSimple = 15;
+constexpr float Margin = 10; // metres, so that nothing flickers at the limit
 constexpr std::int64_t MostSurfaces = 256; // in one Godot mesh
 
-// How far away a model of this size still shows, in metres. A first guess, until there are levels
-// of detail.
+// How far away a model of this size still shows, in metres.
 float visibleUpTo(float radius)
 {
-    return std::min(150 + 60 * radius, 6000.0f);
+    return std::min(450 + 180 * radius, 6000.0f);
 }
 
 using TextureMap = std::unordered_map<std::uint32_t, godot::Ref<godot::Texture2D>>;
@@ -187,9 +193,19 @@ ObjectsToDraw readObjectModels(const ResourceDatabase &database,
                 unreadable.insert(object.model);
                 continue;
             }
-            for (const Model::Material &material : model->materials) {
-                if (!material.textures.empty())
-                    textures.insert(material.textures.front());
+            const auto addTextures = [&textures](const Model &added) {
+                for (const Model::Material &material : added.materials) {
+                    if (!material.textures.empty())
+                        textures.insert(material.textures.front());
+                }
+            };
+            addTextures(*model);
+            // Most models have none, so it's no error if it can't be read.
+            const auto simpleRecord = database.read(RecordType::LowDetailModel, object.model, error);
+            auto simple = simpleRecord ? readModel(*simpleRecord, error) : std::nullopt;
+            if (simple && canStandIn(*simple, *model)) {
+                addTextures(*simple);
+                result.simpleModels.emplace(object.model, std::move(*simple));
             }
             result.models.emplace(object.model, std::move(*model));
         }
@@ -208,42 +224,100 @@ void PlayfieldObjects::_bind_methods()
 void PlayfieldObjects::load(const ObjectsToDraw &objects, const TextureMap &textures)
 {
     using Key = std::tuple<std::uint32_t, std::vector<std::pair<std::uint32_t, std::uint32_t>>>;
-    std::map<Key, godot::Ref<godot::ArrayMesh>> meshes; // null if there is nothing to draw
-
-    for (const ObjectGroup &group : groupObjects(objects.objects, Square)) {
+    struct Shape
+    {
+        godot::Ref<godot::ArrayMesh> mesh; // null if there is nothing to draw
+        godot::Ref<godot::ArrayMesh> farMesh; // the same one if the game has no simpler model
+        float radius = 0;
+    };
+    std::map<Key, Shape> shapes;
+    const auto keyOf = [](const ObjectGroup &group) {
         Key key{group.model, {}};
         for (const PlacedObject::TextureSwap &swap : group.textures)
             std::get<1>(key).emplace_back(swap.part, swap.texture);
-        auto mesh = meshes.find(key);
-        if (mesh == meshes.end())
-            mesh = meshes.emplace(key, createMesh(group.model, objects.models.at(group.model),
-                                                  group.textures, textures))
-                           .first;
-        if (mesh->second.is_null())
-            continue;
-
-        const godot::Vector3 origin((float(group.column) + 0.5f) * Square, 0,
-                                    -(float(group.row) + 0.5f) * Square);
+        return key;
+    };
+    const auto shapeOf = [&](const Key &key, const ObjectGroup &group) -> const Shape & {
+        const auto [found, added] = shapes.try_emplace(key);
+        Shape &shape = found->second;
+        if (!added)
+            return shape;
+        shape.mesh = createMesh(group.model, objects.models.at(group.model), group.textures, textures);
+        shape.farMesh = shape.mesh;
+        if (shape.mesh.is_null())
+            return shape;
+        shape.radius = float(shape.mesh->get_aabb().get_size().length()) / 2;
+        // Swapped textures count the full model's parts, so they can't be put on a simpler one.
+        const auto simple = objects.simpleModels.find(group.model);
+        if (simple != objects.simpleModels.end() && group.textures.empty()
+            && shape.radius <= LargestSimple) {
+            const auto mesh = createMesh(group.model, simple->second, {}, textures);
+            if (mesh.is_valid())
+                shape.farMesh = mesh;
+        }
+        return shape;
+    };
+    const auto largestIn = [&objects](const ObjectGroup &group) {
+        float largest = 0;
+        for (const std::size_t i : group.objects) {
+            const PlacedObject &object = objects.objects[i];
+            largest = std::max(largest, object.scale * std::max(object.stretch, 1.0f));
+        }
+        return largest;
+    };
+    const auto addCopies = [&](const ObjectGroup &group, const godot::Ref<godot::ArrayMesh> &mesh,
+                               float square) {
+        const godot::Vector3 origin((float(group.column) + 0.5f) * square, 0,
+                                    -(float(group.row) + 0.5f) * square);
         godot::Ref<godot::MultiMesh> copies;
         copies.instantiate();
         copies->set_transform_format(godot::MultiMesh::TRANSFORM_3D);
-        copies->set_mesh(mesh->second);
+        copies->set_mesh(mesh);
         copies->set_instance_count(std::int32_t(group.objects.size()));
-        float largest = 0; // of the copies' sizes
-        for (std::size_t i = 0; i < group.objects.size(); ++i) {
-            const PlacedObject &object = objects.objects[group.objects[i]];
-            copies->set_instance_transform(std::int32_t(i), transformOf(object, origin));
-            largest = std::max(largest, object.scale * std::max(object.stretch, 1.0f));
-        }
-
+        for (std::size_t i = 0; i < group.objects.size(); ++i)
+            copies->set_instance_transform(
+                    std::int32_t(i), transformOf(objects.objects[group.objects[i]], origin));
         auto *instance = memnew(godot::MultiMeshInstance3D);
         instance->set_multimesh(copies);
         instance->set_position(origin);
-        // Measured from the square's middle, so half its diagonal more.
-        const float radius = mesh->second->get_aabb().get_size().length() / 2 * largest;
-        instance->set_visibility_range_end(visibleUpTo(radius) + Square * 0.71f);
-        instance->set_visibility_range_end_margin(10);
         add_child(instance);
+        return instance;
+    };
+
+    // Limits are measured from about the middle of a square, so half its diagonal more.
+    constexpr float FarSquare = Square * float(FarSquares);
+    constexpr float FarBegin = FarLevel + FarSquare * HalfDiagonal;
+    std::map<std::tuple<Key, std::int32_t, std::int32_t>, godot::MultiMeshInstance3D *> farAway;
+    for (const ObjectGroup &group : groupObjects(objects.objects, FarSquare)) {
+        const Key key = keyOf(group);
+        const Shape &shape = shapeOf(key, group);
+        const float range = visibleUpTo(shape.radius * largestIn(group));
+        if (shape.mesh.is_null() || range <= FarBegin)
+            continue; // it disappears before the far level begins
+        auto *instance = addCopies(group, shape.farMesh, FarSquare);
+        instance->set_visibility_range_begin(FarBegin);
+        instance->set_visibility_range_begin_margin(Margin);
+        instance->set_visibility_range_end(range + FarSquare * HalfDiagonal);
+        instance->set_visibility_range_end_margin(Margin);
+        farAway[{key, group.column, group.row}] = instance;
+    }
+
+    for (const ObjectGroup &group : groupObjects(objects.objects, Square)) {
+        const Key key = keyOf(group);
+        const Shape &shape = shapeOf(key, group);
+        if (shape.mesh.is_null())
+            continue;
+        auto *instance = addCopies(group, shape.mesh, Square);
+        const auto around = farAway.find({key, largeSquare(group.column, FarSquares),
+                                          largeSquare(group.row, FarSquares)});
+        if (around != farAway.end()) {
+            // Godot shows it exactly while the far one is too near to show.
+            instance->set_visibility_parent(instance->get_path_to(around->second));
+            continue;
+        }
+        const float range = visibleUpTo(shape.radius * largestIn(group));
+        instance->set_visibility_range_end(range + Square * HalfDiagonal);
+        instance->set_visibility_range_end_margin(Margin);
     }
 }
 

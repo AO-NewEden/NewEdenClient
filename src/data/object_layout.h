@@ -46,4 +46,12 @@ struct ObjectGroup
 // a fixed order, and so do the objects in each.
 std::vector<ObjectGroup> groupObjects(const std::vector<PlacedObject> &objects, float side);
 
+// The column or row of the large square that a small one lies in, when a large square is count
+// small ones wide.
+std::int32_t largeSquare(std::int32_t small, std::int32_t count);
+
+// Whether the low-detail model can be drawn in place of the full one, far away: it has fewer
+// triangles, and fills about the same space.
+bool canStandIn(const Model &low, const Model &full);
+
 } // namespace neweden

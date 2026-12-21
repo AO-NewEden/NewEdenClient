@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "object_layout.h"
 
+#include "model.h"
+
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
@@ -78,6 +80,46 @@ TEST_CASE("Stretch and shear only change the model along its x")
     requireNear(placement.apply({1, 0, 0}), {3, 5.75f, 0});
     requireNear(placement.apply({0, 1, 0}), {0, 7, 0});
     requireNear(placement.apply({0, 0, 1}), {0, 5, 2});
+}
+
+TEST_CASE("Every object is in the large square around its small one")
+{
+    std::vector<PlacedObject> objects;
+    for (const float x : {-1300.0f, -512.0f, -511.0f, -1.0f, 0.0f, 127.0f, 512.0f, 2000.0f}) {
+        for (const float z : {-600.0f, 5.0f, 511.0f, 513.0f})
+            objects.push_back(objectAt(x, z));
+    }
+    std::vector<std::pair<std::int32_t, std::int32_t>> large(objects.size());
+    for (const ObjectGroup &group : groupObjects(objects, 512)) {
+        for (const std::size_t i : group.objects)
+            large[i] = {group.column, group.row};
+    }
+    for (const ObjectGroup &group : groupObjects(objects, 128)) {
+        for (const std::size_t i : group.objects)
+            CHECK(large[i] == std::pair(largeSquare(group.column, 4), largeSquare(group.row, 4)));
+    }
+}
+
+TEST_CASE("Only a simpler model of about the same size stands in for another")
+{
+    // Triangles from one corner of a box to the opposite one.
+    const auto make = [](float size, std::size_t triangles) {
+        Model model;
+        Model::Part &part = model.parts.emplace_back();
+        part.vertices.resize(3);
+        part.vertices[1].position = {size, 0, 0};
+        part.vertices[2].position = {size, size, size};
+        for (std::size_t i = 0; i < triangles; ++i)
+            part.corners.insert(part.corners.end(), {0, 1, 2});
+        return model;
+    };
+    const Model full = make(10, 100);
+    CHECK(canStandIn(make(10, 20), full));
+    CHECK(canStandIn(make(9.5f, 20), full));
+    CHECK_FALSE(canStandIn(make(5, 20), full));
+    CHECK_FALSE(canStandIn(make(20, 20), full));
+    CHECK_FALSE(canStandIn(make(10, 100), full));
+    CHECK_FALSE(canStandIn(Model(), full));
 }
 
 TEST_CASE("Every object is in exactly one group of objects that look the same")

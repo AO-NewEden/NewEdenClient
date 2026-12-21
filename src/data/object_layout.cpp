@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "object_layout.h"
 
+#include "model.h"
+
+#include <algorithm>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <tuple>
 #include <utility>
@@ -11,6 +15,8 @@ namespace neweden {
 namespace {
 
 using Vector = std::array<float, 3>;
+
+constexpr float Infinity = std::numeric_limits<float>::infinity();
 
 Vector scaled(const Vector &vector, float factor)
 {
@@ -31,6 +37,29 @@ std::array<Vector, 3> turnedAxes(std::array<float, 4> q)
             {2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w)},
             {2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y)},
     }};
+}
+
+// The box around a model, and how much there is to draw in it.
+struct Extent
+{
+    Vector low{Infinity, Infinity, Infinity};
+    Vector high{-Infinity, -Infinity, -Infinity};
+    std::size_t triangles = 0;
+};
+
+Extent extentOf(const Model &model)
+{
+    Extent result;
+    for (const Model::Part &part : model.parts) {
+        result.triangles += part.corners.size() / 3;
+        for (const Model::Vertex &vertex : part.vertices) {
+            for (std::size_t axis = 0; axis < 3; ++axis) {
+                result.low[axis] = std::min(result.low[axis], vertex.position[axis]);
+                result.high[axis] = std::max(result.high[axis], vertex.position[axis]);
+            }
+        }
+    }
+    return result;
 }
 
 } // namespace
@@ -59,6 +88,29 @@ Placement placementOf(const PlacedObject &object)
                       scaled(turned[2], object.scale)};
     placement.origin = object.position;
     return placement;
+}
+
+std::int32_t largeSquare(std::int32_t small, std::int32_t count)
+{
+    return (small >= 0 ? small : small - count + 1) / count; // rounds down, also below zero
+}
+
+bool canStandIn(const Model &low, const Model &full)
+{
+    constexpr float MostOff = 0.2f; // of the full model's radius
+    const Extent small = extentOf(low);
+    const Extent large = extentOf(full);
+    if (small.triangles == 0 || small.triangles >= large.triangles)
+        return false;
+    const float radius = std::hypot(large.high[0] - large.low[0], large.high[1] - large.low[1],
+                                    large.high[2] - large.low[2])
+            / 2;
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        if (std::abs(small.low[axis] - large.low[axis]) > radius * MostOff
+            || std::abs(small.high[axis] - large.high[axis]) > radius * MostOff)
+            return false;
+    }
+    return true;
 }
 
 std::vector<ObjectGroup> groupObjects(const std::vector<PlacedObject> &objects, float side)
