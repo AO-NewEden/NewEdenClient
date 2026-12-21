@@ -163,17 +163,21 @@ void append(Surface &surface, const Model::Part &part)
         surface.corners.push_back(first + corner);
 }
 
-// Null if the model has nothing to draw. Adds the materials of lamps' covers to lampCovers.
+// Null if the model has nothing to draw. Adds the materials of lamps' covers to lampCovers. With
+// onlyPart, just that part; otherwise all but the separate ones.
 godot::Ref<godot::ArrayMesh> createMesh(std::uint32_t id, const Model &model,
                                         const std::vector<PlacedObject::TextureSwap> &swaps,
                                         const TextureMap &textures,
                                         PlacedObject::BeforeWater beforeWater,
-                                        std::vector<godot::Ref<godot::StandardMaterial3D>> &lampCovers)
+                                        std::vector<godot::Ref<godot::StandardMaterial3D>> &lampCovers,
+                                        std::optional<std::size_t> onlyPart = std::nullopt)
 {
     // Parts with the same material and texture become one surface.
     std::map<std::pair<std::size_t, std::uint32_t>, Surface> surfaces;
-    for (const Model::Part &part : model.parts) {
-        if (part.corners.empty() || part.material >= model.materials.size())
+    for (std::size_t i = 0; i < model.parts.size(); ++i) {
+        const Model::Part &part = model.parts[i];
+        if (part.corners.empty() || part.material >= model.materials.size()
+            || (onlyPart ? i != *onlyPart : part.isSeparate))
             continue;
         const Model::Material &material = model.materials[part.material];
         std::uint32_t texture = material.textures.empty() ? 0 : material.textures.front();
@@ -214,6 +218,12 @@ godot::Ref<godot::ArrayMesh> createMesh(std::uint32_t id, const Model &model,
         if (material.is_null()) {
             const bool isCover = isLampCover(key.second);
             const auto standard = createMaterial(original, texture, beforeWater, isCover);
+            if (onlyPart && model.parts[*onlyPart].isOneSided) {
+                // Every pass: two-sided parts near water get a second one.
+                for (godot::Ref<godot::BaseMaterial3D> pass = standard; pass.is_valid();
+                     pass = pass->get_next_pass())
+                    pass->set_cull_mode(godot::BaseMaterial3D::CULL_BACK);
+            }
             if (isCover)
                 lampCovers.push_back(standard);
             material = standard;
@@ -247,8 +257,8 @@ std::array<float, 3> readLampColour(const ResourceDatabase &database, std::uint3
 
 } // namespace
 
-ObjectsToDraw readObjectModels(const ResourceDatabase &database,
-                               std::vector<PlacedObject> objects)
+ObjectsToDraw readObjectModels(const ResourceDatabase &database, std::vector<PlacedObject> objects,
+                               std::span<const PartChange> changes)
 {
     ObjectsToDraw result;
     std::set<std::uint32_t> unreadable;
@@ -267,6 +277,7 @@ ObjectsToDraw readObjectModels(const ResourceDatabase &database,
                 unreadable.insert(object.model);
                 continue;
             }
+            applyModelChanges(changes, object.model, *model);
             separatePipes(object.model, *model);
             const auto addTextures = [&textures](const Model &added) {
                 for (const Model::Material &material : added.materials) {
@@ -351,6 +362,8 @@ void PlayfieldObjects::load(const ObjectsToDraw &objects, const TextureMap &text
     {
         godot::Ref<godot::ArrayMesh> mesh; // null if there is nothing to draw
         godot::Ref<godot::ArrayMesh> farMesh; // the same one if the game has no simpler model
+        std::vector<godot::Ref<godot::ArrayMesh>> separateMeshes; // one for each separate part
+        std::vector<godot::Ref<godot::ArrayMesh>> farSeparateMeshes; // none with a simpler model
         float radius = 0;
     };
     std::map<Key, Shape> shapes;
@@ -370,6 +383,16 @@ void PlayfieldObjects::load(const ObjectsToDraw &objects, const TextureMap &text
         shape.farMesh = shape.mesh;
         if (shape.mesh.is_null())
             return shape;
+        const Model &model = objects.models.at(group.model);
+        for (std::size_t i = 0; i < model.parts.size(); ++i) {
+            if (!model.parts[i].isSeparate)
+                continue;
+            const auto mesh = createMesh(group.model, model, group.textures, textures,
+                                         group.beforeWater, m_lampCovers, i);
+            if (mesh.is_valid())
+                shape.separateMeshes.push_back(mesh);
+        }
+        shape.farSeparateMeshes = shape.separateMeshes;
         shape.radius = float(shape.mesh->get_aabb().get_size().length()) / 2;
         // Swapped textures count the full model's parts, so they can't be put on a simpler one.
         const auto simple = objects.simpleModels.find(group.model);
@@ -377,8 +400,10 @@ void PlayfieldObjects::load(const ObjectsToDraw &objects, const TextureMap &text
             && shape.radius <= LargestSimple) {
             const auto mesh = createMesh(group.model, simple->second, {}, textures,
                                          group.beforeWater, m_lampCovers);
-            if (mesh.is_valid())
+            if (mesh.is_valid()) {
                 shape.farMesh = mesh;
+                shape.farSeparateMeshes.clear();
+            }
         }
         return shape;
     };
@@ -408,6 +433,27 @@ void PlayfieldObjects::load(const ObjectsToDraw &objects, const TextureMap &text
         add_child(instance);
         return instance;
     };
+    // The separate parts' meshes, inside the object's node, at the same places. Call it once the
+    // node knows when it shows: visibility ranges aren't passed on to children.
+    const auto addSeparate = [](godot::MultiMeshInstance3D *instance,
+                                const std::vector<godot::Ref<godot::ArrayMesh>> &meshes) {
+        const godot::NodePath parent = instance->get_visibility_parent();
+        for (const godot::Ref<godot::ArrayMesh> &mesh : meshes) {
+            const godot::Ref<godot::MultiMesh> copies = instance->get_multimesh()->duplicate();
+            copies->set_mesh(mesh);
+            auto *separate = memnew(godot::MultiMeshInstance3D);
+            separate->set_multimesh(copies);
+            separate->set_visibility_range_begin(instance->get_visibility_range_begin());
+            separate->set_visibility_range_begin_margin(
+                    instance->get_visibility_range_begin_margin());
+            separate->set_visibility_range_end(instance->get_visibility_range_end());
+            separate->set_visibility_range_end_margin(instance->get_visibility_range_end_margin());
+            instance->add_child(separate);
+            if (!parent.is_empty())
+                separate->set_visibility_parent(
+                        separate->get_path_to(instance->get_node<godot::Node>(parent)));
+        }
+    };
 
     // Limits are measured from about the middle of a square, so half its diagonal more.
     constexpr float FarSquare = Square * float(FarSquares);
@@ -424,6 +470,7 @@ void PlayfieldObjects::load(const ObjectsToDraw &objects, const TextureMap &text
         instance->set_visibility_range_begin_margin(Margin);
         instance->set_visibility_range_end(range + FarSquare * HalfDiagonal);
         instance->set_visibility_range_end_margin(Margin);
+        addSeparate(instance, shape.farSeparateMeshes);
         farAway[{key, group.column, group.row}] = instance;
     }
 
@@ -438,11 +485,13 @@ void PlayfieldObjects::load(const ObjectsToDraw &objects, const TextureMap &text
         if (around != farAway.end()) {
             // Godot shows it exactly while the far one is too near to show.
             instance->set_visibility_parent(instance->get_path_to(around->second));
+            addSeparate(instance, shape.separateMeshes);
             continue;
         }
         const float range = visibleUpTo(shape.radius * largestIn(group));
         instance->set_visibility_range_end(range + Square * HalfDiagonal);
         instance->set_visibility_range_end_margin(Margin);
+        addSeparate(instance, shape.separateMeshes);
     }
 }
 

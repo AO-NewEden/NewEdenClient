@@ -3,6 +3,7 @@
 
 #include "model.h"
 #include "placed_objects.h"
+#include "model_changes.h"
 
 #include <godot_cpp/classes/node3d.hpp>
 #include <godot_cpp/classes/omni_light3d.hpp>
@@ -12,6 +13,7 @@
 #include <array>
 #include <cstdint>
 #include <map>
+#include <span>
 #include <unordered_map>
 #include <vector>
 
@@ -29,9 +31,10 @@ struct ObjectsToDraw
     std::map<std::uint32_t, std::array<float, 3>> lampColours; // by the lamps' cover texture
 };
 
-// Reads the models of the objects. Objects whose model can't be read are left out, with a warning.
-ObjectsToDraw readObjectModels(const ResourceDatabase &database,
-                               std::vector<PlacedObject> objects);
+// Reads the models of the objects, with the changes to their parts. Objects whose model can't be
+// read are left out, with a warning.
+ObjectsToDraw readObjectModels(const ResourceDatabase &database, std::vector<PlacedObject> objects,
+                               std::span<const PartChange> changes);
 
 // Draws a playfield's placed objects. Copies of a model that stand near each other are drawn
 // together, and disappear together in the distance: the bigger the model, the farther away. Those

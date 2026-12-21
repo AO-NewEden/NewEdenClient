@@ -32,6 +32,8 @@ add_library(neweden-data STATIC
     misplaced.h
     model.cpp
     model.h
+    model_changes.cpp
+    model_changes.h
     object_archive.cpp
     object_archive.h
     object_layout.cpp

@@ -110,6 +110,15 @@ line names a model and its position; no code needs to change:
 remove 297725 at 291.2 37.3 327.5
 ```
 
+`game/model_changes.txt` changes how parts of models are drawn, wherever they stand. A part listed as
+`separate` gets a mesh of its own, so that its see-through pixels are sorted apart from the rest of its
+model; `one-sided` also draws it from the front of its triangles only:
+
+```
+# The Bronto Burger sign's neon logo hangs in front of its boards.
+separate 38213 part 7
+```
+
 `neweden-textures` converts all of the game's ground and object textures at once, for the installer.
 The result takes about 1.5 GB. It can be stopped with Ctrl+C, and carries on when started again. Later
 runs only convert what is new, changed or damaged:

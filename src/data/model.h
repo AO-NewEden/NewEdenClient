@@ -52,6 +52,9 @@ struct Model
         std::size_t material = 0;
         std::vector<Vertex> vertices;
         std::vector<std::uint16_t> corners; // three for each triangle, anticlockwise from the front
+        // Not in the file: see PartChange.
+        bool isSeparate = false; // drawn as a mesh of its own
+        bool isOneSided = false; // drawn from the front of its triangles only
     };
 
     std::vector<Material> materials;

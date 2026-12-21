@@ -1,0 +1,14 @@
+# How some parts of models are drawn. Parts are counted from 0, in the order of the model's record.
+#
+# separate <model> part <part>: drawn as a mesh of its own within its object, so that Godot sorts
+#     its see-through pixels by where it is, apart from the rest of the model.
+# one-sided <model> part <part>: the same, and drawn from the front of its triangles only, though
+#     its material has two sides.
+
+# The Bronto Burger sign: the head, the neon logo and "would you like a" hang in front of the
+# boards. "Thought so!" is on their back; drawn from both sides, it showed through the boards,
+# mirrored.
+separate 38213 part 0
+one-sided 38213 part 6
+separate 38213 part 7
+separate 38213 part 8
