@@ -142,13 +142,14 @@ TEST_CASE("Objects in still water, or around water that mirrors them, are drawn 
         CHECK(objects[1].beforeWater == PlacedObject::BeforeWater::No);
         return objects[0].beforeWater == PlacedObject::BeforeWater::Only;
     };
-    CHECK(isInWater(pondAt(20, 0))); // right under the surface
-    CHECK(isInWater(pondAt(7, 0))); // its top stands out
-    CHECK_FALSE(isInWater(pondAt(5.1f, 0))); // it lies on the water
-    CHECK_FALSE(isInWater(pondAt(4, 0)));
-    CHECK_FALSE(isInWater(pondAt(20, 1))); // a waterfall
+    const std::uint32_t mud = StillLiquid::Brown; // it mirrors nothing here
+    CHECK(isInWater(pondAt(20, mud))); // right under the surface
+    CHECK(isInWater(pondAt(7, mud))); // its top stands out
+    CHECK_FALSE(isInWater(pondAt(5.1f, mud))); // it lies on the water
+    CHECK_FALSE(isInWater(pondAt(4, mud)));
+    CHECK_FALSE(isInWater(pondAt(20, mud + 1))); // a fall
 
-    REQUIRE(isInWater(pondAt(20, 0)));
+    REQUIRE(isInWater(pondAt(20, mud)));
     objects.push_back(objectAt(2, 2)); // the same, but dry
     CHECK(groupObjects(objects, 128).size() == 2);
 

@@ -17,6 +17,7 @@ render_mode cull_disabled, depth_draw_always; // or a pool would show through th
 #include "res://sea_map.gdshaderinc"
 #include "res://ground_depth.gdshaderinc"
 #include "res://swamp.gdshaderinc"
+#include "res://river.gdshaderinc"
 
 global uniform float daylight; // 1 by day, and near 0 at night
 uniform bool has_sea = false;
@@ -32,6 +33,10 @@ uniform float lake_ripples : hint_range(0.0, 1.0) = 0.3; // of the ripples on ot
 uniform float mirror_ripples : hint_range(0.0, 1.0) = 0.12;
 uniform float mirror_strength : hint_range(0.0, 1.0) = 0.5; // 0.5 is like real water
 uniform float mirror_wind : hint_range(0.0, 1.0) = 0.0; // how steep the small waves of a wind are
+uniform float own_colour : hint_range(0.0, 1.0) = 0.65; // how much of it clean water mirrors no sky
+uniform float least_facing : hint_range(0.0, 0.1) = 0.08; // of clean water, see facing_normal()
+uniform float river_waves : hint_range(0.0, 1.0) = 0.22; // how steep they are where it runs fast
+uniform vec3 river_colour : source_color = vec3(0.09, 0.2, 0.24);
 
 // The mats of algae that float on ponds with scum, dark where they are thin.
 uniform sampler2D scum_noise : filter_linear_mipmap_anisotropic, repeat_enable;
@@ -202,6 +207,17 @@ void fragment()
 		tilt += waves * vec2(0.5, 1.0) * mirror_wind * max(gust, 0.2)
 				/ (1.0 + eye_distance / 90.0);
 	}
+	River river = River(vec2(0.0), 0.0);
+	float runs = 0.0; // from 0 in a lake to 1 where a river is fast
+	if (lake && look == 0) {
+		vec2 speed = river_speed_at(world.xz);
+		runs = smoothstep(0.15, 1.1, length(speed));
+		if (runs > 0.0) {
+			river = river_at(world.xz, speed);
+			tilt += river.tilt * river_waves * runs * mix(1.3, 0.35, river.streaks)
+					/ (1.0 + eye_distance / 150.0);
+		}
+	}
 	vec4 weed = vec4(0.0);
 	if (swamp) {
 		float pixel = max(length(dFdx(world.xz)), length(dFdy(world.xz)));
@@ -220,7 +236,7 @@ void fragment()
 		float front = dot((VIEW_MATRIX * vec4(surface, 0.0)).xyz, VIEW) < 0.0 ? -1.0 : 1.0;
 		NORMAL = normalize(turned * front + VIEW * max(0.08 - dot(turned * front, VIEW), 0.0));
 	} else {
-		NORMAL = facing_normal(normal, VIEW, VIEW_MATRIX);
+		NORMAL = facing_normal(normal, VIEW, VIEW_MATRIX, look == 0 ? least_facing : 0.08);
 	}
 
 	float thickness = max(thickness_at(SCREEN_UV, INV_PROJECTION_MATRIX, eye_distance), 0.0);
@@ -233,7 +249,12 @@ void fragment()
 		float below = depth_below(world);
 		float seen = min(below, thickness * abs(dot(VIEW, VIEW_MATRIX[1].xyz)));
 		float through = exp(-seen / lake_clear[look]);
-		ALBEDO = lake_at(look, below) * (1.0 - through);
+		vec3 deep = lake_at(look, below);
+		// The current stirs up lighter water, most of all in its streaks.
+		deep = mix(deep, river_colour, runs * (0.12 + 0.3 * river.streaks));
+		// From above, where it mirrors little, its waves only show by the light on their sides.
+		deep *= 1.0 + clamp((river.tilt.x + river.tilt.y) * 0.9, -0.6, 1.2) * runs;
+		ALBEDO = deep * (1.0 - through);
 		EMISSION = behind * mix(lake_shallow[look], vec3(1.0), 0.6) * through;
 	} else {
 		float darker = UV2.y > 0.5
@@ -251,10 +272,10 @@ void fragment()
 		SPECULAR = swamp ? 0.3 : mirror_strength; // it even mirrors the sky darkly
 		RADIANCE = mirrored(VERTEX, reflect(-VIEW, NORMAL), PROJECTION_MATRIX,
 				INV_PROJECTION_MATRIX);
-		// A big lake keeps its own colour far away, where it would mirror little but the sky.
-		if (look == 0)
+		// A desert's big lake keeps its own colour far away, where it would mirror little but the sky.
+		if (look == 0 && own_colour > 0.0)
 			RADIANCE = vec4(mix(lake_middle[0] * 1.5 * daylight, RADIANCE.rgb, RADIANCE.a),
-					mix(0.65 * daylight, 1.0, RADIANCE.a)); // at night only the sky is left to see
+					mix(own_colour * daylight, 1.0, RADIANCE.a)); // at night only the sky is left to see
 	}
 	if (lake && look == 3) {
 		float sunken;

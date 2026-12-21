@@ -11,7 +11,7 @@ render_mode cull_disabled;
 #include "res://lava_vents.gdshaderinc"
 #include "res://lava_melt.gdshaderinc"
 
-uniform sampler2D flow_map : filter_linear, repeat_disable; // of the pools, see lava_flow.h
+uniform sampler2D flow_map : filter_linear, repeat_disable; // of the pools, see liquid_flow.h
 uniform bool has_flow = false;
 uniform float fall_speed = 2.0; // metres a second
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#include "lava_flow.h"
+#include "liquid_flow.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -50,7 +50,7 @@ std::vector<WaterTriangle> poolWith(std::initializer_list<WaterTriangle> falls)
     return water;
 }
 
-std::array<float, 2> speedAt(const LavaFlow &flow, float x, float z)
+std::array<float, 2> speedAt(const LiquidFlow &flow, float x, float z)
 {
     const auto column = std::size_t(x / CellSize);
     const auto row = std::size_t(z / CellSize);
@@ -63,18 +63,18 @@ TEST_CASE("Lava runs away from a fall into its pool, and towards a fall out of i
 {
     const PlayfieldGround ground = makeGround();
     for (const auto &water : {poolWith({Into}), poolWith({OutOf}), poolWith({Into, OutOf})}) {
-        const LavaFlow flow = findLavaFlow(ground, water);
+        const LiquidFlow flow = findLavaFlow(ground, water);
         REQUIRE(flow.speeds.size() == std::size_t(flow.width) * flow.height);
         for (const float x : {60.0f, 120.0f, 180.0f})
             CHECK(speedAt(flow, x, 120)[0] > 0.05f);
         for (const auto &[x, z] : flow.speeds)
-            CHECK(std::hypot(x, z) <= LavaFlow::Fastest * 1.001f);
+            CHECK(std::hypot(x, z) <= LiquidFlow::FastestLava * 1.001f);
     }
 }
 
 TEST_CASE("Lava spreads out from a fall, and stays between its banks")
 {
-    const LavaFlow flow = findLavaFlow(makeGround(), poolWith({Into}));
+    const LiquidFlow flow = findLavaFlow(makeGround(), poolWith({Into}));
     CHECK(speedAt(flow, 32, 100)[1] < 0); // from the middle towards both sides
     CHECK(speedAt(flow, 32, 140)[1] > 0);
     // Along the banks it hardly runs into them, and on land nothing moves.
@@ -86,7 +86,7 @@ TEST_CASE("Falls into both ends of a pool meet in its middle")
 {
     const WaterTriangle other{StillLiquid::Lava + 1,
                               {{{Side, 40, 120}, {222, Level, 110}, {222, Level, 130}}}};
-    const LavaFlow flow = findLavaFlow(makeGround(), poolWith({Into, other}));
+    const LiquidFlow flow = findLavaFlow(makeGround(), poolWith({Into, other}));
     CHECK(speedAt(flow, 60, 120)[0] > 0);
     CHECK(speedAt(flow, 180, 120)[0] < 0);
 }
@@ -112,7 +112,7 @@ TEST_CASE("Lava on a slope runs downhill, even with a fall into its lower end")
     for (const bool withFall : {false, true}) {
         if (withFall)
             water.push_back(other);
-        const LavaFlow flow = findLavaFlow(ground, water);
+        const LiquidFlow flow = findLavaFlow(ground, water);
         REQUIRE_FALSE(flow.speeds.empty());
         for (const float x : {60.0f, 80.0f, 100.0f, 120.0f, 140.0f, 160.0f})
             CHECK(speedAt(flow, x, 120)[0] > 0.05f);
@@ -124,4 +124,72 @@ TEST_CASE("Without a fall that touches it, a pool lies still")
     CHECK(findLavaFlow(makeGround(), Pool).speeds.empty());
     const WaterTriangle far{StillLiquid::Lava + 1, {{{0, 90, 0}, {8, 60, 0}, {0, 60, 8}}}};
     CHECK(findLavaFlow(makeGround(), poolWith({far})).speeds.empty());
+}
+
+namespace {
+
+// A river 16 metres wide that runs from x = 20 to x = 140, and then into a lake 160 metres wide, or
+// on to the eastern edge of the map.
+PlayfieldGround makeRiver(bool withLake)
+{
+    PlayfieldGround ground = makeGround();
+    for (std::uint32_t row = 0; row <= Cells; ++row) {
+        for (std::uint32_t column = 0; column <= Cells; ++column) {
+            const float x = float(column) * CellSize;
+            const float aside = std::abs(float(row) * CellSize - Side / 2);
+            const bool lake = withLake && x > 140 && x < 230 && aside < 80;
+            const bool river = x >= 20 && aside <= 8 && (!withLake || x < 230);
+            ground.heights[std::size_t(row) * ground.gridWidth + column] = lake || river ? 0 : 20;
+        }
+    }
+    return ground;
+}
+
+std::vector<WaterTriangle> riverWater(float fallFoot)
+{
+    std::vector<WaterTriangle> water = Pool;
+    for (WaterTriangle &triangle : water)
+        triangle.type = StillLiquid::Plain;
+    water.push_back({StillLiquid::Plain + 1,
+                     {{{0, 40, 120}, {18, fallFoot, 116}, {18, fallFoot, 124}}}});
+    return water;
+}
+
+} // namespace
+
+TEST_CASE("A river runs from its fall all the way into its lake, which lies nearly still")
+{
+    // The game's falls often end above the pool.
+    for (const float foot : {Level, Level + 4}) {
+        const LiquidFlow flow = findRiverFlow(makeRiver(true), riverWater(foot), SeaMap());
+        REQUIRE_FALSE(flow.speeds.empty());
+        for (const float x : {40.0f, 80.0f, 120.0f})
+            CHECK(speedAt(flow, x, 120)[0] > 0.7f);
+        CHECK(std::abs(speedAt(flow, 200, 60)[0]) < 0.3f);
+    }
+}
+
+TEST_CASE("A river without a lake runs off the edge of the map, or into the sea")
+{
+    const PlayfieldGround ground = makeRiver(false);
+    const LiquidFlow toEdge = findRiverFlow(ground, riverWater(Level), SeaMap());
+    SeaMap sea;
+    sea.width = sea.height = Cells + 1;
+    sea.cellSize = CellSize;
+    sea.points.resize(std::size_t(sea.width) * sea.height);
+    for (std::size_t i = 0; i < sea.points.size(); ++i)
+        sea.points[i].distance = i % sea.width > 50 ? 10.0f : -10.0f;
+    const LiquidFlow toSea = findRiverFlow(ground, riverWater(Level), sea);
+    for (const LiquidFlow *flow : {&toEdge, &toSea}) {
+        for (const float x : {40.0f, 120.0f, 180.0f})
+            CHECK(speedAt(*flow, x, 120)[0] > 0.7f);
+    }
+    CHECK(speedAt(toEdge, 230, 120)[0] > 0.7f);
+    CHECK(speedAt(toSea, 220, 120) == std::array<float, 2>{0, 0}); // the sea has waves instead
+}
+
+TEST_CASE("Lava and water don't make each other flow")
+{
+    CHECK(findRiverFlow(makeGround(), poolWith({Into}), SeaMap()).speeds.empty());
+    CHECK(findLavaFlow(makeGround(), riverWater(Level)).speeds.empty());
 }

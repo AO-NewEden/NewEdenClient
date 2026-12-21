@@ -26,11 +26,13 @@ vec2 ripple_tilt(vec2 place, float distance_to_eye)
 // Turns a surface's normal from the world's directions into the camera's. The far side of a wave would
 // face away from the camera and reflect the ground, so bend it back a little. Seen from below, the
 // surface faces down.
-vec3 facing_normal(vec3 normal, vec3 to_camera, mat4 to_view)
+// The least is how much it always faces the camera. It lifts what the surface mirrors far away, so it
+// has to be small where that should show the other shore.
+vec3 facing_normal(vec3 normal, vec3 to_camera, mat4 to_view, float least)
 {
 	vec3 up = to_view[1].xyz;
 	vec3 turned = (to_view * vec4(dot(up, to_camera) < 0.0 ? -normal : normal, 0.0)).xyz;
-	return normalize(turned + to_camera * max(0.08 - dot(turned, to_camera), 0.0));
+	return normalize(turned + to_camera * max(least - dot(turned, to_camera), 0.0));
 }
 
 // How many metres of liquid lie between its surface and whatever is behind it there.

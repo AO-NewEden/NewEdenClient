@@ -237,7 +237,7 @@ godot::String PlayfieldTest::finish()
     const SeaMap seaMap = isInland(id) ? SeaMap() : findSea(m_ground, m_water, statics);
     markObjectsAtWater(m_objects.objects, m_objects.models, m_water, biome, seaMap);
     if (!textures || !sea->load(seaMap, cellSize, error)
-        || !liquids->load(m_water, m_ground, biome, sea->map(), error)
+        || !liquids->load(m_water, m_ground, biome, seaMap, sea->map(), error)
         || !terrain->load(std::move(m_ground), *textures, error))
         return godot::vformat("Can't draw playfield %d: %s", m_playfield, text(error));
     objects->load(m_objects, m_objectTextures->textures());

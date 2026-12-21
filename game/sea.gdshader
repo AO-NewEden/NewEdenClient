@@ -53,7 +53,7 @@ void fragment()
 	float wall = shore_wall(sea);
 	float eye_distance = length(VERTEX);
 	vec2 tilt = ripple_tilt(place, eye_distance);
-	NORMAL = facing_normal(normalize(surface + vec3(tilt.x, 0.0, tilt.y)), VIEW, VIEW_MATRIX);
+	NORMAL = facing_normal(normalize(surface + vec3(tilt.x, 0.0, tilt.y)), VIEW, VIEW_MATRIX, 0.08);
 
 	vec4 colour = mix(shallow_colour, water_colour, smoothstep(shallow_depth, deep_depth, sea.a));
 	float thickness = max(thickness_at(SCREEN_UV, INV_PROJECTION_MATRIX, eye_distance), 0.0);

@@ -13,8 +13,8 @@ add_executable(neweden-data-tests
     fall_stream_test.cpp
     image_file_test.cpp
     lamp_test.cpp
-    lava_flow_test.cpp
     lava_vents_test.cpp
+    liquid_flow_test.cpp
     liquid_shape_test.cpp
     model_test.cpp
     object_archive_test.cpp

@@ -4,6 +4,7 @@
 #include "biome.h"
 #include "playfield_ground.h"
 #include "playfield_water.h"
+#include "sea_map.h"
 
 #include <godot_cpp/classes/mesh_instance3d.hpp>
 #include <godot_cpp/classes/multi_mesh.hpp>
@@ -21,11 +22,11 @@ class LiquidSurface : public godot::MeshInstance3D
     GDCLASS(LiquidSurface, godot::MeshInstance3D)
 
 public:
-    // Replaces the liquids, and leaves out what SeaSurface draws. The map is SeaSurface::map(), and
-    // the ground tells how deep they are. The biome decides how clean water looks. Returns false
+    // Replaces the liquids, and leaves out what SeaSurface draws: the sea, and SeaSurface::map() of
+    // it. The ground tells how deep they are. The biome decides how clean water looks. Returns false
     // and sets error if they can't be drawn.
     bool load(std::span<const WaterTriangle> original, const PlayfieldGround &ground, Biome biome,
-              const godot::Ref<godot::Texture2D> &seaMap, std::string &error);
+              const SeaMap &sea, const godot::Ref<godot::Texture2D> &seaMap, std::string &error);
 
 protected:
     static void _bind_methods();

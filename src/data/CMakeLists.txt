@@ -19,10 +19,10 @@ add_library(neweden-data STATIC
     image_file.h
     lamp.cpp
     lamp.h
-    lava_flow.cpp
-    lava_flow.h
     lava_vents.cpp
     lava_vents.h
+    liquid_flow.cpp
+    liquid_flow.h
     liquid_shape.cpp
     liquid_shape.h
     little_endian.h

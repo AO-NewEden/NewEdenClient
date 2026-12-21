@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "liquid_surface.h"
 
-#include "lava_flow.h"
 #include "lava_vents.h"
+#include "liquid_flow.h"
 #include "liquid_shape.h"
 #include "toxic_glow.h"
 
@@ -114,8 +114,8 @@ LakeLook lakeLook(Biome biome, Water water)
     if (biome == Biome::Mountain) // brown from the forest's soil, and almost black where it's deep
         return {{0.20f, 0.185f, 0.125f}, {0.125f, 0.115f, 0.075f}, {0.085f, 0.08f, 0.05f},
                 {0.055f, 0.053f, 0.033f}, 0.5f};
-    return {{0.20f, 0.36f, 0.24f}, {0.09f, 0.27f, 0.22f}, {0.04f, 0.18f, 0.18f},
-            {0.02f, 0.11f, 0.13f}, 0.9f}; // a forest lake: dark green
+    return {{0.085f, 0.085f, 0.05f}, {0.045f, 0.06f, 0.045f}, {0.025f, 0.045f, 0.045f},
+            {0.015f, 0.035f, 0.04f}, 0.35f}; // a forest lake: almost black, from the bank on
 }
 
 void setLakeLooks(godot::ShaderMaterial &material, Biome biome)
@@ -139,6 +139,14 @@ void setLakeLooks(godot::ShaderMaterial &material, Biome biome)
         material.set_shader_parameter("mirror_ripples", 0.16f);
         material.set_shader_parameter("mirror_wind", 0.24f);
         material.set_shader_parameter("mirror_strength", 0.9f);
+    }
+    if (biome == Biome::Green) { // smooth, with a breath of wind here and there
+        material.set_shader_parameter("mirror_ripples", 0.035f);
+        material.set_shader_parameter("mirror_wind", 0.015f);
+        material.set_shader_parameter("own_colour", 0.0f);
+        material.set_shader_parameter("least_facing", 0.01f);
+    } else { // rivers keep the colour of the lakes
+        material.set_shader_parameter("river_colour", lakeLook(biome, Water::Clean).middle * 1.3f);
     }
 }
 
@@ -283,7 +291,7 @@ godot::Ref<godot::Texture2D> createVentMap(const LavaVents &vents)
             godot::Image::FORMAT_RGBAF, texels.to_byte_array()));
 }
 
-godot::Ref<godot::Texture2D> createFlowMap(const LavaFlow &flow)
+godot::Ref<godot::Texture2D> createFlowMap(const LiquidFlow &flow)
 {
     godot::PackedFloat32Array texels;
     texels.resize(std::int64_t(flow.speeds.size() * 2));
@@ -295,6 +303,14 @@ godot::Ref<godot::Texture2D> createFlowMap(const LavaFlow &flow)
     return godot::ImageTexture::create_from_image(godot::Image::create_from_data(
             std::int32_t(flow.width), std::int32_t(flow.height), false, godot::Image::FORMAT_RGF,
             texels.to_byte_array()));
+}
+
+void showFlow(godot::ShaderMaterial &material, const LiquidFlow &flow)
+{
+    if (flow.speeds.empty())
+        return;
+    material.set_shader_parameter("has_flow", true);
+    material.set_shader_parameter("flow_map", createFlowMap(flow));
 }
 
 // Small quads, each with a transform and four numbers for its shader. Null if there are none.
@@ -456,7 +472,7 @@ bool LiquidSurface::showQuads(godot::MultiMeshInstance3D *&node,
 }
 
 bool LiquidSurface::load(std::span<const WaterTriangle> original, const PlayfieldGround &ground,
-                         Biome biome, const godot::Ref<godot::Texture2D> &seaMap,
+                         Biome biome, const SeaMap &sea, const godot::Ref<godot::Texture2D> &seaMap,
                          std::string &error)
 {
     set_mesh({});
@@ -487,6 +503,7 @@ bool LiquidSurface::load(std::span<const WaterTriangle> original, const Playfiel
         material->set_shader_parameter("has_sea", seaMap.is_valid());
         material->set_shader_parameter("sea_map", seaMap);
         setLakeLooks(**material, biome);
+        showFlow(**material, findRiverFlow(ground, water, sea));
         addSurface(**mesh, others, material);
         if (!showQuads(m_spray, createSpray(water, ground), "res://fall_spray.tres", HighestSpray,
                        error))
@@ -496,11 +513,7 @@ bool LiquidSurface::load(std::span<const WaterTriangle> original, const Playfiel
         const auto material = loadMaterial("res://lava.tres", ground, heights, error);
         if (material.is_null())
             return false;
-        const LavaFlow flow = findLavaFlow(ground, water);
-        if (!flow.speeds.empty()) {
-            material->set_shader_parameter("has_flow", true);
-            material->set_shader_parameter("flow_map", createFlowMap(flow));
-        }
+        showFlow(**material, findLavaFlow(ground, water));
         const LavaVents vents = findLavaVents(ground, water);
         if (!vents.vents.empty()) {
             material->set_shader_parameter("has_vents", true);
