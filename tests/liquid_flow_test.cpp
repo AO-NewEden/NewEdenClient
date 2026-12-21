@@ -169,6 +169,25 @@ TEST_CASE("A river runs from its fall all the way into its lake, which lies near
     }
 }
 
+TEST_CASE("A river runs away from a fall that comes down in steps")
+{
+    std::vector<WaterTriangle> water = riverWater(Level);
+    water.pop_back();
+    // Its lower step begins just above the river.
+    const auto step = [&](float west, float high, float east, float low) {
+        water.push_back({StillLiquid::Plain + 1, {{{west, high, 114}, {east, low, 114},
+                                                   {west, high, 126}}}});
+        water.push_back({StillLiquid::Plain + 1, {{{east, low, 114}, {east, low, 126},
+                                                   {west, high, 126}}}});
+    };
+    step(2, 40, 12, Level + 4);
+    step(12, Level + 4, 22, Level);
+    const LiquidFlow flow = findRiverFlow(makeRiver(true), water, SeaMap());
+    REQUIRE_FALSE(flow.speeds.empty());
+    for (const float x : {40.0f, 80.0f, 120.0f})
+        CHECK(speedAt(flow, x, 120)[0] > 0.7f);
+}
+
 TEST_CASE("A river without a lake runs off the edge of the map, or into the sea")
 {
     const PlayfieldGround ground = makeRiver(false);

@@ -9,7 +9,7 @@
 //
 // Still water is calm, clear at its edge, and changes colour as it gets deeper. The biome of the
 // playfield decides its looks, see lakeLook(). Slime and the like only get darker. Falling water
-// thins out over the lip, and breaks up into white strands with the wet rock between them.
+// thins out over the lip, and breaks up into white veils with the wet rock between them.
 shader_type spatial;
 render_mode cull_disabled, depth_draw_always; // or a pool would show through the fall before it
 
@@ -35,7 +35,7 @@ uniform float mirror_strength : hint_range(0.0, 1.0) = 0.5; // 0.5 is like real 
 uniform float mirror_wind : hint_range(0.0, 1.0) = 0.0; // how steep the small waves of a wind are
 uniform float own_colour : hint_range(0.0, 1.0) = 0.65; // how much of it clean water mirrors no sky
 uniform float least_facing : hint_range(0.0, 0.1) = 0.08; // of clean water, see facing_normal()
-uniform float river_waves : hint_range(0.0, 1.0) = 0.22; // how steep they are where it runs fast
+uniform float river_waves : hint_range(0.0, 1.0) = 0.27; // how steep they are where it runs fast
 uniform vec3 river_colour : source_color = vec3(0.09, 0.2, 0.24);
 
 // The mats of algae that float on ponds with scum, dark where they are thin.
@@ -47,7 +47,7 @@ uniform vec2 scum_cover = vec2(0.72, 0.28); // the share it covers by the shore,
 uniform vec3 toxic_glow : source_color = vec3(0.22, 1.0, 0.08);
 
 uniform vec3 foam_colour: source_color = vec3(1.0, 0.98, 0.94); // the sky makes it bluer
-uniform float fall_speed = 6.5; // metres a second, of the slowest strands
+uniform float fall_speed = 6.5; // metres a second, about as fast as the slowest veils fall
 
 varying vec3 world;
 varying vec3 surface;
@@ -57,6 +57,16 @@ varying vec4 near_fall; // CUSTOM0
 void vertex()
 {
 	near_fall = CUSTOM0;
+	// Water bulges where it runs over the lip, more in some places than in others, or its crest would
+	// be a straight line. It fades out towards the pool and down the fall. The foot has none.
+	float lip = smoothstep(0.0, 0.25, near_fall.z) * (1.0 - smoothstep(0.35, 0.95, near_fall.z))
+			* (1.0 - smoothstep(0.0, 0.1, near_fall.w));
+	if (lip > 0.0) {
+		float across = dot(VERTEX.xz, vec2(-near_fall.y, near_fall.x)) / max(length(near_fall.xy), 0.01);
+		float bulge = 0.5 + 0.2 * sin(across * 0.9 + TIME * 0.3) + 0.17 * sin(across * 2.1 - TIME * 0.7)
+				+ 0.13 * sin(across * 3.7 + TIME * 1.1);
+		VERTEX.y += lip * bulge * 0.55;
+	}
 	world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	surface = normalize(MODEL_NORMAL_MATRIX * NORMAL);
 	tint = pow(COLOR.rgb, vec3(2.2));
@@ -142,34 +152,75 @@ float noise(vec2 place)
 	return texture(scum_noise, place).r;
 }
 
-// How much of a place on a fall is white water. The distance down goes on over the lip and the foot,
-// so nothing breaks off there. Fallen is how much of the pool's look is gone, and grain is how
-// bright the white is.
-float white_water(vec3 place, vec2 way, float fall, out float fallen, out float grain)
+// Falling water breaks up into veils that hang down in a V: bright at the tip, which falls ahead, and
+// thinning out in the trail above it. This is how bright those of one size are at a place, across the
+// fall and down it. Size is how wide and how long they are, in metres, and pixel how many one covers.
+float veils_at(vec2 down, vec2 size, float speed, int seed, float pixel)
 {
-	vec2 down = vec2(dot(place.xz, vec2(-way.y, way.x)), dot(place.xz, way) - place.y);
-	float bent = (noise(vec2(0.3, down.y / 170.0)) - 0.5) * 1.2;
-	float across = down.x + bent;
-	float sheets = noise(vec2(across / 8.0, (down.y - fall_speed * TIME) / 150.0));
-	float strands = noise(vec2(across / 3.3, (down.y - fall_speed * 1.2 * TIME) / 60.0));
-	grain = noise(vec2(across / 1.2, (down.y - fall_speed * 1.45 * TIME) / 13.0));
-	// The rock under it stays where it is: ledges that the water breaks on, and ribs that split it.
-	float ledges = noise(vec2(down.x / 75.0, down.y / 19.0)) - 0.5;
-	float ribs = smoothstep(0.52, 0.72, noise(vec2(across / 17.0 + 0.4, down.y / 110.0)));
-	fallen = smoothstep(0.3, 0.8, fall + (sheets - 0.5) * 0.4);
-	float density = sheets * 0.4 + strands * 0.4 + grain * 0.2 + ledges * 0.2 - ribs * 0.12;
-	return smoothstep(0.24, 0.58, density - (1.0 - fallen) * 0.5) * smoothstep(0.2, 0.7, fallen);
+	float dark = 1.0;
+	int column = int(floor(down.x / size.x));
+	for (int i = -1; i <= 1; i++) {
+		vec4 own = cell_chances(ivec2(column + i, seed));
+		float fallen = (down.y - speed * mix(0.85, 1.2, own.x) * TIME) / size.y + own.y * 9.0;
+		vec4 chances = cell_chances(ivec2((column + i) * 7 + seed, int(floor(fallen))));
+		float middle = (float(column + i) + 0.5 + (chances.x - 0.5) * 0.8) * size.x;
+		float aside = abs(down.x - middle) / size.x / mix(0.7, 1.1, chances.y);
+		// How far above the V's edge, in its length.
+		float above = 1.0 - fract(fallen) - aside * 0.55;
+		float soft = 0.2 + pixel / size.y;
+		float veil = smoothstep(0.0, soft, above) * exp(-above * 2.4)
+				* smoothstep(1.0, 0.75, above + aside * 0.55) * smoothstep(1.35, 0.6, aside);
+		dark *= 1.0 - veil * mix(0.5, 1.0, chances.z);
+	}
+	return 1.0 - dark;
 }
 
-// How much of a pool foam covers where a fall lands. It drifts away from there and thins out.
-float foam_at(vec2 place, vec2 way, float splash)
+// How much of a place on a fall is white water. The distance down goes on over the lip and the foot,
+// so nothing breaks off there. Fallen is how much of the pool's look is gone, and bright is how
+// bright the white is.
+float white_water(vec3 place, vec2 way, float fall, out float fallen, out float bright)
 {
-	vec2 along = vec2(dot(place, way), dot(place, vec2(-way.y, way.x)));
-	float patches = noise((along - vec2(1.3 * TIME, 0.0)) / vec2(19.0, 14.0));
-	float torn = noise((along - vec2(0.9 * TIME, 0.0)) / vec2(5.3, 7.1) + patches * 0.3);
-	float bubbles = noise((along - vec2(1.6 * TIME, 0.0)) / 1.7);
-	float height = patches * 0.4 + torn * 0.4 + bubbles * 0.2;
-	return smoothstep(0.42, 0.62, height + splash * 0.8 - 0.42);
+	vec2 down = vec2(dot(place.xz, vec2(-way.y, way.x)), dot(place.xz, way) - place.y);
+	float pixel = max(length(dFdx(place)), length(dFdy(place)));
+	// Nothing in it is quite straight, or of the same width everywhere.
+	float sway = noise(vec2(down.x / 23.0, (down.y - fall_speed * 0.7 * TIME) / 75.0)) - 0.5;
+	float torn = noise(vec2(down.x / 6.0, (down.y - fall_speed * 1.1 * TIME) / 38.0)) - 0.5;
+	float threads = noise(vec2((down.x + sway * 0.5) / 3.1, (down.y - fall_speed * 1.3 * TIME) / 60.0)) - 0.5;
+	vec2 bent = down + vec2(sway * 0.6 + torn * 0.12, torn * 2.0 + threads * 0.8);
+	float veils = veils_at(bent, vec2(3.1, 12.0), fall_speed * 1.15, 3, pixel) * 0.95;
+	veils += veils_at(bent + 5.3, vec2(1.15, 8.0), fall_speed * 1.4, 17, pixel) * 0.5;
+	veils += veils_at(bent + 9.1, vec2(0.55, 4.5), fall_speed * 1.25, 41, pixel) * 0.3;
+	veils *= 1.0 + threads * 0.6;
+	// The haze between them, thinner where ribs in the rock split the water.
+	float ribs = smoothstep(0.5, 0.75, noise(vec2(down.x / 26.0 + 0.4, down.y / 160.0)));
+	float haze = 0.4 + sway * 0.5 + threads * 0.35 - ribs * 0.3;
+	// At the lip, white tongues begin at different points.
+	fallen = smoothstep(0.3, 0.8, fall + sway * 0.3 + threads * 0.35 * (1.0 - fall));
+	bright = clamp(0.3 + veils * 0.75 + threads * 0.35, 0.0, 1.0);
+	// Only on the fall itself: beyond its foot, the pool's current takes over.
+	return clamp(haze + veils * 0.75, 0.0, 1.0) * smoothstep(0.15, 0.85, fallen + veils * 0.25)
+			* smoothstep(0.05, 0.4, fall);
+}
+
+// How much of a pool foam covers where a fall lands. The current carries it away from there, and it
+// thins out. It starts anew every few seconds, as the pattern of a river does, see river_at().
+float foam_at(vec2 place, vec2 current, float splash)
+{
+	const float turn = 3.5; // seconds
+	float height = 0.0;
+	float all = 0.0;
+	for (int i = 0; i < 2; i++) {
+		float phase = fract(TIME / turn + float(i) * 0.5);
+		float share = 1.0 - abs(phase * 2.0 - 1.0);
+		vec2 moved = place - current * (phase - 0.5) * turn + float(i) * 31.3;
+		float patches = noise(moved / 17.0);
+		float torn = noise(moved / 6.1 + patches * 0.3);
+		float bubbles = noise(moved.yx / 1.7);
+		height += (patches * 0.4 + torn * 0.4 + bubbles * 0.2 - 0.5) * share;
+		all += share * share;
+	}
+	height = 0.5 + height / sqrt(all);
+	return smoothstep(0.34, 0.8, height + splash * 0.8 - 0.36) * smoothstep(0.0, 0.25, splash);
 }
 
 // How brightly toxic sludge glows at a place. Slow swirls push it around, with bright threads where
@@ -209,15 +260,23 @@ void fragment()
 	}
 	River river = River(vec2(0.0), 0.0);
 	float runs = 0.0; // from 0 in a lake to 1 where a river is fast
+	// A fall pushes the water on where it lands, and that turns into the pool's own current.
+	vec2 current = river_speed_at(world.xz);
+	if (dot(near_fall.xy, near_fall.xy) > 0.01)
+		current += normalize(near_fall.xy) * 1.4 * near_fall.w;
 	if (lake && look == 0) {
-		vec2 speed = river_speed_at(world.xz);
-		runs = smoothstep(0.15, 1.1, length(speed));
+		runs = smoothstep(0.05, 0.9, length(current));
 		if (runs > 0.0) {
-			river = river_at(world.xz, speed);
-			tilt += river.tilt * river_waves * runs * mix(1.3, 0.35, river.streaks)
+			river = river_at(world.xz, current);
+			// The falls have their own look, so the waves are small there.
+			float steep = mix(river_waves, 0.22, smoothstep(0.1, 0.5, near_fall.z));
+			tilt += river.tilt * steep * runs * mix(1.3, 0.35, river.streaks)
 					/ (1.0 + eye_distance / 150.0);
 		}
 	}
+	// Its waves also show by the light on their sides, where the water mirrors little.
+	float glint = 1.0 + clamp((river.tilt.x + river.tilt.y) * 0.9 + (river.streaks - 0.4) * 0.7, -0.75, 1.8)
+			* runs;
 	vec4 weed = vec4(0.0);
 	if (swamp) {
 		float pixel = max(length(dFdx(world.xz)), length(dFdy(world.xz)));
@@ -252,9 +311,7 @@ void fragment()
 		vec3 deep = lake_at(look, below);
 		// The current stirs up lighter water, most of all in its streaks.
 		deep = mix(deep, river_colour, runs * (0.12 + 0.3 * river.streaks));
-		// From above, where it mirrors little, its waves only show by the light on their sides.
-		deep *= 1.0 + clamp((river.tilt.x + river.tilt.y) * 0.9, -0.6, 1.2) * runs;
-		ALBEDO = deep * (1.0 - through);
+		ALBEDO = deep * glint * (1.0 - through);
 		EMISSION = behind * mix(lake_shallow[look], vec3(1.0), 0.6) * through;
 	} else {
 		float darker = UV2.y > 0.5
@@ -274,8 +331,8 @@ void fragment()
 				INV_PROJECTION_MATRIX);
 		// A desert's big lake keeps its own colour far away, where it would mirror little but the sky.
 		if (look == 0 && own_colour > 0.0)
-			RADIANCE = vec4(mix(lake_middle[0] * 1.5 * daylight, RADIANCE.rgb, RADIANCE.a),
-					mix(own_colour * daylight, 1.0, RADIANCE.a)); // at night only the sky is left to see
+			RADIANCE = vec4(mix(lake_middle[0] * 1.5 * daylight * glint, RADIANCE.rgb, RADIANCE.a),
+					mix(clamp(own_colour * (1.45 - 0.45 * glint), 0.2, 0.95) * daylight, 1.0, RADIANCE.a)); // at night only the sky is left to see
 	}
 	if (lake && look == 3) {
 		float sunken;
@@ -295,22 +352,24 @@ void fragment()
 	if (dot(near_fall.xy, near_fall.xy) > 0.01 && near_fall.z + near_fall.w > 0.0) {
 		vec2 way = normalize(near_fall.xy);
 		float fallen;
-		float grain;
-		float white = white_water(world, way, near_fall.z, fallen, grain);
-		white = max(white, foam_at(world.xz, way, near_fall.w));
-		// It runs fast over the lip, which clouds it. Between the strands farther down there is only
+		float bright;
+		float white = white_water(world, way, near_fall.z, fallen, bright);
+		white = max(white, foam_at(world.xz, current, near_fall.w));
+		// It runs fast over the lip, which clouds it. Between the veils farther down there is only
 		// a thin film, which makes the rock dark.
 		float cloudy = smoothstep(0.0, 0.35, near_fall.z);
 		vec3 water = lake ? lake_middle[look] : tint;
 		ALBEDO = mix(ALBEDO, water, cloudy * 0.85);
-		ALBEDO = mix(ALBEDO * (1.0 - fallen * 0.4), foam_colour * mix(0.62, 1.0, grain), white);
+		ALBEDO = mix(ALBEDO * (1.0 - fallen * 0.4), foam_colour * mix(0.62, 1.0, bright), white);
 		EMISSION *= mix(1.0, 0.15, cloudy) * (1.0 - white);
 		ROUGHNESS = mix(mix(ROUGHNESS, 0.25, fallen), 0.8, white);
 		SPECULAR *= (1.0 - white * 0.8) * (1.0 - fallen * 0.6);
-		// Its sides fray where it runs over the rock.
-		float film = depth_below(world) * surface.y - max(grain - 0.35, 0.0) * 0.5;
+		// Its sides fray where it runs over the rock, drawn out along the fall.
+		vec2 down = vec2(dot(world.xz, vec2(-way.y, way.x)), dot(world.xz, way) - world.y);
+		float frayed = noise(vec2(down.x / 9.0, (down.y - fall_speed * TIME) / 55.0));
+		float film = depth_below(world) * surface.y - max(frayed - 0.35, 0.0) * 0.25;
 		shore = mix(shore, 0.04, fallen);
-		ALPHA = smoothstep(0.0, shore, thickness) * mix(1.0, smoothstep(0.0, 0.14, film), cloudy);
+		ALPHA = smoothstep(0.0, shore, thickness) * mix(1.0, smoothstep(0.0, 0.3, film), cloudy);
 	} else {
 		ALPHA = smoothstep(0.0, shore, thickness);
 	}

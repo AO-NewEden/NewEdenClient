@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "liquid_flow.h"
 
+#include "liquid_shape.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -56,9 +58,13 @@ public:
                     level = Dry;
             }
         }
-        for (const WaterTriangle &triangle : water) {
-            if (triangle.type == kind.still + 1)
-                addFall(triangle);
+        // The game's falls are flat cards, and our water leaves them for the ground's channels.
+        // So it enters a pool where it's drawn to land, if that is known, and else where a card ends.
+        const std::vector<std::optional<Drop>> drops =
+                kind.leaves ? addFeet(water) : std::vector<std::optional<Drop>>(water.size());
+        for (std::size_t i = 0; i < water.size(); ++i) {
+            if (water[i].type == kind.still + 1)
+                addFall(water[i], drops[i]);
         }
         for (std::size_t i = 0; i < m_levels.size(); ++i) {
             if (m_levels[i] != Dry)
@@ -172,17 +178,78 @@ private:
         return nearest;
     }
 
-    // Liquid enters a pool at a fall's low corners, and leaves one at its high corners.
-    void addFall(const WaterTriangle &triangle)
+    // The heights of a whole fall's ends.
+    struct Drop
+    {
+        float top = -std::numeric_limits<float>::max();
+        float bottom = std::numeric_limits<float>::max();
+    };
+
+    // Liquid enters a pool at a fall's low corners, and leaves one at its high corners. With a drop,
+    // it's known where it lands, and it only leaves the pool at the top: some falls come down in
+    // steps, and those have high corners too.
+    void addFall(const WaterTriangle &triangle, const std::optional<Drop> &drop)
     {
         const auto &[a, b, c] = triangle.corners;
         const float middle = (a[1] + b[1] + c[1]) / 3;
         for (const std::array<float, 3> &corner : triangle.corners) {
-            if (corner[1] == middle)
+            if (corner[1] == middle || (corner[1] < middle && drop))
                 continue;
-            if (const auto point = pointNear(corner))
-                m_inflow[*point] += corner[1] < middle ? 1.0f : -1.0f;
+            const auto point = pointNear(corner);
+            if (!point || (drop && std::abs(m_levels[*point] - drop->top)
+                                   >= std::abs(m_levels[*point] - drop->bottom)))
+                continue;
+            m_inflow[*point] += corner[1] < middle ? 1.0f : -1.0f;
         }
+    }
+
+    // Lets water in where it's drawn to land in a pool. Returns the drop of each triangle's fall, but
+    // only of those that it did this for.
+    std::vector<std::optional<Drop>> addFeet(std::span<const WaterTriangle> water)
+    {
+        constexpr float FootReach = 20; // metres from the card to where the water lands
+        const std::vector<std::size_t> falls = findFalls(water);
+        std::vector<char> lands(water.size()); // by the number of the fall
+        for (const FallFoot &foot : findFallFeet(water, m_kind.still, &m_ground)) {
+            const std::array<float, 2> middle{(foot.from[0] + foot.to[0]) / 2,
+                                              (foot.from[2] + foot.to[2]) / 2};
+            std::optional<std::size_t> nearest;
+            float least = FootReach;
+            for (std::size_t i = 0; i < water.size(); ++i) {
+                const float away = distanceTo(water[i], middle[0], middle[1]);
+                if (water[i].type != m_kind.still + 1 || away >= least)
+                    continue;
+                least = away;
+                nearest = falls[i];
+            }
+            if (!nearest)
+                continue;
+            const float length = std::hypot(foot.to[0] - foot.from[0], foot.to[2] - foot.from[2]);
+            const int steps = std::max(int(length / m_ground.cellSize), 1);
+            for (int i = 0; i <= steps; ++i) {
+                const float part = float(i) / float(steps);
+                // A little way out, as the foot itself may lie on the bank.
+                const std::array<float, 3> place{
+                        std::lerp(foot.from[0], foot.to[0], part) + foot.way[0] * 3, foot.level,
+                        std::lerp(foot.from[2], foot.to[2], part) + foot.way[1] * 3};
+                if (const auto point = pointNear(place)) {
+                    m_inflow[*point] += 2 / float(steps + 1); // like the two ends of a card
+                    lands[*nearest] = 1;
+                }
+            }
+        }
+        std::vector<Drop> drops(water.size()); // by the number of the fall too
+        for (std::size_t i = 0; i < water.size(); ++i) {
+            Drop &drop = drops[falls[i]];
+            for (const std::array<float, 3> &corner : water[i].corners)
+                drop = {std::max(drop.top, corner[1]), std::min(drop.bottom, corner[1])};
+        }
+        std::vector<std::optional<Drop>> result(water.size());
+        for (std::size_t i = 0; i < water.size(); ++i) {
+            if (lands[falls[i]])
+                result[i] = drops[falls[i]];
+        }
+        return result;
     }
 
     // Calls back with every neighbour that is in the liquid too.
@@ -291,8 +358,7 @@ private:
     void balance(const std::vector<std::size_t> &pool)
     {
         std::vector<float> shares(pool.size(), 1);
-        if (m_kind.leaves) {
-            for (std::size_t p = 0; p < pool.size(); ++p)
+        if (m_kind.leaves) {            for (std::size_t p = 0; p < pool.size(); ++p)
                 shares[p] = isOutlet(pool[p]) ? 1.0f : 0.0f;
             if (std::ranges::count(shares, 0.0f) == std::ptrdiff_t(shares.size())) {
                 const std::vector<float> distances = distancesFromBank(pool);
