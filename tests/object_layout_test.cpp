@@ -2,6 +2,7 @@
 #include "object_layout.h"
 
 #include "model.h"
+#include "sea_map.h"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -120,6 +121,62 @@ TEST_CASE("Only a simpler model of about the same size stands in for another")
     CHECK_FALSE(canStandIn(make(20, 20), full));
     CHECK_FALSE(canStandIn(make(10, 100), full));
     CHECK_FALSE(canStandIn(Model(), full));
+}
+
+TEST_CASE("Objects in still water, or around water that mirrors them, are drawn before it")
+{
+    Model plant;
+    plant.parts.emplace_back().vertices.resize(2);
+    plant.parts[0].vertices[1].position = {0, 3, 0};
+    const std::map<std::uint32_t, Model> models{{1, plant}};
+
+    // They stand at height 5. The first is under a pond, the second beside it.
+    std::vector<PlacedObject> objects{objectAt(2, 2), objectAt(20, 2)};
+    const auto pondAt = [](float level, std::uint32_t type) {
+        return std::vector<WaterTriangle>{{type, {{{0, level, 0}, {0, level, 8}, {8, level, 0}}}}};
+    };
+    const auto isInWater = [&](const std::vector<WaterTriangle> &water) {
+        for (PlacedObject &object : objects)
+            object.beforeWater = PlacedObject::BeforeWater::No;
+        markObjectsAtWater(objects, models, water, Biome::Green, SeaMap());
+        CHECK(objects[1].beforeWater == PlacedObject::BeforeWater::No);
+        return objects[0].beforeWater == PlacedObject::BeforeWater::Only;
+    };
+    CHECK(isInWater(pondAt(20, 0))); // right under the surface
+    CHECK(isInWater(pondAt(7, 0))); // its top stands out
+    CHECK_FALSE(isInWater(pondAt(5.1f, 0))); // it lies on the water
+    CHECK_FALSE(isInWater(pondAt(4, 0)));
+    CHECK_FALSE(isInWater(pondAt(20, 1))); // a waterfall
+
+    REQUIRE(isInWater(pondAt(20, 0)));
+    objects.push_back(objectAt(2, 2)); // the same, but dry
+    CHECK(groupObjects(objects, 128).size() == 2);
+
+    // Swamp water in a desert mirrors what is around it, but not what is far away.
+    objects = {objectAt(2, 2), objectAt(20, 2), objectAt(500, 2)};
+    markObjectsAtWater(objects, models, pondAt(4, StillLiquid::Swamp), Biome::Desert,
+                       SeaMap());
+    CHECK(objects[0].beforeWater == PlacedObject::BeforeWater::Only);
+    CHECK(objects[1].beforeWater == PlacedObject::BeforeWater::Only);
+    CHECK(objects[2].beforeWater == PlacedObject::BeforeWater::No);
+
+    // Around these, leaves stay soft, but not where they are seen through the water.
+    for (const std::uint32_t type : {StillLiquid::BlueGreen, StillLiquid::Plain}) {
+        objects = {objectAt(2, 2), objectAt(20, 2)};
+        markObjectsAtWater(objects, models, pondAt(20, type), Biome::Desert, SeaMap());
+        CHECK(objects[0].beforeWater == PlacedObject::BeforeWater::Only);
+        CHECK(objects[1].beforeWater == PlacedObject::BeforeWater::Also);
+    }
+
+    // The sea is plain water too, but it mirrors nothing.
+    SeaMap sea;
+    sea.width = sea.height = 1;
+    sea.cellSize = 4;
+    sea.points.resize(1);
+    sea.points[0].distance = -10; // land, 10 metres from the shore
+    objects = {objectAt(20, 2)};
+    markObjectsAtWater(objects, models, pondAt(4, StillLiquid::Plain), Biome::Desert, sea);
+    CHECK(objects[0].beforeWater == PlacedObject::BeforeWater::No);
 }
 
 TEST_CASE("Every object is in exactly one group of objects that look the same")

@@ -2,6 +2,7 @@
 #include "object_layout.h"
 
 #include "model.h"
+#include "sea_map.h"
 
 #include <algorithm>
 #include <cmath>
@@ -113,10 +114,50 @@ bool canStandIn(const Model &low, const Model &full)
     return true;
 }
 
+void markObjectsAtWater(std::span<PlacedObject> objects,
+                        const std::map<std::uint32_t, Model> &models,
+                        std::span<const WaterTriangle> water, Biome biome, const SeaMap &sea)
+{
+    constexpr float LeastDepth = 0.5f; // metres
+    constexpr float MirrorReach = 60; // metres; what is farther away hardly shows in the water
+    for (PlacedObject &object : objects) {
+        const auto model = models.find(object.model);
+        if (model == models.end())
+            continue;
+        const auto &[x, height, z] = object.position;
+        const bool byTheSea = sea.isNear(x, z, MirrorReach);
+        for (const WaterTriangle &triangle : water) {
+            const bool plain = triangle.type == StillLiquid::Plain;
+            if ((plain && byTheSea) || !mirrorsLand(biome, triangle.type)
+                || distanceTo(triangle, x, z) >= MirrorReach)
+                continue;
+            // The trees around these have leaves too soft to only cut them out.
+            if (plain || triangle.type == StillLiquid::BlueGreen) {
+                object.beforeWater = PlacedObject::BeforeWater::Also;
+                continue;
+            }
+            object.beforeWater = PlacedObject::BeforeWater::Only;
+            break;
+        }
+        const auto level = stillLevelAt(water, x, z);
+        if (!level)
+            continue;
+        const Placement placement = placementOf(object);
+        const auto isUnder = [&](const Model::Vertex &vertex) {
+            return placement.apply(vertex.position)[1] < *level - LeastDepth;
+        };
+        if (std::ranges::any_of(model->second.parts, [&](const Model::Part &part) {
+                return std::ranges::any_of(part.vertices, isUnder);
+            }))
+            object.beforeWater = PlacedObject::BeforeWater::Only;
+    }
+}
+
 std::vector<ObjectGroup> groupObjects(const std::vector<PlacedObject> &objects, float side)
 {
     using Swaps = std::vector<std::pair<std::uint32_t, std::uint32_t>>;
-    using Key = std::tuple<std::uint32_t, Swaps, std::int32_t, std::int32_t>;
+    using Key = std::tuple<std::uint32_t, Swaps, std::int32_t, std::int32_t,
+                           PlacedObject::BeforeWater>;
     std::map<Key, std::vector<std::size_t>> groups;
     for (std::size_t i = 0; i < objects.size(); ++i) {
         const PlacedObject &object = objects[i];
@@ -125,7 +166,7 @@ std::vector<ObjectGroup> groupObjects(const std::vector<PlacedObject> &objects, 
             swaps.emplace_back(swap.part, swap.texture);
         const auto column = std::int32_t(std::floor(object.position[0] / side));
         const auto row = std::int32_t(std::floor(object.position[2] / side));
-        groups[Key(object.model, std::move(swaps), column, row)].push_back(i);
+        groups[Key(object.model, std::move(swaps), column, row, object.beforeWater)].push_back(i);
     }
 
     std::vector<ObjectGroup> result;
@@ -137,6 +178,7 @@ std::vector<ObjectGroup> groupObjects(const std::vector<PlacedObject> &objects, 
             group.textures.push_back({part, texture});
         group.column = std::get<2>(key);
         group.row = std::get<3>(key);
+        group.beforeWater =std::get<4>(key);
         group.objects = std::move(members);
     }
     return result;

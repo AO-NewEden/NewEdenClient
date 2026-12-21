@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
+#include "biome.h"
 #include "placed_objects.h"
+#include "playfield_water.h"
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <map>
+#include <span>
 #include <vector>
 
 namespace neweden {
@@ -23,6 +27,7 @@ struct Placement
 Placement placementOf(const PlacedObject &object);
 
 struct Model;
+struct SeaMap;
 
 // A model where an object puts it.
 struct PlacedModel
@@ -31,12 +36,20 @@ struct PlacedModel
     Placement placement;
 };
 
+// Notes which objects have to be drawn before the water: those that are seen through it, such as
+// plants in a pond, and those it may mirror, such as palms around a dark oasis. Things that only
+// lie on the water, such as mist, don't count. Objects whose model isn't listed are left alone.
+void markObjectsAtWater(std::span<PlacedObject> objects,
+                        const std::map<std::uint32_t, Model> &models,
+                        std::span<const WaterTriangle> water, Biome biome, const SeaMap &sea);
+
 // Objects that look the same, with the same model and the same swapped textures, and stand in the
-// same square of the playfield. They can be drawn together.
+// same square of the playfield, with the same beforeWater. They can be drawn together.
 struct ObjectGroup
 {
     std::uint32_t model = 0;
     std::vector<PlacedObject::TextureSwap> textures;
+    PlacedObject::BeforeWater beforeWater = PlacedObject::BeforeWater::No;
     std::int32_t column = 0; // of the square, counted from x = 0 in steps of its side
     std::int32_t row = 0; // the same along z
     std::vector<std::size_t> objects; // indexes into the list that was grouped

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "playfield_test.h"
 
+#include "biome.h"
 #include "fly_camera.h"
 #include "liquid_surface.h"
 #include "playfield_terrain.h"
@@ -185,13 +186,16 @@ godot::String PlayfieldTest::finish()
 
     std::string error;
     const float cellSize = m_ground.cellSize;
+    const Biome biome = biomeOf(std::uint32_t(m_playfield));
     const auto textures = m_tiles->textures(error);
     std::vector<PlacedModel> statics;
     statics.reserve(m_objects.objects.size());
     for (const PlacedObject &object : m_objects.objects)
         statics.push_back({&m_objects.models.at(object.model), placementOf(object)});
-    if (!textures || !sea->load(findSea(m_ground, m_water, statics), cellSize, error)
-        || !liquids->load(m_water, sea->map(), cellSize, error)
+    const SeaMap seaMap = findSea(m_ground, m_water, statics);
+    markObjectsAtWater(m_objects.objects, m_objects.models, m_water, biome, seaMap);
+    if (!textures || !sea->load(seaMap, cellSize, error)
+        || !liquids->load(m_water, m_ground, biome, sea->map(), error)
         || !terrain->load(std::move(m_ground), *textures, error))
         return godot::vformat("Can't draw playfield %d: %s", m_playfield, text(error));
     objects->load(m_objects, m_objectTextures->textures());

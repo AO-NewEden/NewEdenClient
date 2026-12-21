@@ -4,8 +4,10 @@
 
 #include "little_endian.h"
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
+#include <limits>
 
 namespace neweden {
 
@@ -135,6 +137,55 @@ std::optional<std::vector<WaterTriangle>> readPlayfieldWater(std::span<const std
     if (reader.failed())
         return damaged("it is cut off");
     return water;
+}
+
+std::optional<float> stillLevelAt(std::span<const WaterTriangle> water, float x, float z)
+{
+    std::optional<float> highest;
+    for (const WaterTriangle &triangle : water) {
+        if (triangle.type & 1)
+            continue;
+        const auto &[a, b, c] = triangle.corners;
+        const double area = (double(b[0]) - a[0]) * (double(c[2]) - a[2])
+                - (double(c[0]) - a[0]) * (double(b[2]) - a[2]);
+        if (area == 0)
+            continue;
+        const double east = double(x) - a[0];
+        const double north = double(z) - a[2];
+        const double toB = (east * (double(c[2]) - a[2]) - north * (double(c[0]) - a[0])) / area;
+        const double toC = (north * (double(b[0]) - a[0]) - east * (double(b[2]) - a[2])) / area;
+        constexpr double Edge = 1e-4; // no place may fall between two triangles
+        if (toB < -Edge || toC < -Edge || toB + toC > 1 + Edge)
+            continue;
+        const auto level = float(a[1] + toB * (double(b[1]) - a[1]) + toC * (double(c[1]) - a[1]));
+        if (!highest || level > *highest)
+            highest = level;
+    }
+    return highest;
+}
+
+float distanceTo(const WaterTriangle &triangle, float x, float z)
+{
+    int left = 0;
+    int right = 0;
+    float nearest = std::numeric_limits<float>::infinity();
+    for (std::size_t i = 0; i < 3; ++i) {
+        const Point &from = triangle.corners[i];
+        const Point &to = triangle.corners[(i + 1) % 3];
+        const float alongX = to[0] - from[0];
+        const float alongZ = to[2] - from[2];
+        const float east = x - from[0];
+        const float north = z - from[2];
+        const float side = alongX * north - alongZ * east;
+        left += side >= 0;
+        right += side <= 0;
+        const float length = alongX * alongX + alongZ * alongZ;
+        const float part = length > 0
+                ? std::clamp((east * alongX + north * alongZ) / length, 0.0f, 1.0f) : 0.0f;
+        nearest = std::min(nearest, std::hypot(east - part * alongX, north - part * alongZ));
+    }
+    const bool flat = left == 3 && right == 3; // all corners on one line
+    return !flat && (left == 3 || right == 3) ? 0 : nearest;
 }
 
 } // namespace neweden

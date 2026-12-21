@@ -53,8 +53,12 @@ struct SeaMap
     // One point for each corner of the playfield's cells, row by row. Empty if there is no sea.
     std::uint32_t width = 0;
     std::uint32_t height = 0;
+    float cellSize = 0; // metres between two points
     std::vector<Point> points;
     std::vector<Shore> shores;
+
+    // Whether a place on land or in the sea is less than this many metres from the sea.
+    bool isNear(float x, float z, float reach) const;
 
     // How far the water may rise above the calm sea before it meets the underside of a static, such
     // as a dock's deck: waves never pass through one. Up to MostRise, which no wave reaches.

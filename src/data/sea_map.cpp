@@ -135,6 +135,7 @@ public:
         SeaMap map;
         map.width = m_width;
         map.height = m_height;
+        map.cellSize = m_ground.cellSize;
         map.shores = findShores(sea);
         map.points.resize(sea.size());
         const std::vector<std::uint32_t> nearest = nearestShores(map.shores);
@@ -782,6 +783,16 @@ SeaMap findSea(const PlayfieldGround &ground, std::span<const WaterTriangle> wat
                std::span<const PlacedModel> statics)
 {
     return SeaFinder(ground, water, statics).find();
+}
+
+bool SeaMap::isNear(float x, float z, float reach) const
+{
+    if (points.empty())
+        return false;
+    const auto nearest = [this](float place, std::uint32_t count) {
+        return std::size_t(std::clamp(std::round(place / cellSize), 0.0f, float(count - 1)));
+    };
+    return points[nearest(z, height) * width + nearest(x, width)].distance > -reach;
 }
 
 std::vector<SpraySource> findSpraySources(const SeaMap &sea, float leastStrength)

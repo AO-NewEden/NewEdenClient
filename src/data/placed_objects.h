@@ -31,6 +31,9 @@ struct PlacedObject
     float shear = 0; // how far the stretched model rises for each unit of x
     std::uint32_t color = 0xffffff;
     std::vector<TextureSwap> textures; // used in place of the model's own
+    // Whether its leaves are drawn before the water, instead of blended with what is behind them,
+    // or both. Not in the file, see markObjectsAtWater().
+    enum class BeforeWater { No, Only, Also } beforeWater = BeforeWater::No;
 };
 
 struct PlacedLight

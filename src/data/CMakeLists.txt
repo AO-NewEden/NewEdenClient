@@ -3,6 +3,8 @@
 add_library(neweden-data STATIC
     background_work.cpp
     background_work.h
+    biome.cpp
+    biome.h
     byte_reader.h
     dds_file.cpp
     dds_file.h

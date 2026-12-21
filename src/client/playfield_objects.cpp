@@ -51,8 +51,10 @@ godot::Color color(const std::array<float, 3> &rgb, float alpha = 1)
 }
 
 godot::Ref<godot::StandardMaterial3D> createMaterial(const Model::Material &original,
-                                                     const godot::Ref<godot::Texture2D> &texture)
+                                                     const godot::Ref<godot::Texture2D> &texture,
+                                                     PlacedObject::BeforeWater beforeWater)
 {
+    using BeforeWater = PlacedObject::BeforeWater;
     using Material = godot::BaseMaterial3D;
     godot::Ref<godot::StandardMaterial3D> material;
     material.instantiate();
@@ -74,7 +76,19 @@ godot::Ref<godot::StandardMaterial3D> createMaterial(const Model::Material &orig
         material->set_shading_mode(Material::SHADING_MODE_UNSHADED);
         break;
     case Model::Blend::Alpha:
-        material->set_transparency(Material::TRANSPARENCY_ALPHA);
+        // Godot draws blended things over the water in front of them, and water can't mirror them.
+        // Leaves can be cut out instead. They have two sides; glass mostly has one.
+        if (beforeWater != BeforeWater::No && original.twoSided && original.opacity >= 1) {
+            material->set_transparency(Material::TRANSPARENCY_ALPHA_SCISSOR);
+            material->set_alpha_scissor_threshold(0.5f);
+            if (beforeWater == BeforeWater::Also) {
+                // Only the most solid parts, with the soft leaves over them.
+                material->set_alpha_scissor_threshold(0.8f);
+                material->set_next_pass(createMaterial(original, texture, BeforeWater::No));
+            }
+        } else {
+            material->set_transparency(Material::TRANSPARENCY_ALPHA);
+        }
         break;
     case Model::Blend::None:
         if (original.opacity < 1) {
@@ -116,7 +130,8 @@ void append(Surface &surface, const Model::Part &part)
 // Null if the model has nothing to draw.
 godot::Ref<godot::ArrayMesh> createMesh(std::uint32_t id, const Model &model,
                                         const std::vector<PlacedObject::TextureSwap> &swaps,
-                                        const TextureMap &textures)
+                                        const TextureMap &textures,
+                                        PlacedObject::BeforeWater beforeWater)
 {
     // Parts with the same material and texture become one surface.
     std::map<std::pair<std::size_t, std::uint32_t>, Surface> surfaces;
@@ -155,7 +170,8 @@ godot::Ref<godot::ArrayMesh> createMesh(std::uint32_t id, const Model &model,
                 mesh->get_surface_count() - 1,
                 createMaterial(model.materials[key.first],
                                found == textures.end() ? godot::Ref<godot::Texture2D>()
-                                                       : found->second));
+                                                       : found->second,
+                               beforeWater));
     }
     return mesh;
 }
@@ -223,7 +239,8 @@ void PlayfieldObjects::_bind_methods()
 
 void PlayfieldObjects::load(const ObjectsToDraw &objects, const TextureMap &textures)
 {
-    using Key = std::tuple<std::uint32_t, std::vector<std::pair<std::uint32_t, std::uint32_t>>>;
+    using Swaps = std::vector<std::pair<std::uint32_t, std::uint32_t>>;
+    using Key = std::tuple<std::uint32_t, Swaps, PlacedObject::BeforeWater>;
     struct Shape
     {
         godot::Ref<godot::ArrayMesh> mesh; // null if there is nothing to draw
@@ -232,7 +249,7 @@ void PlayfieldObjects::load(const ObjectsToDraw &objects, const TextureMap &text
     };
     std::map<Key, Shape> shapes;
     const auto keyOf = [](const ObjectGroup &group) {
-        Key key{group.model, {}};
+        Key key{group.model, {}, group.beforeWater};
         for (const PlacedObject::TextureSwap &swap : group.textures)
             std::get<1>(key).emplace_back(swap.part, swap.texture);
         return key;
@@ -242,7 +259,8 @@ void PlayfieldObjects::load(const ObjectsToDraw &objects, const TextureMap &text
         Shape &shape = found->second;
         if (!added)
             return shape;
-        shape.mesh = createMesh(group.model, objects.models.at(group.model), group.textures, textures);
+        shape.mesh = createMesh(group.model, objects.models.at(group.model), group.textures,
+                                textures, group.beforeWater);
         shape.farMesh = shape.mesh;
         if (shape.mesh.is_null())
             return shape;
@@ -251,7 +269,8 @@ void PlayfieldObjects::load(const ObjectsToDraw &objects, const TextureMap &text
         const auto simple = objects.simpleModels.find(group.model);
         if (simple != objects.simpleModels.end() && group.textures.empty()
             && shape.radius <= LargestSimple) {
-            const auto mesh = createMesh(group.model, simple->second, {}, textures);
+            const auto mesh = createMesh(group.model, simple->second, {}, textures,
+                                         group.beforeWater);
             if (mesh.is_valid())
                 shape.farMesh = mesh;
         }

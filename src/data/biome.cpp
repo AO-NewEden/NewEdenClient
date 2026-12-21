@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "biome.h"
+
+#include "playfield_water.h"
+
+namespace neweden {
+
+// We found nothing in the game's files that says it, so this goes by the playfields' names and the
+// colours of their ground.
+Biome biomeOf(std::uint32_t playfield)
+{
+    switch (playfield) {
+    case 551: // Wailing Wastes
+    case 560: // Mort
+    case 565: // Newland Desert
+    case 566: // Newland City
+    case 567: // Newland
+    case 570: // The Perpetual Wastelands
+    case 4582: // ICC Shuttleport
+    case 5001: // Playa del Desierto
+    case 6003: // The Dig Site
+    case 6101: // Three Craters West
+    case 6102: // Three Craters East
+        return Biome::Desert;
+    case 4005: // Burning Marshes
+    case 4312: // Nascense Swamp
+        return Biome::Swamp;
+    default:
+        return Biome::Green;
+    }
+}
+
+bool mirrorsLand(Biome biome, std::uint32_t liquidType)
+{
+    return biome == Biome::Desert
+            && (liquidType == StillLiquid::Plain || liquidType == StillLiquid::Swamp
+                || liquidType == StillLiquid::Brown || liquidType == StillLiquid::BlueGreen);
+}
+
+} // namespace neweden

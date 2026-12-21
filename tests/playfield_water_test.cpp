@@ -104,6 +104,18 @@ TEST_CASE("Falling water and single triangles keep their own corners")
     CHECK((*water)[1].corners == std::array{Square[2], Square[1], Square[0]});
 }
 
+TEST_CASE("The distance to water is measured across the map")
+{
+    const Point a{0, 5, 0}, b{0, 9, 8}, c{8, 7, 0};
+    for (const auto &corners : {std::array{a, b, c}, std::array{c, b, a}}) {
+        const WaterTriangle triangle{0, corners};
+        CHECK(distanceTo(triangle, 2, 2) == 0);
+        CHECK(distanceTo(triangle, 4, -3) == 3); // beside an edge
+        CHECK(distanceTo(triangle, -3, -4) == 5); // beyond a corner
+    }
+    CHECK(distanceTo({0, {a, a, a}}, 3, 4) == 5); // no area
+}
+
 TEST_CASE("A dry playfield has no water")
 {
     std::string error;

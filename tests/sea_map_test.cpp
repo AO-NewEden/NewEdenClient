@@ -106,6 +106,15 @@ TEST_CASE("The sea knows its depth and the way to the shore")
     }
 }
 
+TEST_CASE("Only places on the sea or close to its shore are near it")
+{
+    const SeaMap map = findSea(makeGround(beach), makeWater(10));
+    CHECK(map.isNear(100, 200, 20)); // in it
+    CHECK(map.isNear(262, 200, 20));
+    CHECK_FALSE(map.isNear(290, 200, 20));
+    CHECK_FALSE(SeaMap().isNear(100, 200, 20));
+}
+
 TEST_CASE("Waves lose their force on a long shallow approach, not in deep water")
 {
     // A static wall in the middle, once in deep water and once at the end of a gentle shelf
