@@ -51,6 +51,8 @@ PlainWater plainWaterOf(std::uint32_t playfield)
     case 586: // Wartorn Valley, with the end of the same river
         return PlainWater::Muddy;
     case 565: // Newland Desert
+    case 566: // Newland City, by the lake in Newland
+    case 567: // Newland
         return PlainWater::Blue;
     default:
         return PlainWater::OfBiome;
