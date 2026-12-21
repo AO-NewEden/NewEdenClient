@@ -21,3 +21,10 @@ glow texture 23097
 glow texture 6085
 # The red and green neon of the Neuters'R'Us sign.
 glow texture 96342
+# The signposts with blue arrows: the arrow, and the yellow icons for insurance, information,
+# apartments and administration.
+glow texture 14788
+glow texture 14700
+glow texture 14703
+glow texture 14706
+glow texture 14709
