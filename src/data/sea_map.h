@@ -70,4 +70,25 @@ struct SeaMap
 SeaMap findSea(const PlayfieldGround &ground, std::span<const WaterTriangle> water,
                std::span<const PlacedModel> statics = {});
 
+// Where waves throw up spray: one source for each group of steep shores close together, such as
+// a rock or a stretch of cliff, so that a wave crest hitting it throws up one spray.
+struct SpraySource
+{
+    // Spray starts at 55 degrees and is at its fullest from 70 (Joe decided).
+    static constexpr float LeastSteepness = 1.428f; // tan 55 degrees
+    static constexpr float FullSteepness = 2.747f; // tan 70 degrees
+    // Metres from a source's first shore to its others: enough for a rock of a few metres, whose
+    // shores lie on the sea map's grid around it.
+    static constexpr float Reach = 10;
+
+    float x = 0; // its middle
+    float level = 0;
+    float z = 0;
+    float strength = 0; // of its hardest hit shore, from 0 to 1: steepness and energy
+    std::vector<std::size_t> shores; // indexes into SeaMap::shores
+};
+
+// Leaves out shores that are too gentle, or that the waves reach with less than leastStrength.
+std::vector<SpraySource> findSpraySources(const SeaMap &sea, float leastStrength);
+
 } // namespace neweden

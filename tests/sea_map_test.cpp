@@ -280,6 +280,77 @@ TEST_CASE("A static's shore is as steep as its surface where it meets the water"
     CHECK(nearest(224, 200).steepness >= fullSpray);
 }
 
+TEST_CASE("Only the part of a static above the ground counts")
+{
+    // The beach meets the sea at x = 250 and rises 0.1 m for each metre. Next to the water, out of
+    // the calm sea but within the run-up, stand a trunk and a rock half buried in the sand.
+    const Model trunk = makeBox({-0.3f, 0, -0.3f}, {0.3f, 6, 0.3f});
+    const Model boulder = makeBox({-3, -6, -3}, {3, 3, 3});
+    const Model buried = makeBox({-3, -6, -3}, {3, -0.5f, 3}); // all of it under the sand
+    PlacedObject object;
+    object.position = {252, 10.2f, 200};
+    const PlacedModel palm{&trunk, placementOf(object)};
+    object.position = {254, 10.4f, 200};
+    const PlacedModel rock{&boulder, placementOf(object)};
+    const PlacedModel hidden{&buried, placementOf(object)};
+
+    const SeaMap bare = findSea(makeGround(beach), makeWater(10));
+    const auto nearest = [](const SeaMap &map) {
+        return *std::ranges::min_element(map.shores, {}, [](const SeaMap::Shore &shore) {
+            return std::hypot(shore.x - 250, shore.z - 200);
+        });
+    };
+
+    // What sticks out of the sand is a wall, but only the run-up reaches it, with less force than
+    // the waves have where the beach meets the sea.
+    for (const PlacedModel &placed : {palm, rock}) {
+        const SeaMap with = findSea(makeGround(beach), makeWater(10), std::vector{placed});
+        CHECK(nearest(with).steepness >= 2.7f);
+        CHECK(nearest(with).energy < nearest(bare).energy);
+    }
+
+    // What is buried changes nothing.
+    const SeaMap with = findSea(makeGround(beach), makeWater(10), std::vector{hidden});
+    REQUIRE(with.shores.size() == bare.shores.size());
+    for (std::size_t i = 0; i < with.shores.size(); ++i) {
+        CHECK(with.shores[i].steepness == Approx(bare.shores[i].steepness));
+        CHECK(with.shores[i].energy == Approx(bare.shores[i].energy));
+    }
+}
+
+TEST_CASE("A wave crest throws up one spray where it hits something")
+{
+    const auto flat = [](float, float) { return 0.0f; };
+    const Model rock = makeBox({-2, -5, -2}, {2, 18, 2}); // out of the sea at 10 m
+    const Model ramp = makeBox({-20, 5, -10}, {20, 16, 10}, 8); // gentle in front, walls at its sides
+    const SeaMap map = findSea(makeGround(flat), makeWater(10),
+                               std::vector{place(rock, 100, 100), place(ramp, 250, 250)});
+
+    const std::vector<SpraySource> sources = findSpraySources(map, 0.05f);
+    std::vector<int> times(map.shores.size());
+    for (const SpraySource &source : sources) {
+        REQUIRE_FALSE(source.shores.empty());
+        CHECK(source.strength >= 0.05f);
+        CHECK(source.strength <= 1.0f);
+        const SeaMap::Shore &first = map.shores.at(source.shores.front());
+        for (const std::size_t i : source.shores) {
+            ++times.at(i);
+            CHECK(std::hypot(map.shores[i].x - first.x, map.shores[i].z - first.z)
+                  <= SpraySource::Reach);
+        }
+    }
+    for (std::size_t i = 0; i < map.shores.size(); ++i) {
+        const bool steep = map.shores[i].steepness >= SpraySource::LeastSteepness;
+        CHECK(times[i] == (steep && map.shores[i].energy >= 0.05f ? 1 : 0));
+    }
+
+    // The rock is small enough for one.
+    const auto atRock = std::ranges::count_if(sources, [](const SpraySource &source) {
+        return std::hypot(source.x - 100, source.z - 100) < 10;
+    });
+    CHECK(atRock == 1);
+}
+
 TEST_CASE("Waves can't rise through a static above the water")
 {
     const auto flat = [](float, float) { return 0.0f; };

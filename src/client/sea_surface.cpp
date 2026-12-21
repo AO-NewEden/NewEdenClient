@@ -11,6 +11,7 @@
 #include <godot_cpp/classes/shader_material.hpp>
 #include <godot_cpp/classes/viewport.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -30,11 +31,12 @@ constexpr int Rings = 6;
 // The mesh follows the camera in steps of twice the largest cell, so that no vertex slides along.
 constexpr float CameraStep = float(2 << Rings) * SmallestCell;
 
-// A shore that waves hit and throw spray up, at 55 degrees or more: rocks and walls, not beaches.
-// spray.gdshader starts its spray at the same steepness, and gives full spray from 70 degrees.
-constexpr float SteepShore = 1.428f;
-constexpr float SpentWaves = 0.05f; // waves that reach a shore with less force throw no spray
-constexpr int PuffsPerShore = 24;
+constexpr float WeakestSpray = 0.05f; // sources hit with less strength throw no spray
+// Puffs that make up one source's spray: more for a longer stretch of shore, within limits.
+constexpr std::size_t PuffsPerShore = 3;
+constexpr std::size_t FewestPuffs = 6;
+constexpr std::size_t MostPuffs = 16;
+constexpr float PuffScatter = 4; // metres, the width of the square they start in around a shore
 
 class SeaMesh
 {
@@ -149,21 +151,26 @@ godot::Ref<godot::Texture2D> createRoom(const SeaMap &sea)
     return godot::ImageTexture::create_from_image(image);
 }
 
-// Every puff's place on the shore. The shader works out where it flies from there.
+// Every puff's place on the shore, with its source's strength, a random number, and the way to
+// its source's middle, which times them all, so that a wave crest throws up one spray there. The
+// shader works out where each flies from there.
 godot::Ref<godot::MultiMesh> createSpray(const SeaMap &sea)
 {
     std::minstd_rand random(1); // always the same spray on the same shore
     const auto next = [&] { return float(random() - random.min()) / float(random.max()); };
 
     godot::PackedFloat32Array puffs;
-    for (const SeaMap::Shore &shore : sea.shores) {
-        if (shore.steepness < SteepShore || shore.energy < SpentWaves)
-            continue;
-        for (int i = 0; i < PuffsPerShore; ++i) {
-            for (const float value : {1.f, 0.f, 0.f, shore.x + (next() - 0.5f) * 4, //
+    for (const SpraySource &source : findSpraySources(sea, WeakestSpray)) {
+        const std::size_t count =
+                std::clamp(source.shores.size() * PuffsPerShore, FewestPuffs, MostPuffs);
+        for (std::size_t i = 0; i < count; ++i) {
+            const SeaMap::Shore &shore = sea.shores[source.shores[i % source.shores.size()]];
+            const float x = shore.x + (next() - 0.5f) * PuffScatter;
+            const float z = -shore.z + (next() - 0.5f) * PuffScatter; // Godot's z points south
+            for (const float value : {1.f, 0.f, 0.f, x, //
                                       0.f, 1.f, 0.f, shore.level, //
-                                      0.f, 0.f, 1.f, -shore.z + (next() - 0.5f) * 4, //
-                                      shore.steepness, shore.energy, next(), next()})
+                                      0.f, 0.f, 1.f, z, //
+                                      source.strength, next(), source.x - x, -source.z - z})
                 puffs.push_back(value);
         }
     }
@@ -218,6 +225,9 @@ bool SeaSurface::load(const SeaMap &sea, float cellSize, std::string &error)
     const auto spray = loadMaterial("res://spray.tres");
     if (water.is_null() || spray.is_null())
         return false;
+    // Always after the water: Godot sorts the two by their middles, and the sea is so large that
+    // its far water would otherwise be drawn over spray in front of it.
+    spray->set_render_priority(water->get_render_priority() + 1);
 
     if (!m_water) {
         m_water = memnew(godot::MeshInstance3D);

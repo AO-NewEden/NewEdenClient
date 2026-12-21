@@ -36,6 +36,7 @@ public:
         : m_ground(ground), m_width(ground.cellsAcross + 1), m_height(ground.cellsDown + 1),
           m_levels(std::size_t(m_width) * m_height, Dry),
           m_staticTops(m_levels.size(), Dry), m_staticSlopes(m_levels.size(), Infinity),
+          m_runUpBarriers(m_levels.size(), 0),
           m_statics(statics)
     {
         for (const WaterTriangle &triangle : water) {
@@ -171,7 +172,7 @@ public:
             const float ground = groundAt(std::uint32_t(i % m_width), std::uint32_t(i / m_width));
             const float level = map.points[i].level;
             return map.points[i].distance != SeaMap::NoSea && ground >= level
-                    && ground < level + SeaMap::MostRunUp;
+                    && ground < level + SeaMap::MostRunUp && !m_runUpBarriers[i];
         };
         std::vector<char> reached = sea;
         std::vector<std::size_t> next;
@@ -212,8 +213,8 @@ public:
                 || m_levels[i] > bare(i) // the original's water covers it
                 || bare(i) >= point.level + SeaMap::MostRunUp)
                 continue;
-            const bool hasStatic = groundAt(std::uint32_t(i % m_width), std::uint32_t(i / m_width))
-                    > bare(i);
+            const bool hasStatic = m_runUpBarriers[i]
+                    || groundAt(std::uint32_t(i % m_width), std::uint32_t(i / m_width)) > bare(i);
             if (!hasStatic || !touchesReached(i))
                 map.points[i].distance = SeaMap::NoSea;
         }
@@ -237,8 +238,9 @@ private:
     }
 
     // Raises the points along a static's waterline, so that it becomes a steep shore. Its inside
-    // is cut off from the open sea, so it gets no sea. The line where the highest run-up would meet
-    // it counts too, so that a sea wall on a beach stops the waves.
+    // is cut off from the open sea, so it gets no sea. On a beach, the line where the highest
+    // run-up meets it counts too, so that a sea wall stops the run-up and a rock on the sand is
+    // hit by it. Only the part of a static above the ground counts, never the part buried in it.
     void addStatic(const PlacedModel &placed)
     {
         if (!placed.model)
@@ -358,11 +360,11 @@ private:
     }
 
     // Raises every point on the way from one place to the other, stepping only along the rows and
-    // columns, so that water can't slip through between two raised points. With onlyLand, points
-    // under the calm water stay as they are: a deck low over the sea has water under it. Where
-    // several surfaces meet the water at one point, the gentlest decides.
+    // columns, so that water can't slip through between two raised points. Where several surfaces
+    // meet the water at one point, the gentlest decides. The run-up line also marks its points as
+    // barriers to the run-up, and only on land: a deck low over the sea has water under it.
     void raiseAlong(std::array<float, 2> from, std::array<float, 2> to, float level, float slope,
-                    bool onlyLand)
+                    bool runUp)
     {
         auto column = std::int64_t(std::round(from[0] / m_ground.cellSize));
         auto row = std::int64_t(std::round(from[1] / m_ground.cellSize));
@@ -383,10 +385,18 @@ private:
                 const auto c = std::uint32_t(column);
                 const auto r = std::uint32_t(row);
                 const std::size_t i = index(c, r);
-                const bool underWater = m_levels[i] > bareGroundAt(c, r);
-                if ((!onlyLand || !underWater) && slope < m_staticSlopes[i]) {
-                    m_staticSlopes[i] = slope;
-                    m_staticTops[i] = level + slope * m_ground.cellSize;
+                // Only the part above the ground counts: below it, the line is buried. The run-up
+                // line is for statics on land; in the sea, the calm line does it.
+                const float ground = bareGroundAt(c, r);
+                const bool underWater = m_levels[i] > ground;
+                const bool exposed = (runUp ? level + SeaMap::MostRunUp : level) > ground;
+                if (exposed && !(runUp && underWater)) {
+                    if (runUp)
+                        m_runUpBarriers[i] = 1;
+                    if (slope < m_staticSlopes[i]) {
+                        m_staticSlopes[i] = slope;
+                        m_staticTops[i] = level + slope * m_ground.cellSize;
+                    }
                 }
             }
             if (columnsDone == across && rowsDone == down)
@@ -528,6 +538,11 @@ private:
             shore.depth = level - bottom;
             shore.energy = energyAt(column, row, std::int64_t(column) - otherColumn,
                                     std::int64_t(row) - otherRow, part * m_ground.cellSize);
+            // A static standing on the beach is hit only by the run-up, which has less left the
+            // higher up the sand it stands.
+            const float foot = bareGroundAt(otherColumn, otherRow) - level;
+            if (staticSlope != Infinity && foot > 0)
+                shore.energy *= std::clamp(1 - foot / SeaMap::MostRunUp, 0.0f, 1.0f);
             shores.push_back(shore);
         };
         for (std::uint32_t row = 0; row < m_height; ++row) {
@@ -685,6 +700,7 @@ private:
     std::vector<float> m_levels; // of the water, whether or not the ground is higher
     std::vector<float> m_staticTops; // where statics meet the water, Dry elsewhere
     std::vector<float> m_staticSlopes; // of the statics' surfaces there, Infinity elsewhere
+    std::vector<char> m_runUpBarriers; // land where statics stop the run-up
     std::span<const PlacedModel> m_statics;
 };
 
@@ -694,6 +710,49 @@ SeaMap findSea(const PlayfieldGround &ground, std::span<const WaterTriangle> wat
                std::span<const PlacedModel> statics)
 {
     return SeaFinder(ground, water, statics).find();
+}
+
+std::vector<SpraySource> findSpraySources(const SeaMap &sea, float leastStrength)
+{
+    const auto strengthOf = [](const SeaMap::Shore &shore) {
+        const float t = std::clamp((shore.steepness - SpraySource::LeastSteepness)
+                                           / (SpraySource::FullSteepness
+                                              - SpraySource::LeastSteepness),
+                                   0.0f, 1.0f);
+        return t * t * (3 - 2 * t) * shore.energy;
+    };
+    std::vector<char> taken(sea.shores.size());
+    for (std::size_t i = 0; i < sea.shores.size(); ++i) {
+        const SeaMap::Shore &shore = sea.shores[i];
+        taken[i] = shore.steepness < SpraySource::LeastSteepness
+                || strengthOf(shore) < leastStrength;
+    }
+
+    // Each source starts at the first shore left, and takes every other within its reach.
+    std::vector<SpraySource> sources;
+    for (std::size_t first = 0; first < sea.shores.size(); ++first) {
+        if (taken[first])
+            continue;
+        SpraySource &source = sources.emplace_back();
+        double x = 0;
+        double z = 0;
+        for (std::size_t i = first; i < sea.shores.size(); ++i) {
+            const SeaMap::Shore &shore = sea.shores[i];
+            if (taken[i]
+                || std::hypot(shore.x - sea.shores[first].x, shore.z - sea.shores[first].z)
+                        > SpraySource::Reach)
+                continue;
+            taken[i] = 1;
+            source.shores.push_back(i);
+            source.strength = std::max(source.strength, strengthOf(shore));
+            x += shore.x;
+            z += shore.z;
+        }
+        source.x = float(x / double(source.shores.size()));
+        source.z = float(z / double(source.shores.size()));
+        source.level = sea.shores[first].level;
+    }
+    return sources;
 }
 
 } // namespace neweden
