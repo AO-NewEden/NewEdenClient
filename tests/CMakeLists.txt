@@ -16,6 +16,7 @@ add_executable(neweden-data-tests
     placed_objects_test.cpp
     playfield_ground_test.cpp
     playfield_water_test.cpp
+    png_text_test.cpp
     resource_database_test.cpp
     sea_map_test.cpp
     texture_cache_test.cpp

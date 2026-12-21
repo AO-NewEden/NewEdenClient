@@ -25,6 +25,8 @@ add_library(neweden-data STATIC
     playfield_ground.h
     playfield_water.cpp
     playfield_water.h
+    png_text.cpp
+    png_text.h
     resource_database.cpp
     resource_database.h
     sea_map.cpp

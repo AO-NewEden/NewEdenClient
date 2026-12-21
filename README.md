@@ -65,7 +65,10 @@ godot --path game -- --game=<game folder> --playfield=4582 --view=985,24,765,80,
 | E, Q | Up, down |
 | Shift | Faster |
 | Right mouse button, held | Look around |
-| P | Print the current view as a `--view` option |
+| F12 | Save a screenshot in `NewEdenClient` in your pictures folder |
+
+A screenshot's file also holds the playfield, coordinates, elevation and direction, and the options
+to start at the same spot. `magick identify -verbose <file>` shows them.
 
 ## Test
 

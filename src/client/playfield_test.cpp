@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "playfield_test.h"
 
+#include "fly_camera.h"
 #include "liquid_surface.h"
 #include "playfield_terrain.h"
 #include "resource_database.h"
@@ -195,6 +196,8 @@ godot::String PlayfieldTest::finish()
         return godot::vformat("Can't draw playfield %d: %s", m_playfield, text(error));
     objects->load(m_objects, m_objectTextures->textures());
 
+    if (auto *flying = godot::Object::cast_to<FlyCamera>(camera))
+        flying->setPlayfield(m_playfield);
     if (m_view.is_empty()) {
         camera->set_position(terrain->middle() + godot::Vector3(0, StartHeight, 0));
     } else {
