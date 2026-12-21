@@ -28,6 +28,7 @@ constexpr std::uint32_t CloudMapSize = 2048; // clouds are soft, so this is shar
 
 constexpr double UpdateStep = 1; // seconds of the shown time, in which a sun moves about half a pixel
 constexpr float NightLight = 0.05f; // of the light by day
+constexpr float SmallSunStrength = 0.5f; // of the large sun's light
 
 const godot::Color SandColour(0.76f, 0.55f, 0.36f); // in the air, in full daylight
 constexpr float ThickestSand = 0.028f; // the fog's density: little is left after a hundred metres
@@ -238,8 +239,8 @@ bool RubiKaSky::showIn(const godot::WorldEnvironment &world, std::uint32_t playf
         light.energy = light.node->get_param(godot::Light3D::PARAM_ENERGY);
         return true;
     };
-    if (!find("Sun", m_sun) || !find("LargeMoon", m_moons[0]) || !find("SmallMoon", m_moons[1])
-        || !find("MediumMoon", m_moons[2]))
+    if (!find("Sun", m_sun) || !find("SmallSun", m_smallSun) || !find("LargeMoon", m_moons[0])
+        || !find("SmallMoon", m_moons[1]) || !find("MediumMoon", m_moons[2]))
         return false;
     if (biomeOf(playfield) == Biome::Desert) {
         m_sand = get_node<SandStorm>("Sand");
@@ -415,6 +416,12 @@ void RubiKaSky::update(double time)
 
     shine(*m_sun.node, sky.largeSun, m_sun.colour * sunlightAt(largeHeight),
           m_sun.energy * rise(-1.5f, 10, largeHeight) * largeShare * throughSand);
+    shine(*m_smallSun.node, sky.smallSun, m_smallSun.colour * sunlightAt(smallHeight),
+          m_sun.energy * SmallSunStrength * rise(-1.5f, 10, smallHeight) * smallShare * throughSand);
+    // Things only have one shadow: the small sun's gives way to the large one's when that rises.
+    const float shadow = 1 - rise(0, 12, largeHeight) * largeShare;
+    m_smallSun.node->set_shadow(shadow > 0.01f);
+    m_smallSun.node->set_param(godot::Light3D::PARAM_SHADOW_OPACITY, shadow);
     for (std::size_t i = 0; i < m_moons.size(); ++i) {
         const auto &moon = sky.moons[i];
         // As much as we see of its lit side: all of it when it's opposite the sun.

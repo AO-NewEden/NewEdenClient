@@ -22,6 +22,7 @@ struct SkyState
 
 namespace SkyMotion {
 constexpr double DayLength = 6 * 3600; // seconds, half of it with the large sun in the sky
+constexpr double SmallSunDay = 7.1 * 3600; // from one rise of the small sun to its next
 constexpr double Latitude = 37.45; // degrees north
 constexpr float LargeSunRadius = 2.4f; // degrees, as we see it
 constexpr float SmallSunRadius = 1.1f;
@@ -31,8 +32,9 @@ constexpr std::array<float, 3> MoonRadii{12, 3, 6}; // as far apart as the game'
 // Time is what the player's own clock shows, in seconds since the start of 1970. The large sun rises
 // at midnight, and then every DayLength.
 //
-// The planet's turning moves everything from east to west. The small sun and the large one also
-// circle each other, and every moon and ring has an orbit of its own, slower the farther out it is.
+// The planet's turning moves everything from east to west. The small sun falls behind the large one,
+// so it's up with it on some days, and alone in some nights. Every moon and ring has an orbit of its
+// own too, slower the farther out it is.
 SkyState skyAt(double time);
 
 // How much of a sun the moons leave uncovered, from 0 in a total eclipse to 1. Sun is one of the

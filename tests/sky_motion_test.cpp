@@ -80,6 +80,18 @@ TEST_CASE("The moons and the small sun move on their own")
     }
 }
 
+TEST_CASE("Each sun is up alone at times, both are at others, and some of the night is dark")
+{
+    std::array<int, 4> seen{};
+    constexpr int Steps = 2000;
+    for (int i = 0; i < Steps; ++i) {
+        const SkyState sky = skyAt(Midnight + i * 0.17 * Hour);
+        ++seen.at(std::size_t(sky.largeSun[1] > 0) + 2 * std::size_t(sky.smallSun[1] > 0));
+    }
+    for (const int times : seen)
+        CHECK(double(times) / Steps == Approx(0.25).margin(0.03));
+}
+
 TEST_CASE("Nothing in the sky jumps, also not at midnight or sunrise")
 {
     for (int i = -300; i < 300; ++i) {

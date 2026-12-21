@@ -38,6 +38,13 @@ sky_mode = 1
 shadow_enabled = true
 directional_shadow_max_distance = 600.0
 
+[node name="SmallSun" type="DirectionalLight3D" parent="Sky"]
+visible = false
+light_color = Color(0.392, 0.608, 1, 1)
+sky_mode = 1
+shadow_enabled = true
+directional_shadow_max_distance = 600.0
+
 [node name="LargeMoon" type="DirectionalLight3D" parent="Sky"]
 visible = false
 light_color = Color(1, 0.96, 0.88, 1)

@@ -11,9 +11,6 @@ namespace neweden {
 
 namespace {
 
-constexpr double SunsApart = 16; // degrees at most, as the original's files have them
-constexpr double SunOrbit = 31 * 3600; // seconds, of the suns around each other
-
 struct Moon
 {
     double distance; // from the planet's middle, in its radii
@@ -64,8 +61,7 @@ SkyState skyAt(double time)
 
     SkyState result;
     result.largeSun = onPlane(sun);
-    result.smallSun = onPlane(
-            sun + SunsApart * std::sin(2 * std::numbers::pi * turns(time, SunOrbit)));
+    result.smallSun = onPlane(AtSunrise + 360 * turns(time, SkyMotion::SmallSunDay));
     for (std::size_t i = 0; i < Moons.size(); ++i) {
         const Moon &moon = Moons[i];
         const double orbit = orbitAt(moon.distance, Moons[0].distance, LargeMoonOrbit);

@@ -35,9 +35,9 @@ class ResourceDatabase;
 // Deserts have weather too, the same for everyone at the same moment, see weather.h. When its time is
 // changed, the weather is that of the changed time.
 //
-// Its scene has to contain a DirectionalLight3D "Sun", for the large one, and one for each moon,
-// "LargeMoon", "SmallMoon" and "MediumMoon". Their colour and energy are those high in the sky. It
-// turns them itself. It also needs a SandStorm "Sand", and a GeometryInstance3D "Aurora" with
+// Its scene has to contain a DirectionalLight3D "Sun", for the large one, "SmallSun", and one for each
+// moon, "LargeMoon", "SmallMoon" and "MediumMoon". Their colour and energy are those high in the sky,
+// but the small sun is always half as strong as the large one. It turns them itself. It also needs a SandStorm "Sand", and a GeometryInstance3D "Aurora" with
 // aurora.gdshader, see aurora.h.
 class RubiKaSky : public godot::Node3D
 {
@@ -115,6 +115,7 @@ private:
     godot::Ref<godot::Environment> m_environment; // null until it's shown
     godot::Ref<godot::ShaderMaterial> m_material;
     Light m_sun;
+    Light m_smallSun;
     std::array<Light, 3> m_moons; // in the order of SkyState::moons
 
     std::optional<Model> m_stars;
