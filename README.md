@@ -64,6 +64,10 @@ midnight, 6:00, 12:00 and 18:00, and sets three hours later. `--time=4:30` start
 `--time=2026-12-31T4:30` on another day, as the moons are elsewhere then. `--time-speed=60` shows an
 hour in a minute, and `--time-speed=0` stops the sky.
 
+Deserts have thin clouds now and then, and sand storms, which everyone in the world has at the same
+moment. `--storm=1` and `--cirrus=1` show them at once, and 0 keeps them away. There are two kinds of
+clouds: `--cirrus-kind=bands` and `--cirrus-kind=feathers`.
+
 | Control | Action |
 | --- | --- |
 | W, A, S, D | Fly |

@@ -15,6 +15,7 @@ background_mode = 2
 sky = SubResource("sky")
 ambient_light_source = 3
 ambient_light_color = Color(0.17, 0.225, 0.35, 1)
+fog_sky_affect = 0.0
 
 [node name="Main" type="PlayfieldTest"]
 
@@ -56,6 +57,8 @@ light_energy = 0.17
 sky_mode = 1
 shadow_enabled = true
 directional_shadow_max_distance = 600.0
+
+[node name="Sand" type="SandStorm" parent="Sky"]
 
 [node name="Terrain" type="PlayfieldTerrain" parent="."]
 

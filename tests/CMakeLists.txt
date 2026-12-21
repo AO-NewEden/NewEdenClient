@@ -7,6 +7,7 @@ add_library(bc7decomp STATIC "${CMAKE_SOURCE_DIR}/third_party/bc7enc_rdo/bc7deco
 
 add_executable(neweden-data-tests
     background_work_test.cpp
+    cirrus_map_test.cpp
     dds_file_test.cpp
     fall_stream_test.cpp
     image_file_test.cpp
@@ -29,6 +30,7 @@ add_executable(neweden-data-tests
     texture_cache_test.cpp
     texture_compressor_test.cpp
     toxic_glow_test.cpp
+    weather_test.cpp
 )
 target_compile_options(neweden-data-tests PRIVATE -Wall -Wextra)
 target_compile_definitions(neweden-data-tests PRIVATE

@@ -6,6 +6,8 @@ add_library(neweden-data STATIC
     biome.cpp
     biome.h
     byte_reader.h
+    cirrus_map.cpp
+    cirrus_map.h
     dds_file.cpp
     dds_file.h
     fall_stream.cpp
@@ -53,6 +55,8 @@ add_library(neweden-data STATIC
     texture_compressor.h
     toxic_glow.cpp
     toxic_glow.h
+    weather.cpp
+    weather.h
 )
 
 target_compile_features(neweden-data PUBLIC cxx_std_20)

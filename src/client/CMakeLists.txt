@@ -20,6 +20,8 @@ add_library(neweden SHARED
     register_types.h
     rubi_ka_sky.cpp
     rubi_ka_sky.h
+    sand_storm.cpp
+    sand_storm.h
     sea_surface.cpp
     sea_surface.h
     startup_label.cpp

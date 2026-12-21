@@ -23,9 +23,13 @@ namespace {
 
 constexpr std::uint32_t MapWidth = 4096; // about as sharp as the game's picture on its dome
 constexpr std::uint32_t MapHeight = 1160; // down to SkyPainter::Lowest
+constexpr std::uint32_t CloudMapSize = 2048; // clouds are soft, so this is sharp enough
 
 constexpr double UpdateStep = 1; // seconds of the shown time, in which a sun moves about half a pixel
 constexpr float NightLight = 0.05f; // of the light by day
+
+const godot::Color SandColour(0.76f, 0.55f, 0.36f); // in the air, in full daylight
+constexpr float ThickestSand = 0.028f; // the fog's density: little is left after a hundred metres
 
 void warn(const char *what, const std::string &reason)
 {
@@ -188,7 +192,20 @@ void RubiKaSky::prepare(const ResourceDatabase &database)
     });
 }
 
-bool RubiKaSky::showIn(const godot::WorldEnvironment &world)
+DesertWeather RubiKaSky::weatherAt(double time) const
+{
+    if (!m_sand)
+        return {};
+    // The time is that of the player's zone, and the weather goes by universal time.
+    const godot::Dictionary zone = godot::Time::get_singleton()->get_time_zone_from_system();
+    DesertWeather weather = desertWeatherAt(time - double(zone["bias"]) * 60);
+    weather.cirrus = m_cirrus.value_or(weather.cirrus);
+    weather.kind = m_cirrusKind.value_or(weather.kind);
+    weather.storm = m_storm.value_or(weather.storm);
+    return weather;
+}
+
+bool RubiKaSky::showIn(const godot::WorldEnvironment &world, Biome biome)
 {
     const godot::Ref<godot::Environment> environment = world.get_environment();
     const godot::Ref<godot::Sky> sky = environment.is_valid() ? environment->get_sky()
@@ -208,6 +225,11 @@ bool RubiKaSky::showIn(const godot::WorldEnvironment &world)
     if (!find("Sun", m_sun) || !find("LargeMoon", m_moons[0]) || !find("SmallMoon", m_moons[1])
         || !find("MediumMoon", m_moons[2]))
         return false;
+    if (biome == Biome::Desert) {
+        m_sand = get_node<SandStorm>("Sand");
+        if (!m_sand || !m_sand->load())
+            return false;
+    }
 
     godot::PackedColorArray colours;
     for (const Light &moon : m_moons)
@@ -243,9 +265,40 @@ void RubiKaSky::_process(double)
 {
     if (m_environment.is_null())
         return;
+    paintClouds();
     const double time = now();
     if (std::abs(time - m_shown) >= UpdateStep) // every update renders the sky's light anew
         update(time);
+}
+
+// Starts to paint them when they are needed, and shows them once they are ready.
+void RubiKaSky::paintClouds()
+{
+    if (!m_cloudWork) {
+        const DesertWeather weather = weatherAt(m_shown);
+        if (weather.cirrus <= 0 || weather.kind == m_clouds)
+            return;
+        m_clouds = weather.kind;
+        m_material->set_shader_parameter("cloud_map", godot::Variant()); // none of the last kind
+        m_cloudPainter.emplace(weather.kind, CloudMapSize);
+        m_cloudWork = std::make_unique<BackgroundWork>(
+                m_cloudPainter->count(), [this](std::size_t i) { m_cloudPainter->paint(i); });
+        return;
+    }
+    if (!m_cloudWork->isFinished())
+        return;
+    if (m_cloudMap.empty()) { // all are painted, and only the blur is left
+        m_cloudMap.resize(1);
+        m_cloudWork = std::make_unique<BackgroundWork>(
+                1, [this](std::size_t) { m_cloudMap = m_cloudPainter->map(); });
+        return;
+    }
+    m_material->set_shader_parameter("cloud_map",
+                                     createTexture(m_cloudMap, CloudMapSize, CloudMapSize,
+                                                   godot::Image::FORMAT_R8, true));
+    m_cloudWork.reset();
+    m_cloudPainter.reset();
+    m_cloudMap = {};
 }
 
 void RubiKaSky::update(double time)
@@ -288,8 +341,27 @@ void RubiKaSky::update(double time)
     m_material->set_shader_parameter("moon_directions", moons);
     m_material->set_shader_parameter("ring_turns", rings);
 
+    const DesertWeather weather = weatherAt(time);
+    const float storm = weather.storm;
+    const float throughSand = std::lerp(1.0f, 0.15f, storm);
+    // The sand is as bright as the light that falls on it, and redder when the sun is low.
+    const godot::Color low = sunlightAt(largeHeight).lerp(godot::Color(1, 1, 1), 0.4f);
+    const godot::Color sand = (SandColour.srgb_to_linear() * std::lerp(0.055f, 0.8f, day)
+                               * low.lerp(godot::Color(1, 1, 1), night))
+                                      .linear_to_srgb();
+    m_material->set_shader_parameter("cirrus", weather.cirrus);
+    m_material->set_shader_parameter("cloud_drift",
+                                     godot::Vector2(weather.drift[0], weather.drift[1]));
+    m_material->set_shader_parameter("storm", storm);
+    m_material->set_shader_parameter("sand_colour", sand);
+    m_environment->set_fog_enabled(storm > 0);
+    m_environment->set_fog_density(ThickestSand * storm * storm);
+    m_environment->set_fog_light_color(sand);
+    if (m_sand)
+        m_sand->setStorm(storm);
+
     shine(*m_sun.node, sky.largeSun, m_sun.colour * sunlightAt(largeHeight),
-          m_sun.energy * rise(-1.5f, 10, largeHeight) * largeShare);
+          m_sun.energy * rise(-1.5f, 10, largeHeight) * largeShare * throughSand);
     for (std::size_t i = 0; i < m_moons.size(); ++i) {
         const auto &moon = sky.moons[i];
         // As much as we see of its lit side: all of it when it's opposite the sun.
@@ -297,14 +369,14 @@ void RubiKaSky::update(double time)
                                 + moon[2] * sky.largeSun[2]))
                 / 2;
         shine(*m_moons[i].node, moon, m_moons[i].colour,
-              m_moons[i].energy * lit * night * rise(-3, 10, degreesUp(moon)));
+              m_moons[i].energy * lit * night * rise(-3, 10, degreesUp(moon)) * throughSand);
     }
     // By day the sky lights the shadows, and by night a dim colour of the scene's does.
     m_environment->set_ambient_light_sky_contribution(day);
-    m_lampLight = 1 - rise(0.35f, 0.75f, day);
+    m_lampLight = 1 - rise(0.35f, 0.75f, day * std::lerp(1.0f, 0.4f, storm));
     // For shaders that add light of their own.
     godot::RenderingServer::get_singleton()->global_shader_parameter_set(
-            "daylight", std::lerp(NightLight, 1.0f, day));
+            "daylight", std::lerp(NightLight, 1.0f, day * std::lerp(1.0f, 0.5f, storm)));
 }
 
 } // namespace neweden

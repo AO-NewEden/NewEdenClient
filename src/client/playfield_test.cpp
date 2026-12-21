@@ -151,6 +151,14 @@ godot::String PlayfieldTest::start()
             continue;
         } else if (argument.begins_with("--time-speed=") && value.is_valid_float()) {
             m_sky->setSpeed(value.to_float());
+        } else if (argument.begins_with("--cirrus=") && value.is_valid_float()) {
+            m_sky->setCirrus(godot::Math::clamp(float(value.to_float()), 0.0f, 1.0f));
+        } else if (argument == godot::String("--cirrus-kind=bands")) {
+            m_sky->setCirrusKind(CirrusKind::Bands);
+        } else if (argument == godot::String("--cirrus-kind=feathers")) {
+            m_sky->setCirrusKind(CirrusKind::Feathers);
+        } else if (argument.begins_with("--storm=") && value.is_valid_float()) {
+            m_sky->setStorm(godot::Math::clamp(float(value.to_float()), 0.0f, 1.0f));
         } else {
             return godot::vformat("Unknown option: %s", argument);
         }
@@ -218,7 +226,7 @@ godot::String PlayfieldTest::finish()
         return godot::vformat("Can't draw playfield %d: %s", m_playfield, text(error));
     objects->load(m_objects, m_objectTextures->textures());
     m_shownObjects = objects;
-    if (!m_sky->showIn(*world))
+    if (!m_sky->showIn(*world, biome))
         return "The test scene's sky is incomplete";
 
     if (auto *flying = godot::Object::cast_to<FlyCamera>(camera))

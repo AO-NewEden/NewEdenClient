@@ -10,12 +10,17 @@ namespace neweden {
 Biome biomeOf(std::uint32_t playfield)
 {
     switch (playfield) {
+    case 505: // Avalon
+    case 540: // Old Athen
     case 551: // Wailing Wastes
     case 560: // Mort
     case 565: // Newland Desert
     case 566: // Newland City
     case 567: // Newland
     case 570: // The Perpetual Wastelands
+    case 585: // Aegean
+    case 586: // Wartorn Valley
+    case 647: // Greater Tir County
     case 4582: // ICC Shuttleport
     case 5001: // Playa del Desierto
     case 6003: // The Dig Site

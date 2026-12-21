@@ -57,6 +57,16 @@ uniform float latitude = 37.45; // degrees north; the higher, the lower the arch
 uniform vec3 air_colour : source_color = vec3(0.13, 0.17, 0.25);
 uniform vec3 night_ground : source_color = vec3(0.03, 0.04, 0.06);
 
+// The weather. Cirrus is how well the thin, high clouds show, and storm how much blowing sand hides
+// the sky. The clouds are a map, see src/data/cirrus_map.h.
+uniform float cirrus : hint_range(0.0, 1.0) = 0.0;
+uniform sampler2D cloud_map : filter_linear_mipmap_anisotropic, repeat_enable, hint_default_black;
+uniform float cloud_scale = 0.3; // of the map, for the distance to a place right above us
+uniform vec2 cloud_drift = vec2(0.0); // towards the east and the north, in sides of the map
+uniform vec3 cloud_colour : source_color = vec3(0.95, 0.96, 0.98);
+uniform float storm : hint_range(0.0, 1.0) = 0.0;
+uniform vec3 sand_colour : source_color = vec3(0.7, 0.5, 0.32); // as bright as the hour makes it
+
 // Adds a sun to the sky: a disc that is white in its middle, and a glow around it.
 // Covered is how much a moon hides of what is behind it there.
 vec3 with_sun(vec3 sky, vec3 eye, int which, vec3 glow, float covered)
@@ -181,6 +191,15 @@ vec3 night_sky(vec3 eye, float up)
 	return mix(night_ground, colour, smoothstep(-1.0, 0.0, up));
 }
 
+// How much of the sky the clouds cover in a direction.
+float cirrus_at(vec3 eye)
+{
+	// A layer that bends down towards the horizon, so that the far clouds aren't only thin lines.
+	vec2 place = eye.xz / (max(eye.y, 0.0) + 0.24) * cloud_scale;
+	float ice = texture(cloud_map, place + vec2(-cloud_drift.x, cloud_drift.y)).r;
+	return ice * cirrus * smoothstep(0.02, 0.15, eye.y);
+}
+
 void sky()
 {
 	float height = clamp(EYEDIR.y, -1.0, 1.0);
@@ -209,6 +228,19 @@ void sky()
 		colour = with_sun(colour, EYEDIR, 1, blue, moon.a);
 		colour = with_sun(colour, EYEDIR, 0, mix(vec3(1.0, 0.2, 0.05), orange, sun_strengths[0]),
 				moon.a);
+	}
+	if (cirrus > 0.0 && height > 0.0) {
+		// White by day, burning by the rising and the setting sun, and at night only just there.
+		float near = max(dot(EYEDIR, sun_directions[0]), 0.0);
+		vec3 lit = cloud_colour * mix(vec3(0.028, 0.036, 0.055), vec3(0.9), day);
+		lit = mix(lit, mix(dusk_far, dusk_near, 0.35 + 0.65 * near) * 1.1, twilight * 0.8);
+		colour = mix(colour, lit, cirrus_at(EYEDIR) * 0.9);
+	}
+	if (storm > 0.0) {
+		// The sand is thickest near the ground. Overhead, the suns are pale discs behind it.
+		float cover = 1.0 - pow(1.0 - storm, 1.5) * (1.0 - storm * 0.5);
+		cover *= mix(1.0, mix(0.97, 0.86, day), smoothstep(0.1, 0.9, height));
+		colour = mix(colour, sand_colour, cover);
 	}
 	COLOR = colour;
 }

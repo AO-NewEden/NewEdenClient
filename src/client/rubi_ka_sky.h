@@ -2,9 +2,13 @@
 #pragma once
 
 #include "background_work.h"
+#include "biome.h"
+#include "cirrus_map.h"
 #include "mipmaps.h"
 #include "model.h"
+#include "sand_storm.h"
 #include "sky_dome.h"
+#include "weather.h"
 
 #include <godot_cpp/classes/environment.hpp>
 #include <godot_cpp/classes/light3d.hpp>
@@ -27,9 +31,12 @@ class ResourceDatabase;
 // Rubi-Ka's sky, and the light it gives: two suns, three moons of different colours, the rings, and
 // the original game's stars. It follows the player's own clock, see sky_motion.h.
 //
+// Deserts have weather too, the same for everyone at the same moment, see weather.h. When its time is
+// changed, the weather is that of the changed time.
+//
 // Its scene has to contain a DirectionalLight3D "Sun", for the large one, and one for each moon,
 // "LargeMoon", "SmallMoon" and "MediumMoon". Their colour and energy are those high in the sky. It
-// turns them itself.
+// turns them itself. It also needs a SandStorm "Sand".
 class RubiKaSky : public godot::Node3D
 {
     GDCLASS(RubiKaSky, godot::Node3D)
@@ -39,6 +46,11 @@ public:
     // from there, speed times as fast as real time. Returns false if it isn't a time.
     bool setTime(const godot::String &text);
     void setSpeed(double speed) { m_speed = speed; }
+
+    // These fix a part of the weather in deserts. Numbers are from 0 to 1.
+    void setCirrus(float cirrus) { m_cirrus = cirrus; }
+    void setCirrusKind(CirrusKind kind) { m_cirrusKind = kind; }
+    void setStorm(float storm) { m_storm = storm; }
 
     // The time it shows, as setTime() takes it.
     godot::String timeText() const;
@@ -53,9 +65,9 @@ public:
     std::size_t done() const { return m_work ? m_work->done() : 0; }
     bool isFinished() const { return !m_work || m_work->isFinished(); }
 
-    // Shows it in a world with sky.gdshader, once it's finished. Returns false if that or a light is
-    // missing.
-    bool showIn(const godot::WorldEnvironment &world);
+    // Shows it in a world with sky.gdshader, once it's finished. Returns false if that, a light or
+    // the sand is missing.
+    bool showIn(const godot::WorldEnvironment &world, Biome biome);
 
     void _process(double seconds) override;
 
@@ -73,11 +85,17 @@ private:
 
     double now() const;
     void update(double time);
+    DesertWeather weatherAt(double time) const;
+    void paintClouds();
 
     double m_start = 0; // the time shown when the program started; 0 for the player's own
     double m_speed = 1;
     double m_shown = 0; // the time of the last update
     float m_lampLight = 0;
+    std::optional<float> m_cirrus; // instead of the weather's own
+    std::optional<CirrusKind> m_cirrusKind;
+    std::optional<float> m_storm;
+    SandStorm *m_sand = nullptr; // null where there is no desert
 
     godot::Ref<godot::Environment> m_environment; // null until it's shown
     godot::Ref<godot::ShaderMaterial> m_material;
@@ -89,7 +107,13 @@ private:
     std::optional<TextureImage> m_moonPicture;
     std::optional<SkyPainter> m_painter;
     std::vector<std::byte> m_map;
-    std::unique_ptr<BackgroundWork> m_work; // last, because it uses all the others
+    std::unique_ptr<BackgroundWork> m_work; // after all that it uses
+
+    // The clouds are painted when some form, as most of the time there are none.
+    std::optional<CirrusKind> m_clouds; // the kind that is painted, or being painted
+    std::optional<CirrusPainter> m_cloudPainter;
+    std::vector<std::byte> m_cloudMap; // empty until all are painted
+    std::unique_ptr<BackgroundWork> m_cloudWork; // after both that it uses
 };
 
 } // namespace neweden
