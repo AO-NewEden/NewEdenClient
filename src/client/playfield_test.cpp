@@ -286,8 +286,9 @@ godot::String PlayfieldTest::finish()
         || !liquids->load(m_water, m_ground, id, seaMap, sea->map(), error)
         || !terrain->load(std::move(m_ground), *textures, error))
         return godot::vformat("Can't draw playfield %d: %s", m_playfield, text(error));
-    terrain->showSnow(snow);
-    objects->load(m_objects, m_objectTextures->textures());
+    const godot::Ref<godot::Texture2D> snowCover = createSnowTexture(snow);
+    terrain->showSnow(snowCover);
+    objects->load(m_objects, m_objectTextures->textures(), snowCover);
     m_shownObjects = objects;
     if (!m_sky->showIn(*world, id))
         return "The test scene's sky is incomplete";

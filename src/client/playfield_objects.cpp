@@ -7,6 +7,7 @@
 #include "pipe.h"
 #include "playfield_ground.h"
 #include "resource_database.h"
+#include "snow_free.h"
 
 #include <godot_cpp/classes/array_mesh.hpp>
 #include <godot_cpp/classes/multi_mesh.hpp>
@@ -172,6 +173,7 @@ godot::Ref<godot::ArrayMesh> createMesh(std::uint32_t id, const Model &model,
                                         const std::set<std::uint32_t> &glowing,
                                         PlacedObject::BeforeWater beforeWater,
                                         std::vector<godot::Ref<godot::StandardMaterial3D>> &lampCovers,
+                                        const godot::Ref<godot::ShaderMaterial> &snowPass,
                                         std::optional<std::size_t> onlyPart = std::nullopt)
 {
     // Parts with the same material and texture become one surface.
@@ -231,6 +233,24 @@ godot::Ref<godot::ArrayMesh> createMesh(std::uint32_t id, const Model &model,
             }
             if (isCover)
                 lampCovers.push_back(standard);
+            // Snow on what is solid, and on leaves within their outline; none on glass or glows.
+            const auto transparency = standard->get_transparency();
+            if (snowPass.is_valid()
+                && (transparency == godot::BaseMaterial3D::TRANSPARENCY_DISABLED
+                    || transparency == godot::BaseMaterial3D::TRANSPARENCY_ALPHA_SCISSOR)) {
+                const godot::Ref<godot::ShaderMaterial> snow = snowPass->duplicate();
+                if (texture.is_valid())
+                    snow->set_shader_parameter("albedo_texture", texture);
+                if (transparency == godot::BaseMaterial3D::TRANSPARENCY_ALPHA_SCISSOR)
+                    snow->set_shader_parameter("alpha_cut",
+                                               standard->get_alpha_scissor_threshold());
+                godot::Ref<godot::BaseMaterial3D> last = standard;
+                while (last->get_next_pass().is_valid()
+                       && godot::Object::cast_to<godot::BaseMaterial3D>(
+                               last->get_next_pass().ptr()))
+                    last = last->get_next_pass();
+                last->set_next_pass(snow);
+            }
             material = standard;
         }
         mesh->surface_set_material(mesh->get_surface_count() - 1, material);
@@ -358,9 +378,19 @@ void PlayfieldObjects::setLamps(float light)
         cover->set_emission_energy_multiplier(CoverGlow * light);
 }
 
-void PlayfieldObjects::load(const ObjectsToDraw &objects, const TextureMap &textures)
+void PlayfieldObjects::load(const ObjectsToDraw &objects, const TextureMap &textures,
+                            const godot::Ref<godot::Texture2D> &snow)
 {
     addLampLights(objects);
+
+    godot::Ref<godot::ShaderMaterial> snowPass;
+    if (snow.is_valid()) {
+        snowPass.instantiate();
+        snowPass->set_shader(
+                godot::ResourceLoader::get_singleton()->load("res://object_snow.gdshader"));
+        snowPass->set_shader_parameter("snow_cover", snow);
+        snowPass->set_shader_parameter("snow_cell", SnowFreeMap::CellSize);
+    }
 
     using Swaps = std::vector<std::pair<std::uint32_t, std::uint32_t>>;
     using Key = std::tuple<std::uint32_t, Swaps, PlacedObject::BeforeWater>;
@@ -386,7 +416,7 @@ void PlayfieldObjects::load(const ObjectsToDraw &objects, const TextureMap &text
             return shape;
         shape.mesh = createMesh(group.model, objects.models.at(group.model), group.textures,
                                 textures, objects.glowingTextures, group.beforeWater,
-                                m_lampCovers);
+                                m_lampCovers, snowPass);
         shape.farMesh = shape.mesh;
         if (shape.mesh.is_null())
             return shape;
@@ -396,7 +426,7 @@ void PlayfieldObjects::load(const ObjectsToDraw &objects, const TextureMap &text
                 continue;
             const auto mesh = createMesh(group.model, model, group.textures, textures,
                                          objects.glowingTextures, group.beforeWater, m_lampCovers,
-                                         i);
+                                         snowPass, i);
             if (mesh.is_valid())
                 shape.separateMeshes.push_back(mesh);
         }
@@ -407,7 +437,8 @@ void PlayfieldObjects::load(const ObjectsToDraw &objects, const TextureMap &text
         if (simple != objects.simpleModels.end() && group.textures.empty()
             && shape.radius <= LargestSimple) {
             const auto mesh = createMesh(group.model, simple->second, {}, textures,
-                                         objects.glowingTextures, group.beforeWater, m_lampCovers);
+                                         objects.glowingTextures, group.beforeWater, m_lampCovers,
+                                         snowPass);
             if (mesh.is_valid()) {
                 shape.farMesh = mesh;
                 shape.farSeparateMeshes.clear();

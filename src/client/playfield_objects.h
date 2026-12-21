@@ -45,9 +45,11 @@ class PlayfieldObjects : public godot::Node3D
     GDCLASS(PlayfieldObjects, godot::Node3D)
 
 public:
-    // Textures has to hold every texture that objects lists. The lamps are off at first.
+    // Textures has to hold every texture that objects lists. The lamps are off at first. With a
+    // snow map, from createSnowTexture(), snow lies on the faces that point up.
     void load(const ObjectsToDraw &objects,
-              const std::unordered_map<std::uint32_t, godot::Ref<godot::Texture2D>> &textures);
+              const std::unordered_map<std::uint32_t, godot::Ref<godot::Texture2D>> &textures,
+              const godot::Ref<godot::Texture2D> &snow = {});
 
     // How bright the lamps are, from 0 to 1.
     void setLamps(float light);

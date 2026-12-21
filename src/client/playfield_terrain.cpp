@@ -83,17 +83,24 @@ godot::Vector3 PlayfieldTerrain::normalAt(std::uint32_t column, std::uint32_t ro
     return godot::Vector3(-slopeEast, 1, slopeNorth).normalized();
 }
 
-void PlayfieldTerrain::showSnow(const SnowFreeMap &snow)
+godot::Ref<godot::Texture2D> createSnowTexture(const SnowFreeMap &snow)
 {
-    if (m_material.is_null() || snow.snow.empty())
-        return;
+    if (snow.snow.empty())
+        return {};
     godot::PackedByteArray bytes;
     bytes.resize(std::int64_t(snow.snow.size()));
     std::ranges::copy(snow.snow, bytes.ptrw());
     const auto image = godot::Image::create_from_data(std::int32_t(snow.width),
                                                       std::int32_t(snow.height), false,
                                                       godot::Image::FORMAT_R8, bytes);
-    m_material->set_shader_parameter("snow_cover", godot::ImageTexture::create_from_image(image));
+    return godot::ImageTexture::create_from_image(image);
+}
+
+void PlayfieldTerrain::showSnow(const godot::Ref<godot::Texture2D> &snow)
+{
+    if (m_material.is_null() || snow.is_null())
+        return;
+    m_material->set_shader_parameter("snow_cover", snow);
     m_material->set_shader_parameter("snow_cell", SnowFreeMap::CellSize);
     m_material->set_shader_parameter("has_snow", true);
     m_material->set_shader_parameter(

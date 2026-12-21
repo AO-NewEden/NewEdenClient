@@ -8,11 +8,16 @@
 #include <godot_cpp/classes/mesh.hpp>
 #include <godot_cpp/classes/node3d.hpp>
 #include <godot_cpp/classes/shader_material.hpp>
+#include <godot_cpp/classes/texture2d.hpp>
 
 #include <cstdint>
 #include <string>
 
 namespace neweden {
+
+// The map as a texture, for the shaders that draw snow, with a texel for each point. Null if the
+// map is empty.
+godot::Ref<godot::Texture2D> createSnowTexture(const SnowFreeMap &snow);
 
 // Draws the ground of an outdoor playfield, with the original tiles.
 //
@@ -30,8 +35,9 @@ public:
     // The middle of the playfield, on the ground.
     godot::Vector3 middle() const;
 
-    // Covers the ground with snow, as much as the map allows. Call it after load().
-    void showSnow(const SnowFreeMap &snow);
+    // Covers the ground with snow, as much as the map from createSnowTexture() allows. Call it after
+    // load().
+    void showSnow(const godot::Ref<godot::Texture2D> &snow);
 
 protected:
     static void _bind_methods();
