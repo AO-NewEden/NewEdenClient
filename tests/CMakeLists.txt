@@ -27,6 +27,7 @@ add_executable(neweden-data-tests
     playfield_ground_test.cpp
     playfield_water_test.cpp
     png_text_test.cpp
+    pool_shores_test.cpp
     resource_database_test.cpp
     sea_map_test.cpp
     sky_dome_test.cpp

@@ -6,6 +6,7 @@
 #include "liquid_surface.h"
 #include "misplaced.h"
 #include "playfield_terrain.h"
+#include "pool_shores.h"
 #include "resource_database.h"
 #include "sea_map.h"
 #include "sea_surface.h"
@@ -277,6 +278,7 @@ godot::String PlayfieldTest::finish()
     for (const PlacedObject &object : m_objects.objects)
         statics.push_back({&m_objects.models.at(object.model), placementOf(object)});
     const SeaMap seaMap = isInland(id) ? SeaMap() : findSea(m_ground, m_water, statics);
+    std::ranges::copy(fillPoolShores(m_ground, m_water, seaMap), std::back_inserter(m_water));
     markObjectsAtWater(m_objects.objects, m_objects.models, m_water, biome, seaMap);
     const SnowFreeMap snow = hasSnow(id) ? findSnowFree(m_ground, m_water, seaMap)
                                          : SnowFreeMap();

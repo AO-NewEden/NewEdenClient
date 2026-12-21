@@ -138,11 +138,13 @@ SnowFreeMap findSnowFree(const PlayfieldGround &ground, std::span<const WaterTri
         const bool keepsAway = still == StillLiquid::Lava || still == StillLiquid::Toxic;
         const float edge = keepsAway ? half : 0;
         const auto &[a, b, c] = triangle.corners;
+        // Through shallow water the ground shows, so snow lies under it, up to the edge as seen.
+        const float under = keepsAway ? 0 : SnowFreeMap::SnowUnderWater;
         mark(keepsAway ? distances : wet, std::min({a[0], b[0], c[0]}) - edge,
              std::max({a[0], b[0], c[0]}) + edge, std::min({a[2], b[2], c[2]}) - edge,
              std::max({a[2], b[2], c[2]}) + edge, [&](float x, float z) {
                  return distanceTo(triangle, x, z) <= edge
-                         && surfaceHeight(triangle, x, z) > groundHeightAt(ground, x, z);
+                         && surfaceHeight(triangle, x, z) > groundHeightAt(ground, x, z) + under;
              });
     }
 

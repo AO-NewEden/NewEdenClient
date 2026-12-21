@@ -50,6 +50,8 @@ add_library(neweden-data STATIC
     playfield_water.h
     png_text.cpp
     png_text.h
+    pool_shores.cpp
+    pool_shores.h
     resource_database.cpp
     resource_database.h
     river_ends.cpp
