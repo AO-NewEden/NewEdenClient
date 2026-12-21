@@ -4,6 +4,7 @@
 #include "biome.h"
 #include "fly_camera.h"
 #include "liquid_surface.h"
+#include "misplaced.h"
 #include "playfield_terrain.h"
 #include "resource_database.h"
 #include "sea_map.h"
@@ -11,6 +12,7 @@
 #include "texture_cache.h"
 
 #include <godot_cpp/classes/camera3d.hpp>
+#include <godot_cpp/classes/file_access.hpp>
 #include <godot_cpp/classes/label.hpp>
 #include <godot_cpp/classes/os.hpp>
 #include <godot_cpp/classes/progress_bar.hpp>
@@ -124,6 +126,15 @@ void PlayfieldTest::readObjects(const godot::String &gameFolder)
                 godot::vformat("The objects of playfield %d can't be drawn: %s", m_playfield,
                                text(error)));
         return;
+    }
+    const godot::String changes = godot::vformat("res://changes/%d.txt", m_playfield);
+    if (godot::FileAccess::file_exists(changes)) { // most playfields have none
+        const godot::CharString lines = godot::FileAccess::get_file_as_string(changes).utf8();
+        if (const auto misplaced = readMisplaced(lines.get_data(), error))
+            removeMisplaced(*misplaced, objects->objects);
+        else
+            godot::UtilityFunctions::push_warning(
+                    godot::vformat("%s isn't used: %s", changes, text(error)));
     }
     m_objects = readObjectModels(*m_database, std::move(objects->objects));
 }

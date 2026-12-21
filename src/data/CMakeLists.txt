@@ -28,6 +28,8 @@ add_library(neweden-data STATIC
     little_endian.h
     mipmaps.cpp
     mipmaps.h
+    misplaced.cpp
+    misplaced.h
     model.cpp
     model.h
     object_archive.cpp

@@ -16,6 +16,7 @@ add_executable(neweden-data-tests
     lava_vents_test.cpp
     liquid_flow_test.cpp
     liquid_shape_test.cpp
+    misplaced_test.cpp
     model_test.cpp
     object_archive_test.cpp
     object_layout_test.cpp
@@ -37,6 +38,7 @@ add_executable(neweden-data-tests
 target_compile_options(neweden-data-tests PRIVATE -Wall -Wextra)
 target_compile_definitions(neweden-data-tests PRIVATE
     TEST_FOLDER="${CMAKE_CURRENT_BINARY_DIR}/files"
+    CHANGES_FOLDER="${CMAKE_SOURCE_DIR}/game/changes"
 )
 target_link_libraries(neweden-data-tests PRIVATE
     neweden-data

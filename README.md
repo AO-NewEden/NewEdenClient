@@ -102,6 +102,14 @@ takes longer, because its textures are converted for the graphics card. They are
 `~/.cache/NewEdenClient` on Linux and `%LOCALAPPDATA%\NewEdenClient` on Windows. That folder can be
 deleted at any time.
 
+Where the original puts an object in the wrong place, `game/changes/<playfield>.txt` takes it away. Each
+line names a model and its position; no code needs to change:
+
+```
+# The basic shop has the advanced one's sign too.
+remove 297725 at 291.2 37.3 327.5
+```
+
 `neweden-textures` converts all of the game's ground and object textures at once, for the installer.
 The result takes about 1.5 GB. It can be stopped with Ctrl+C, and carries on when started again. Later
 runs only convert what is new, changed or damaged:

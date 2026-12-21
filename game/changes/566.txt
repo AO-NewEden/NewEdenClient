@@ -1,0 +1,7 @@
+# Newland City
+
+# Both of its shops have both signs. General Store (41264) is the basic one, and Fair Trade (297725)
+# the advanced one.
+remove 297725 at 291.2 37.3 327.5
+remove 41264 at 297.5 32.8 319.9
+remove 41264 at 297.0 32.8 324.4
