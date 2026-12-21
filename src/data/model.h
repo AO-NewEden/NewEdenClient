@@ -41,6 +41,7 @@ struct Model
         bool twoSided = false;
         bool hidesWhatIsBehind = true; // it writes depth
         bool alphaIsLight = false; // the texture's alpha says where it glows, not what is solid
+        bool rustyPipe = false; // drawn as our own rusted steel. Not in the file, see separatePipes().
     };
 
     // Triangles with the same material.

@@ -20,6 +20,7 @@ add_executable(neweden-data-tests
     object_archive_test.cpp
     object_layout_test.cpp
     original_texture_test.cpp
+    pipe_test.cpp
     placed_objects_test.cpp
     playfield_ground_test.cpp
     playfield_water_test.cpp

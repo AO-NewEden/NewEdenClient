@@ -36,6 +36,8 @@ add_library(neweden-data STATIC
     object_layout.h
     original_texture.cpp
     original_texture.h
+    pipe.cpp
+    pipe.h
     placed_objects.cpp
     placed_objects.h
     playfield_ground.cpp

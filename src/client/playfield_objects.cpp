@@ -4,6 +4,7 @@
 #include "lamp.h"
 #include "object_layout.h"
 #include "original_texture.h"
+#include "pipe.h"
 #include "playfield_ground.h"
 #include "resource_database.h"
 
@@ -208,6 +209,8 @@ godot::Ref<godot::ArrayMesh> createMesh(std::uint32_t id, const Model &model,
         godot::Ref<godot::Material> material;
         if (showsLava(key.second) && original.blend == Model::Blend::None)
             material = createLavaMaterial(texture);
+        if (original.rustyPipe)
+            material = godot::ResourceLoader::get_singleton()->load("res://rusty_pipe.tres");
         if (material.is_null()) {
             const bool isCover = isLampCover(key.second);
             const auto standard = createMaterial(original, texture, beforeWater, isCover);
@@ -264,6 +267,7 @@ ObjectsToDraw readObjectModels(const ResourceDatabase &database,
                 unreadable.insert(object.model);
                 continue;
             }
+            separatePipes(object.model, *model);
             const auto addTextures = [&textures](const Model &added) {
                 for (const Model::Material &material : added.materials) {
                     if (!material.textures.empty())
