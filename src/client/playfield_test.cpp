@@ -228,7 +228,7 @@ godot::String PlayfieldTest::finish()
         || !liquids->load(m_water, m_ground, biome, sea->map(), error)
         || !terrain->load(std::move(m_ground), *textures, error))
         return godot::vformat("Can't draw playfield %d: %s", m_playfield, text(error));
-    objects->load(m_objects, m_objectTextures->textures());
+    objects->load(m_objects, m_objectTextures->textures(), m_night != nullptr);
 
     if (auto *flying = godot::Object::cast_to<FlyCamera>(camera))
         flying->setPlayfield(m_playfield, m_night != nullptr);

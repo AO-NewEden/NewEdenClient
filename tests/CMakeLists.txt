@@ -10,6 +10,7 @@ add_executable(neweden-data-tests
     dds_file_test.cpp
     fall_stream_test.cpp
     image_file_test.cpp
+    lamp_test.cpp
     lava_flow_test.cpp
     lava_vents_test.cpp
     liquid_shape_test.cpp

@@ -1,19 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "playfield_objects.h"
 
+#include "lamp.h"
 #include "object_layout.h"
+#include "original_texture.h"
 #include "playfield_ground.h"
 #include "resource_database.h"
 
 #include <godot_cpp/classes/array_mesh.hpp>
 #include <godot_cpp/classes/multi_mesh.hpp>
 #include <godot_cpp/classes/multi_mesh_instance3d.hpp>
+#include <godot_cpp/classes/omni_light3d.hpp>
 #include <godot_cpp/classes/resource_loader.hpp>
 #include <godot_cpp/classes/shader_material.hpp>
 #include <godot_cpp/classes/standard_material3d.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <set>
 #include <string>
 #include <tuple>
@@ -32,6 +36,14 @@ constexpr float FarLevel = 300; // metres; nothing nearer than this is drawn in 
 constexpr float LargestSimple = 15;
 constexpr float Margin = 10; // metres, so that nothing flickers at the limit
 constexpr std::int64_t MostSurfaces = 256; // in one Godot mesh
+
+// Lamps at night. A cover's light grows with its side: the root of its area.
+constexpr float CoverGlow = 2.5f; // times its picture
+constexpr float LampEnergy = 7; // for each metre of the side
+constexpr float LeastLampRange = 16; // metres
+constexpr float LampRange = 8; // metres more for each metre of the side
+constexpr float LampLimit = 250; // metres; farther lamps only show their covers
+constexpr float LampShadowLimit = 80; // metres
 
 // How far away a model of this size still shows, in metres.
 float visibleUpTo(float radius)
@@ -54,7 +66,8 @@ godot::Color color(const std::array<float, 3> &rgb, float alpha = 1)
 
 godot::Ref<godot::StandardMaterial3D> createMaterial(const Model::Material &original,
                                                      const godot::Ref<godot::Texture2D> &texture,
-                                                     PlacedObject::BeforeWater beforeWater)
+                                                     PlacedObject::BeforeWater beforeWater,
+                                                     bool isLit)
 {
     using BeforeWater = PlacedObject::BeforeWater;
     using Material = godot::BaseMaterial3D;
@@ -66,8 +79,15 @@ godot::Ref<godot::StandardMaterial3D> createMaterial(const Model::Material &orig
         material->set_texture(Material::TEXTURE_ALBEDO, texture);
         material->set_texture_filter(Material::TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC);
     }
-    // The emissive colour isn't drawn, as in MAO: whole lamp posts carry a full white one, though
-    // only their covers should look lit.
+    // Other emissive colours aren't drawn, as in MAO: whole lamp posts carry a full white one,
+    // though only their covers should look lit.
+    if (isLit && texture.is_valid()) {
+        material->set_feature(Material::FEATURE_EMISSION, true);
+        material->set_emission(color(original.emissive));
+        material->set_emission_operator(Material::EMISSION_OP_MULTIPLY);
+        material->set_texture(Material::TEXTURE_EMISSION, texture);
+        material->set_emission_energy_multiplier(CoverGlow);
+    }
 
     // When the alpha says where it glows, it isn't about what's solid. Its glow isn't drawn yet.
     const bool usesAlpha = !original.alphaIsLight;
@@ -86,7 +106,7 @@ godot::Ref<godot::StandardMaterial3D> createMaterial(const Model::Material &orig
             if (beforeWater == BeforeWater::Also) {
                 // Only the most solid parts, with the soft leaves over them.
                 material->set_alpha_scissor_threshold(0.8f);
-                material->set_next_pass(createMaterial(original, texture, BeforeWater::No));
+                material->set_next_pass(createMaterial(original, texture, BeforeWater::No, isLit));
             }
         } else {
             material->set_transparency(Material::TRANSPARENCY_ALPHA);
@@ -145,7 +165,7 @@ void append(Surface &surface, const Model::Part &part)
 godot::Ref<godot::ArrayMesh> createMesh(std::uint32_t id, const Model &model,
                                         const std::vector<PlacedObject::TextureSwap> &swaps,
                                         const TextureMap &textures,
-                                        PlacedObject::BeforeWater beforeWater)
+                                        PlacedObject::BeforeWater beforeWater, bool isNight)
 {
     // Parts with the same material and texture become one surface.
     std::map<std::pair<std::size_t, std::uint32_t>, Surface> surfaces;
@@ -187,7 +207,8 @@ godot::Ref<godot::ArrayMesh> createMesh(std::uint32_t id, const Model &model,
         if (showsLava(key.second) && original.blend == Model::Blend::None)
             material = createLavaMaterial(texture);
         if (material.is_null())
-            material = createMaterial(original, texture, beforeWater);
+            material = createMaterial(original, texture, beforeWater,
+                                      isNight && isLampCover(key.second));
         mesh->surface_set_material(mesh->get_surface_count() - 1, material);
     }
     return mesh;
@@ -202,6 +223,17 @@ godot::Transform3D transformOf(const PlacedObject &object, const godot::Vector3 
     basis.set_column(1, toGodot(placement.axes[1]));
     basis.set_column(2, -toGodot(placement.axes[2]));
     return {basis, toGodot(placement.origin) - squareOrigin};
+}
+
+std::array<float, 3> readLampColour(const ResourceDatabase &database, std::uint32_t texture)
+{
+    std::string error;
+    const auto record = database.read(RecordType::ObjectTexture, texture, error);
+    const auto file = record ? findTextureImage(RecordType::ObjectTexture, *record, error)
+                             : std::nullopt;
+    const auto image = file ? readTextureImage(RecordType::ObjectTexture, *file, error)
+                            : std::nullopt;
+    return lampColour(image.value_or(TextureImage())); // loading it to draw warns of errors
 }
 
 } // namespace
@@ -247,6 +279,10 @@ ObjectsToDraw readObjectModels(const ResourceDatabase &database,
         result.objects.push_back(std::move(object));
     }
     result.textures.assign(textures.begin(), textures.end());
+    for (const std::uint32_t texture : textures) {
+        if (isLampCover(texture))
+            result.lampColours[texture] = readLampColour(database, texture);
+    }
     return result;
 }
 
@@ -254,8 +290,39 @@ void PlayfieldObjects::_bind_methods()
 {
 }
 
-void PlayfieldObjects::load(const ObjectsToDraw &objects, const TextureMap &textures)
+void PlayfieldObjects::addLampLights(const ObjectsToDraw &objects)
 {
+    std::map<std::uint32_t, std::vector<LampLight>> lamps;
+    for (const auto &[id, model] : objects.models)
+        lamps[id] = lampLightsOf(model);
+    for (const PlacedObject &object : objects.objects) {
+        const std::vector<LampLight> &lights = lamps.at(object.model);
+        if (lights.empty())
+            continue;
+        const Placement placement = placementOf(object);
+        for (const LampLight &lamp : lights) {
+            const float side = std::sqrt(lamp.area) * object.scale;
+            auto *light = memnew(godot::OmniLight3D);
+            light->set_position(toGodot(placement.apply(lamp.position)));
+            light->set_color(color(objects.lampColours.at(lamp.texture)));
+            light->set_param(godot::Light3D::PARAM_ENERGY, LampEnergy * side);
+            light->set_param(godot::Light3D::PARAM_RANGE, LeastLampRange + LampRange * side);
+            light->set_shadow(true);
+            light->set_enable_distance_fade(true);
+            light->set_distance_fade_begin(LampLimit);
+            light->set_distance_fade_length(LampLimit / 5);
+            light->set_distance_fade_shadow(LampShadowLimit);
+            add_child(light);
+        }
+    }
+}
+
+void PlayfieldObjects::load(const ObjectsToDraw &objects, const TextureMap &textures,
+                            bool isNight)
+{
+    if (isNight)
+        addLampLights(objects);
+
     using Swaps = std::vector<std::pair<std::uint32_t, std::uint32_t>>;
     using Key = std::tuple<std::uint32_t, Swaps, PlacedObject::BeforeWater>;
     struct Shape
@@ -277,7 +344,7 @@ void PlayfieldObjects::load(const ObjectsToDraw &objects, const TextureMap &text
         if (!added)
             return shape;
         shape.mesh = createMesh(group.model, objects.models.at(group.model), group.textures,
-                                textures, group.beforeWater);
+                                textures, group.beforeWater, isNight);
         shape.farMesh = shape.mesh;
         if (shape.mesh.is_null())
             return shape;
@@ -287,7 +354,7 @@ void PlayfieldObjects::load(const ObjectsToDraw &objects, const TextureMap &text
         if (simple != objects.simpleModels.end() && group.textures.empty()
             && shape.radius <= LargestSimple) {
             const auto mesh = createMesh(group.model, simple->second, {}, textures,
-                                         group.beforeWater);
+                                         group.beforeWater, isNight);
             if (mesh.is_valid())
                 shape.farMesh = mesh;
         }
