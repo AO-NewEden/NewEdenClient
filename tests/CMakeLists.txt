@@ -32,6 +32,7 @@ add_executable(neweden-data-tests
     sky_dome_test.cpp
     sky_motion_test.cpp
     snow_free_test.cpp
+    snowless_test.cpp
     texture_cache_test.cpp
     texture_compressor_test.cpp
     toxic_glow_test.cpp
@@ -42,6 +43,7 @@ target_compile_definitions(neweden-data-tests PRIVATE
     TEST_FOLDER="${CMAKE_CURRENT_BINARY_DIR}/files"
     CHANGES_FOLDER="${CMAKE_SOURCE_DIR}/game/changes"
     MODEL_CHANGES_FILE="${CMAKE_SOURCE_DIR}/game/model_changes.txt"
+    SNOWLESS_FILE="${CMAKE_SOURCE_DIR}/game/white_christmas.txt"
 )
 target_link_libraries(neweden-data-tests PRIVATE
     neweden-data

@@ -72,6 +72,10 @@ In Avalon (505), Mort (560), Perpetual Wastelands (570) and Three Craters West a
 one night in ten has an aurora in the north. `--aurora=ribbons` shows one every night; the others are
 `curtains`, `fan`, `violet` and `crimson`, and `cycle` shows one after the other.
 
+`--snow=1` turns on the white Christmas: snow lies on the ground of every outdoor playfield except
+those listed in `game/white_christmas.txt` (Inferno and Adonis). It lies right up to the edge of
+water, but never within 10 m of lava or acid, nor where the sea's waves run up the beach.
+
 | Control | Action |
 | --- | --- |
 | W, A, S, D | Fly |

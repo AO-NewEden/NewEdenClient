@@ -53,6 +53,7 @@ private:
     godot::String finish();
 
     void readObjects(const godot::String &gameFolder);
+    bool hasSnow(std::uint32_t playfield) const;
     void showProgress(const godot::String &what, std::size_t done, std::size_t count);
     void showEnd(const godot::String &error);
 
@@ -60,6 +61,7 @@ private:
     RubiKaSky *m_sky = nullptr;
     PlayfieldObjects *m_shownObjects = nullptr; // once it's loaded
     godot::PackedFloat64Array m_view;
+    bool m_whiteChristmas = false; // snow lies outdoors, except where white_christmas.txt says
     std::uint64_t m_startTime = 0;
     std::shared_ptr<const ResourceDatabase> m_database;
     std::optional<TextureCache> m_textureCache;

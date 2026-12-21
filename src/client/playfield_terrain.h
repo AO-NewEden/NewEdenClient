@@ -3,10 +3,11 @@
 
 #include "ground_tiles.h"
 #include "playfield_ground.h"
+#include "snow_free.h"
 
-#include <godot_cpp/classes/material.hpp>
 #include <godot_cpp/classes/mesh.hpp>
 #include <godot_cpp/classes/node3d.hpp>
+#include <godot_cpp/classes/shader_material.hpp>
 
 #include <cstdint>
 #include <string>
@@ -29,16 +30,20 @@ public:
     // The middle of the playfield, on the ground.
     godot::Vector3 middle() const;
 
+    // Covers the ground with snow, as much as the map allows. Call it after load().
+    void showSnow(const SnowFreeMap &snow);
+
 protected:
     static void _bind_methods();
 
 private:
     float heightAt(std::uint32_t column, std::uint32_t row) const;
     godot::Vector3 normalAt(std::uint32_t column, std::uint32_t row) const;
-    godot::Ref<godot::Material> createMaterial(const GroundTextures &textures) const;
+    godot::Ref<godot::ShaderMaterial> createMaterial(const GroundTextures &textures) const;
     godot::Ref<godot::Mesh> createChunk(std::uint32_t firstColumn, std::uint32_t firstRow) const;
 
     PlayfieldGround m_ground;
+    godot::Ref<godot::ShaderMaterial> m_material;
 };
 
 } // namespace neweden

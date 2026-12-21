@@ -103,16 +103,39 @@ TEST_CASE("Snow lies everywhere on dry ground")
     CHECK(std::ranges::all_of(map.snow, [](std::uint8_t snow) { return snow == 255; }));
 }
 
-TEST_CASE("No snow lies within Reach of any liquid, and full snow lies further out")
+TEST_CASE("No snow lies within Reach of lava or acid, and full snow lies further out")
 {
     const PlayfieldGround ground = makeBasin(40);
     const auto isLiquid = [&ground](float x, float z) {
         return groundHeightAt(ground, x, z) < Level;
     };
-    for (const std::uint32_t type : {StillLiquid::Plain, StillLiquid::Lava, StillLiquid::Swamp,
-                                     StillLiquid::Toxic, StillLiquid::Brown}) {
+    for (const std::uint32_t type : {StillLiquid::Lava, StillLiquid::Toxic}) {
         CAPTURE(type);
         checkAround(findSnowFree(ground, cover(type), SeaMap()), isLiquid);
+    }
+}
+
+TEST_CASE("Snow lies right up to the edge of other liquids, but not on them")
+{
+    const PlayfieldGround ground = makeBasin(40);
+    const auto isLiquid = [&ground](float x, float z) {
+        return groundHeightAt(ground, x, z) < Level;
+    };
+    const auto isDry = [&isLiquid](float x, float z) { return !isLiquid(x, z); };
+    // Blending between points, and finding the edge on a fine grid.
+    constexpr float Close = 2 * SnowFreeMap::CellSize + 0.5f;
+    for (const std::uint32_t type : {StillLiquid::Plain, StillLiquid::Swamp, StillLiquid::Brown,
+                                     StillLiquid::BlueGreen}) {
+        CAPTURE(type);
+        const SnowFreeMap map = findSnowFree(ground, cover(type), SeaMap());
+        forEachPlace(isLiquid, [&map](float x, float z, float distance) {
+            if (distance >= Close)
+                CHECK(map.snowAt(x, z) == 1);
+        });
+        forEachPlace(isDry, [&map](float x, float z, float distance) {
+            if (distance >= Close)
+                CHECK(map.snowAt(x, z) == 0);
+        });
     }
 }
 

@@ -30,6 +30,7 @@ bool PlayfieldTerrain::load(PlayfieldGround ground, const GroundTextures &textur
     m_ground = std::move(ground);
 
     const auto material = createMaterial(textures);
+    m_material = material;
     if (material.is_null()) {
         error = "the ground shader is missing";
         return false;
@@ -82,7 +83,24 @@ godot::Vector3 PlayfieldTerrain::normalAt(std::uint32_t column, std::uint32_t ro
     return godot::Vector3(-slopeEast, 1, slopeNorth).normalized();
 }
 
-godot::Ref<godot::Material> PlayfieldTerrain::createMaterial(
+void PlayfieldTerrain::showSnow(const SnowFreeMap &snow)
+{
+    if (m_material.is_null() || snow.snow.empty())
+        return;
+    godot::PackedByteArray bytes;
+    bytes.resize(std::int64_t(snow.snow.size()));
+    std::ranges::copy(snow.snow, bytes.ptrw());
+    const auto image = godot::Image::create_from_data(std::int32_t(snow.width),
+                                                      std::int32_t(snow.height), false,
+                                                      godot::Image::FORMAT_R8, bytes);
+    m_material->set_shader_parameter("snow_cover", godot::ImageTexture::create_from_image(image));
+    m_material->set_shader_parameter("snow_cell", SnowFreeMap::CellSize);
+    m_material->set_shader_parameter("has_snow", true);
+    m_material->set_shader_parameter(
+            "lava_noise", godot::ResourceLoader::get_singleton()->load("res://wave_noise.tres"));
+}
+
+godot::Ref<godot::ShaderMaterial> PlayfieldTerrain::createMaterial(
         const GroundTextures &textures) const
 {
     const godot::Ref<godot::Shader> shader =

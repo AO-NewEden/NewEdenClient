@@ -9,6 +9,8 @@
 #include "resource_database.h"
 #include "sea_map.h"
 #include "sea_surface.h"
+#include "snow_free.h"
+#include "snowless.h"
 #include "texture_cache.h"
 
 #include <godot_cpp/classes/camera3d.hpp>
@@ -20,6 +22,7 @@
 #include <godot_cpp/classes/world_environment.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 
+#include <algorithm>
 #include <array>
 #include <filesystem>
 #include <fstream>
@@ -111,6 +114,24 @@ void PlayfieldTest::showProgress(const godot::String &what, std::size_t done, st
     }
 }
 
+// Whether snow lies on the playfield. Without the list of playfields that have none, it lies
+// nowhere, with a warning.
+bool PlayfieldTest::hasSnow(std::uint32_t playfield) const
+{
+    if (!m_whiteChristmas)
+        return false;
+    const godot::String path = "res://white_christmas.txt";
+    const godot::CharString lines = godot::FileAccess::get_file_as_string(path).utf8();
+    std::string error;
+    const auto snowless = readSnowless(lines.get_data(), error);
+    if (!snowless) {
+        godot::UtilityFunctions::push_warning(
+                godot::vformat("%s isn't used, so no snow lies: %s", path, text(error)));
+        return false;
+    }
+    return std::ranges::find(*snowless, playfield) == snowless->end();
+}
+
 // Objects are left out, with a warning, if their file can't be read.
 void PlayfieldTest::readObjects(const godot::String &gameFolder)
 {
@@ -194,6 +215,8 @@ godot::String PlayfieldTest::start()
             m_sky->setAurora(*auroraKindNamed(value));
         } else if (argument == godot::String("--aurora=cycle")) {
             m_sky->cycleAurorae();
+        } else if (argument == godot::String("--snow=1") || argument == godot::String("--snow=0")) {
+            m_whiteChristmas = value == godot::String("1");
         } else {
             return godot::vformat("Unknown option: %s", argument);
         }
@@ -255,10 +278,13 @@ godot::String PlayfieldTest::finish()
         statics.push_back({&m_objects.models.at(object.model), placementOf(object)});
     const SeaMap seaMap = isInland(id) ? SeaMap() : findSea(m_ground, m_water, statics);
     markObjectsAtWater(m_objects.objects, m_objects.models, m_water, biome, seaMap);
+    const SnowFreeMap snow = hasSnow(id) ? findSnowFree(m_ground, m_water, seaMap)
+                                         : SnowFreeMap();
     if (!textures || !sea->load(seaMap, cellSize, error)
         || !liquids->load(m_water, m_ground, id, seaMap, sea->map(), error)
         || !terrain->load(std::move(m_ground), *textures, error))
         return godot::vformat("Can't draw playfield %d: %s", m_playfield, text(error));
+    terrain->showSnow(snow);
     objects->load(m_objects, m_objectTextures->textures());
     m_shownObjects = objects;
     if (!m_sky->showIn(*world, id))

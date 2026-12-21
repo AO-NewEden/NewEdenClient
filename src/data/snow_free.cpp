@@ -106,8 +106,10 @@ SnowFreeMap findSnowFree(const PlayfieldGround &ground, std::span<const WaterTri
     // Points close enough to a liquid's edge to stand for it, so that no edge between them is
     // missed.
     const float half = std::numbers::sqrt2_v<float> / 2 * SnowFreeMap::CellSize;
-    std::vector<float> distances(std::size_t(map.width) * map.height, Far);
-    const auto mark = [&](float west, float east, float south, float north, auto &&isLiquid) {
+    std::vector<float> distances(std::size_t(map.width) * map.height, Far); // from lava and acid
+    std::vector<float> wet(distances.size(), Far); // 0 under the other liquids
+    const auto mark = [&](std::vector<float> &marked, float west, float east, float south,
+                          float north, auto &&isLiquid) {
         const auto first = [](float place) {
             return std::uint32_t(std::max(0.0f, std::ceil(place / SnowFreeMap::CellSize)));
         };
@@ -119,7 +121,7 @@ SnowFreeMap findSnowFree(const PlayfieldGround &ground, std::span<const WaterTri
             return;
         for (std::uint32_t row = first(south); row <= last(north, map.height); ++row) {
             for (std::uint32_t column = first(west); column <= last(east, map.width); ++column) {
-                float &distance = distances[std::size_t(row) * map.width + column];
+                float &distance = marked[std::size_t(row) * map.width + column];
                 if (distance > 0
                     && isLiquid(float(column) * SnowFreeMap::CellSize,
                                 float(row) * SnowFreeMap::CellSize))
@@ -129,13 +131,17 @@ SnowFreeMap findSnowFree(const PlayfieldGround &ground, std::span<const WaterTri
     };
 
     for (const WaterTriangle &triangle : water) {
-        if ((triangle.type & ~1u) == ExitMarker)
+        const std::uint32_t still = triangle.type & ~1u;
+        if (still == ExitMarker)
             continue;
+        // Snow keeps its distance from lava and acid, but lies right up to the other liquids.
+        const bool keepsAway = still == StillLiquid::Lava || still == StillLiquid::Toxic;
+        const float edge = keepsAway ? half : 0;
         const auto &[a, b, c] = triangle.corners;
-        mark(std::min({a[0], b[0], c[0]}) - half, std::max({a[0], b[0], c[0]}) + half,
-             std::min({a[2], b[2], c[2]}) - half, std::max({a[2], b[2], c[2]}) + half,
-             [&](float x, float z) {
-                 return distanceTo(triangle, x, z) <= half
+        mark(keepsAway ? distances : wet, std::min({a[0], b[0], c[0]}) - edge,
+             std::max({a[0], b[0], c[0]}) + edge, std::min({a[2], b[2], c[2]}) - edge,
+             std::max({a[2], b[2], c[2]}) + edge, [&](float x, float z) {
+                 return distanceTo(triangle, x, z) <= edge
                          && surfaceHeight(triangle, x, z) > groundHeightAt(ground, x, z);
              });
     }
@@ -147,7 +153,7 @@ SnowFreeMap findSnowFree(const PlayfieldGround &ground, std::span<const WaterTri
                 continue;
             const float west = float(column) * ground.cellSize;
             const float south = float(row) * ground.cellSize;
-            mark(west - half, west + ground.cellSize + half, south - half,
+            mark(distances, west - half, west + ground.cellSize + half, south - half,
                  south + ground.cellSize + half, [](float, float) { return true; });
         }
     }
@@ -192,7 +198,8 @@ SnowFreeMap findSnowFree(const PlayfieldGround &ground, std::span<const WaterTri
             const float share = std::clamp(
                     (distance - SnowFreeMap::Reach - SnowFreeMap::Margin) / SnowFreeMap::Fade,
                     0.0f, 1.0f);
-            map.snow[i] = runsUp(x, z) ? 0 : std::uint8_t(std::lround(share * 255));
+            map.snow[i] = wet[i] == 0 || runsUp(x, z) ? 0
+                                                        : std::uint8_t(std::lround(share * 255));
         }
     }
     return map;

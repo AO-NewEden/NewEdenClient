@@ -1,0 +1,14 @@
+# Playfields where no snow lies when the white Christmas is on (Joe decided). Everywhere else
+# outdoors it snows.
+
+no-snow 4605  # Inferno
+no-snow 4692  # Garden of Redeemed Inferno
+no-snow 4693  # Garden of Redeemed Inferno2
+no-snow 4694  # Garden of Unredeemed Inferno
+no-snow 4695  # Garden_of_unredeemed Inferno2
+no-snow 4872  # Adonis City
+no-snow 4873  # Adonis Abyss
+no-snow 4684  # Garden of Redeemed Adonis
+no-snow 4685  # Garden of Redeemed Adonis2
+no-snow 4686  # Garden_of_unredeemed Adonis
+no-snow 4687  # Garden_of_unredeemed Adonis2

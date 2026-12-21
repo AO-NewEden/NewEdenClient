@@ -11,6 +11,10 @@ uniform sampler2D cells : filter_nearest, repeat_disable;
 uniform sampler2DArray tile_images[4] : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
 // How much of each cell is lava. Without any, all of it is black.
 uniform sampler2D lava_shares : filter_linear, repeat_disable, hint_default_black;
+// With white Christmas: how much snow each place can have, a texel for each snow_cell metres.
+uniform bool has_snow = false;
+uniform sampler2D snow_cover : filter_linear, repeat_disable, hint_default_black;
+uniform float snow_cell = 1.0;
 
 varying vec3 world;
 
@@ -79,6 +83,23 @@ void fragment()
 
 	vec2 still = world.xz;
 	float pixel = max(length(dFdx(still)), length(dFdy(still)));
+
+	if (has_snow) {
+		// The map counts z towards the north, as the game does; a point stands for each texel.
+		vec2 game = vec2(world.x, -world.z) / snow_cell;
+		float cover = texture(snow_cover, (game + 0.5) / vec2(textureSize(snow_cover, 0))).r;
+		// It slides off slopes steeper than about 50 degrees.
+		float up = (INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).y;
+		float lying = smoothstep(0.6, 0.78, up);
+		// A ragged edge, but none where the map allows no snow at all.
+		float ragged = noise(still / 6.0) * 0.5 + noise(still / 1.7) * 0.2 - 0.35;
+		float snow = smoothstep(0.25, 0.7, cover * lying + ragged) * step(0.004, cover);
+		vec3 white = vec3(0.8, 0.83, 0.88) * (0.94 + 0.08 * noise(still / 0.9));
+		ALBEDO = mix(ALBEDO, white, snow);
+		ROUGHNESS = mix(ROUGHNESS, 0.8, snow);
+		SPECULAR = mix(SPECULAR, 0.4, snow);
+	}
+
 	float share = texture(lava_shares, UV / vec2(textureSize(cells, 0))).r;
 	if (share > 0.0) {
 		float ragged = noise(still / 37.0) * 0.6 + noise(still / 9.0) * 0.4 - 0.5;
