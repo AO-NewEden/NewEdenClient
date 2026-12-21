@@ -112,7 +112,8 @@ remove 297725 at 291.2 37.3 327.5
 
 `game/model_changes.txt` changes how parts of models are drawn, wherever they stand. A part listed as
 `separate` gets a mesh of its own, so that its see-through pixels are sorted apart from the rest of its
-model; `one-sided` also draws it from the front of its triangles only:
+model; `one-sided` also draws it from the front of its triangles only. `glow texture <texture>` makes
+a texture light up at night with the lamps, wherever it is used:
 
 ```
 # The Bronto Burger sign's neon logo hangs in front of its boards.

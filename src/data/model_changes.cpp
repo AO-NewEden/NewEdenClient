@@ -6,9 +6,9 @@
 
 namespace neweden {
 
-std::optional<std::vector<PartChange>> readModelChanges(std::string_view text, std::string &error)
+std::optional<ModelChanges> readModelChanges(std::string_view text, std::string &error)
 {
-    std::vector<PartChange> result;
+    ModelChanges result;
     std::istringstream lines{std::string(text)};
     std::string line;
     for (int number = 1; std::getline(lines, line); ++number) {
@@ -17,18 +17,28 @@ std::optional<std::vector<PartChange>> readModelChanges(std::string_view text, s
         std::string action;
         if (!(words >> action) || action.front() == '#')
             continue;
+        std::string word;
+        std::string more;
+        if (action == "glow") {
+            std::uint32_t texture = 0;
+            if (!(words >> word >> texture) || word != "texture" || words >> more) {
+                error = "line " + std::to_string(number) + " isn't \"glow texture <texture>\"";
+                return std::nullopt;
+            }
+            result.glowingTextures.push_back(texture);
+            continue;
+        }
         PartChange change;
         change.kind = action == "one-sided" ? PartChange::Kind::OneSided
                                             : PartChange::Kind::Separate;
-        std::string word;
-        std::string more;
         if ((action != "separate" && action != "one-sided")
             || !(words >> change.model >> word >> change.part) || word != "part" || words >> more) {
             error = "line " + std::to_string(number)
-                    + " isn't \"separate <model> part <part>\" or \"one-sided <model> part <part>\"";
+                    + " isn't \"separate <model> part <part>\", \"one-sided <model> part <part>\""
+                      " or \"glow texture <texture>\"";
             return std::nullopt;
         }
-        result.push_back(change);
+        result.parts.push_back(change);
     }
     return result;
 }

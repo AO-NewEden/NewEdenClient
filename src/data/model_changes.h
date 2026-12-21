@@ -31,10 +31,17 @@ struct PartChange
     std::size_t part = 0; // counted from 0, in the order of the model's record
 };
 
-// Reads lines of "separate <model> part <part>" and "one-sided <model> part <part>". Lines starting
-// with # and empty ones are left out. Returns nothing, and says which line in error, if one can't
-// be read.
-std::optional<std::vector<PartChange>> readModelChanges(std::string_view text, std::string &error);
+struct ModelChanges
+{
+    std::vector<PartChange> parts;
+    // ObjectTextures that light up at night, wherever they are used, like the covers of lamps.
+    std::vector<std::uint32_t> glowingTextures;
+};
+
+// Reads lines of "separate <model> part <part>", "one-sided <model> part <part>" and
+// "glow texture <texture>". Lines starting with # and empty ones are left out. Returns nothing, and
+// says which line in error, if one can't be read.
+std::optional<ModelChanges> readModelChanges(std::string_view text, std::string &error);
 
 // Applies the changes to the parts of the model with this id. Parts it doesn't have are left out.
 void applyModelChanges(std::span<const PartChange> changes, std::uint32_t id, Model &model);

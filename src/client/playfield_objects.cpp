@@ -40,6 +40,7 @@ constexpr std::int64_t MostSurfaces = 256; // in one Godot mesh
 
 // Lamps at night. A cover's light grows with its side: the root of its area.
 constexpr float CoverGlow = 2.5f; // times its picture
+constexpr float TextureGlow = 1.25f; // times its picture, for glowing textures: half (Joe)
 constexpr float LampEnergy = 7; // for each metre of the side
 constexpr float LeastLampRange = 16; // metres
 constexpr float LampRange = 8; // metres more for each metre of the side
@@ -163,11 +164,12 @@ void append(Surface &surface, const Model::Part &part)
         surface.corners.push_back(first + corner);
 }
 
-// Null if the model has nothing to draw. Adds the materials of lamps' covers to lampCovers. With
-// onlyPart, just that part; otherwise all but the separate ones.
+// Null if the model has nothing to draw. Adds the materials of lamps' covers, and of the glowing
+// textures, to lampCovers. With onlyPart, just that part; otherwise all but the separate ones.
 godot::Ref<godot::ArrayMesh> createMesh(std::uint32_t id, const Model &model,
                                         const std::vector<PlacedObject::TextureSwap> &swaps,
                                         const TextureMap &textures,
+                                        const std::set<std::uint32_t> &glowing,
                                         PlacedObject::BeforeWater beforeWater,
                                         std::vector<godot::Ref<godot::StandardMaterial3D>> &lampCovers,
                                         std::optional<std::size_t> onlyPart = std::nullopt)
@@ -216,8 +218,11 @@ godot::Ref<godot::ArrayMesh> createMesh(std::uint32_t id, const Model &model,
         if (original.rustyPipe)
             material = godot::ResourceLoader::get_singleton()->load("res://rusty_pipe.tres");
         if (material.is_null()) {
-            const bool isCover = isLampCover(key.second);
+            const bool isGlowing = glowing.contains(key.second) && !isLampCover(key.second);
+            const bool isCover = isLampCover(key.second) || isGlowing;
             const auto standard = createMaterial(original, texture, beforeWater, isCover);
+            if (isGlowing) // setLamps() lights it as strongly as a cover
+                standard->set_emission(standard->get_emission() * (TextureGlow / CoverGlow));
             if (onlyPart && model.parts[*onlyPart].isOneSided) {
                 // Every pass: two-sided parts near water get a second one.
                 for (godot::Ref<godot::BaseMaterial3D> pass = standard; pass.is_valid();
@@ -258,9 +263,10 @@ std::array<float, 3> readLampColour(const ResourceDatabase &database, std::uint3
 } // namespace
 
 ObjectsToDraw readObjectModels(const ResourceDatabase &database, std::vector<PlacedObject> objects,
-                               std::span<const PartChange> changes)
+                               const ModelChanges &changes)
 {
     ObjectsToDraw result;
+    result.glowingTextures.insert(changes.glowingTextures.begin(), changes.glowingTextures.end());
     std::set<std::uint32_t> unreadable;
     std::set<std::uint32_t> textures;
     for (PlacedObject &object : objects) {
@@ -277,7 +283,7 @@ ObjectsToDraw readObjectModels(const ResourceDatabase &database, std::vector<Pla
                 unreadable.insert(object.model);
                 continue;
             }
-            applyModelChanges(changes, object.model, *model);
+            applyModelChanges(changes.parts, object.model, *model);
             separatePipes(object.model, *model);
             const auto addTextures = [&textures](const Model &added) {
                 for (const Model::Material &material : added.materials) {
@@ -379,7 +385,8 @@ void PlayfieldObjects::load(const ObjectsToDraw &objects, const TextureMap &text
         if (!added)
             return shape;
         shape.mesh = createMesh(group.model, objects.models.at(group.model), group.textures,
-                                textures, group.beforeWater, m_lampCovers);
+                                textures, objects.glowingTextures, group.beforeWater,
+                                m_lampCovers);
         shape.farMesh = shape.mesh;
         if (shape.mesh.is_null())
             return shape;
@@ -388,7 +395,8 @@ void PlayfieldObjects::load(const ObjectsToDraw &objects, const TextureMap &text
             if (!model.parts[i].isSeparate)
                 continue;
             const auto mesh = createMesh(group.model, model, group.textures, textures,
-                                         group.beforeWater, m_lampCovers, i);
+                                         objects.glowingTextures, group.beforeWater, m_lampCovers,
+                                         i);
             if (mesh.is_valid())
                 shape.separateMeshes.push_back(mesh);
         }
@@ -399,7 +407,7 @@ void PlayfieldObjects::load(const ObjectsToDraw &objects, const TextureMap &text
         if (simple != objects.simpleModels.end() && group.textures.empty()
             && shape.radius <= LargestSimple) {
             const auto mesh = createMesh(group.model, simple->second, {}, textures,
-                                         group.beforeWater, m_lampCovers);
+                                         objects.glowingTextures, group.beforeWater, m_lampCovers);
             if (mesh.is_valid()) {
                 shape.farMesh = mesh;
                 shape.farSeparateMeshes.clear();

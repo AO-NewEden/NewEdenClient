@@ -138,13 +138,13 @@ void PlayfieldTest::readObjects(const godot::String &gameFolder)
     }
     const godot::String modelChanges = "res://model_changes.txt";
     const godot::CharString modelLines = godot::FileAccess::get_file_as_string(modelChanges).utf8();
-    auto partChanges = readModelChanges(modelLines.get_data(), error);
-    if (!partChanges) {
+    auto modelChangeList = readModelChanges(modelLines.get_data(), error);
+    if (!modelChangeList) {
         godot::UtilityFunctions::push_warning(
                 godot::vformat("%s isn't used: %s", modelChanges, text(error)));
-        partChanges.emplace();
+        modelChangeList.emplace();
     }
-    m_objects = readObjectModels(*m_database, std::move(objects->objects), *partChanges);
+    m_objects = readObjectModels(*m_database, std::move(objects->objects), *modelChangeList);
 }
 
 void PlayfieldTest::showEnd(const godot::String &error)
