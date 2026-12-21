@@ -2,6 +2,7 @@
 #pragma once
 
 #include "ground_tiles.h"
+#include "night_sky.h"
 #include "object_textures.h"
 #include "playfield_ground.h"
 #include "playfield_objects.h"
@@ -21,8 +22,8 @@ namespace neweden {
 //   --game=<the game's folder> --playfield=<id> --view=<x>,<height>,<z>,<turn>,<tilt>
 //   --textures=<a folder filled by neweden-textures> --night
 //
-// Without --textures, it looks for a folder "textures" next to the program. With --night, the moon
-// shines instead of the sun.
+// Without --textures, it looks for a folder "textures" next to the program. With --night, the moons
+// shine instead of the sun.
 //
 // The view is where the camera starts, in the game's coordinates. Turn is in degrees clockwise from
 // north, and tilt in degrees above the horizon.
@@ -30,7 +31,7 @@ namespace neweden {
 // Its scene has to contain a PlayfieldTerrain "Terrain", a LiquidSurface "Liquids", a SeaSurface
 // "Sea", a PlayfieldObjects "Objects", a Camera3D "Camera", a Label "Interface/Message", which shows
 // what is going on or what went wrong, and a ProgressBar "Interface/Progress". For the night it also
-// needs a WorldEnvironment "WorldEnvironment", and two lights, "Sun" and "Moon".
+// needs a WorldEnvironment "WorldEnvironment", a light "Sun" and a NightSky "Night".
 class PlayfieldTest : public godot::Node3D
 {
     GDCLASS(PlayfieldTest, godot::Node3D)
@@ -53,7 +54,7 @@ private:
     void showEnd(const godot::String &error);
 
     std::int64_t m_playfield = 0;
-    bool m_isNight = false;
+    NightSky *m_night = nullptr; // only with --night
     godot::PackedFloat64Array m_view;
     std::uint64_t m_startTime = 0;
     std::shared_ptr<const ResourceDatabase> m_database;

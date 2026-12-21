@@ -3,6 +3,7 @@
 
 #include "fly_camera.h"
 #include "liquid_surface.h"
+#include "night_sky.h"
 #include "playfield_objects.h"
 #include "playfield_terrain.h"
 #include "playfield_test.h"
@@ -20,6 +21,7 @@ void initialize_neweden(godot::ModuleInitializationLevel level)
     // Runtime classes do nothing while a scene is open in the editor.
     GDREGISTER_RUNTIME_CLASS(neweden::FlyCamera);
     GDREGISTER_RUNTIME_CLASS(neweden::LiquidSurface);
+    GDREGISTER_RUNTIME_CLASS(neweden::NightSky);
     GDREGISTER_RUNTIME_CLASS(neweden::PlayfieldObjects);
     GDREGISTER_RUNTIME_CLASS(neweden::PlayfieldTerrain);
     GDREGISTER_RUNTIME_CLASS(neweden::PlayfieldTest);

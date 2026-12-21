@@ -11,13 +11,11 @@
 #include "texture_cache.h"
 
 #include <godot_cpp/classes/camera3d.hpp>
-#include <godot_cpp/classes/environment.hpp>
 #include <godot_cpp/classes/label.hpp>
 #include <godot_cpp/classes/light3d.hpp>
 #include <godot_cpp/classes/os.hpp>
 #include <godot_cpp/classes/progress_bar.hpp>
 #include <godot_cpp/classes/rendering_server.hpp>
-#include <godot_cpp/classes/resource_loader.hpp>
 #include <godot_cpp/classes/time.hpp>
 #include <godot_cpp/classes/world_environment.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
@@ -76,7 +74,13 @@ void PlayfieldTest::_process(double)
         showProgress("object textures", m_objectTextures->done(), m_objectTextures->count());
         return;
     }
-    const godot::String error = finish();
+    if (m_night && !m_night->isFinished()) {
+        showProgress("the night sky", m_night->done(), m_night->count());
+        return;
+    }
+    godot::String error = finish();
+    if (error.is_empty() && m_night)
+        error = makeNight();
     m_tiles.reset();
     m_objectTextures.reset();
     m_objects = {};
@@ -126,19 +130,14 @@ void PlayfieldTest::showEnd(const godot::String &error)
     set_process(false);
 }
 
-// Puts the moon and a dark sky in the place of the sun and its sky.
+// Puts the moons and the stars in the place of the sun and its sky.
 godot::String PlayfieldTest::makeNight()
 {
     auto *world = get_node<godot::WorldEnvironment>("WorldEnvironment");
     auto *sun = get_node<godot::Light3D>("Sun");
-    auto *moon = get_node<godot::Light3D>("Moon");
-    const godot::Ref<godot::Environment> night =
-            godot::ResourceLoader::get_singleton()->load("res://night.tres");
-    if (!world || !sun || !moon || night.is_null())
+    if (!world || !sun || !m_night->replaceSky(*world))
         return "The test scene has no night";
-    world->set_environment(night);
     sun->hide();
-    moon->show();
     // For shaders that add light of their own.
     godot::RenderingServer::get_singleton()->global_shader_parameter_set("daylight", NightLight);
     return {};
@@ -161,15 +160,12 @@ godot::String PlayfieldTest::start()
         } else if (argument.begins_with("--view=") && value.split_floats(",").size() == 5) {
             m_view = value.split_floats(",");
         } else if (argument == godot::String("--night")) {
-            m_isNight = true;
+            m_night = get_node<NightSky>("Night");
+            if (!m_night)
+                return "The test scene has no night";
         } else {
             return godot::vformat("Unknown option: %s", argument);
         }
-    }
-    if (m_isNight) {
-        const godot::String problem = makeNight();
-        if (!problem.is_empty())
-            return problem;
     }
     if (folder.is_empty())
         return "Start the client with: -- --game=<the folder of your Anarchy Online installation>";
@@ -182,6 +178,8 @@ godot::String PlayfieldTest::start()
         return godot::vformat("Can't read the game's database: %s", text(error));
     if (m_playfield < 0 || m_playfield > UINT32_MAX)
         return godot::vformat("There is no playfield %d", m_playfield);
+    if (m_night)
+        m_night->prepare(*database);
 
     const auto id = std::uint32_t(m_playfield);
     const auto groundRecord = database->read(RecordType::Ground, id, error);
@@ -233,7 +231,7 @@ godot::String PlayfieldTest::finish()
     objects->load(m_objects, m_objectTextures->textures());
 
     if (auto *flying = godot::Object::cast_to<FlyCamera>(camera))
-        flying->setPlayfield(m_playfield, m_isNight);
+        flying->setPlayfield(m_playfield, m_night != nullptr);
     if (m_view.is_empty()) {
         camera->set_position(terrain->middle() + godot::Vector3(0, StartHeight, 0));
     } else {

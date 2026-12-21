@@ -8,6 +8,8 @@ add_library(neweden SHARED
     ground_tiles.h
     liquid_surface.cpp
     liquid_surface.h
+    night_sky.cpp
+    night_sky.h
     object_textures.cpp
     object_textures.h
     playfield_objects.cpp

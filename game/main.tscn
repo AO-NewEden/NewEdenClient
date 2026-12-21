@@ -28,12 +28,30 @@ rotation_degrees = Vector3(-40, 50, 0)
 shadow_enabled = true
 directional_shadow_max_distance = 600.0
 
-[node name="Moon" type="DirectionalLight3D" parent="."]
+[node name="Night" type="NightSky" parent="."]
 visible = false
-rotation_degrees = Vector3(-48, -130, 0)
-light_color = Color(0.68, 0.79, 1, 1)
-light_energy = 0.28
-light_angular_distance = 0.5
+
+[node name="Large" type="DirectionalLight3D" parent="Night"]
+rotation_degrees = Vector3(-26, -146, 0)
+light_color = Color(1, 0.96, 0.88, 1)
+light_energy = 0.19
+sky_mode = 1
+shadow_enabled = true
+directional_shadow_max_distance = 600.0
+
+[node name="Small" type="DirectionalLight3D" parent="Night"]
+rotation_degrees = Vector3(-20, 122, 0)
+light_color = Color(1, 0.35, 0.28, 1)
+light_energy = 0.07
+sky_mode = 1
+shadow_enabled = true
+directional_shadow_max_distance = 600.0
+
+[node name="Medium" type="DirectionalLight3D" parent="Night"]
+rotation_degrees = Vector3(-38, 146, 0)
+light_color = Color(0.28, 0.36, 1, 1)
+light_energy = 0.17
+sky_mode = 1
 shadow_enabled = true
 directional_shadow_max_distance = 600.0
 
