@@ -25,6 +25,8 @@ uniform vec3 lake_deepest[4] : source_color;
 uniform float lake_clear[4]; // metres that let about a third of the light through
 uniform float lake_ripples : hint_range(0.0, 1.0) = 0.3; // of the ripples on other liquids
 uniform float mirror_ripples : hint_range(0.0, 1.0) = 0.12;
+uniform float mirror_strength : hint_range(0.0, 1.0) = 0.5; // 0.5 is like real water
+uniform float mirror_wind : hint_range(0.0, 1.0) = 0.0; // how steep the small waves of a wind are
 
 // The mats of algae that float on ponds with scum, dark where they are thin.
 uniform sampler2D scum_noise : filter_linear_mipmap_anisotropic, repeat_enable;
@@ -130,6 +132,14 @@ void fragment()
 	vec2 tilt = ripple_tilt(world.xz, eye_distance);
 	if (lake)
 		tilt *= mirrors ? mirror_ripples : lake_ripples;
+	if (mirrors && mirror_wind > 0.0) {
+		// Short waves with long crests, stronger where a gust touches the water.
+		vec2 waves = ripple(world.xz / vec2(9.0, 3.6) + TIME * vec2(0.01, 0.07))
+				+ ripple(world.xz / vec2(4.1, 1.9) + TIME * vec2(-0.02, 0.11)) * 0.7;
+		float gust = 0.7 + 0.6 * ripple(world.xz / 160.0 + TIME * 0.003).x;
+		tilt += waves * vec2(0.5, 1.0) * mirror_wind * max(gust, 0.2)
+				/ (1.0 + eye_distance / 90.0);
+	}
 	NORMAL = facing_normal(normalize(surface + vec3(tilt.x, 0.0, tilt.y)), VIEW, VIEW_MATRIX);
 
 	float thickness = max(thickness_at(SCREEN_UV, INV_PROJECTION_MATRIX, eye_distance), 0.0);
@@ -153,7 +163,7 @@ void fragment()
 	ROUGHNESS = 0.08;
 	SPECULAR = lake ? 0.12 : 0.25; // a lake's own colour shows more than the sky's
 	if (mirrors) {
-		SPECULAR = 0.5; // like real water
+		SPECULAR = mirror_strength;
 		RADIANCE = mirrored(VERTEX, reflect(-VIEW, NORMAL), PROJECTION_MATRIX,
 				INV_PROJECTION_MATRIX);
 		// A big lake keeps its own colour far away, where it would mirror little but the sky.

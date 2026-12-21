@@ -100,6 +100,9 @@ LakeLook lakeLook(Biome biome, Water water)
     if (biome == Biome::Swamp || water == Water::Swamp) // murky, from olive to almost black
         return {{0.27f, 0.27f, 0.13f}, {0.17f, 0.19f, 0.09f}, {0.10f, 0.12f, 0.06f},
                 {0.06f, 0.08f, 0.04f}, 0.35f};
+    if (biome == Biome::Mountain) // brown from the forest's soil, and almost black where it's deep
+        return {{0.20f, 0.185f, 0.125f}, {0.125f, 0.115f, 0.075f}, {0.085f, 0.08f, 0.05f},
+                {0.055f, 0.053f, 0.033f}, 0.5f};
     return {{0.20f, 0.36f, 0.24f}, {0.09f, 0.27f, 0.22f}, {0.04f, 0.18f, 0.18f},
             {0.02f, 0.11f, 0.13f}, 0.9f}; // a forest lake: dark green
 }
@@ -121,6 +124,11 @@ void setLakeLooks(godot::ShaderMaterial &material, Biome biome)
     material.set_shader_parameter("lake_deep", deep);
     material.set_shader_parameter("lake_deepest", deepest);
     material.set_shader_parameter("lake_clear", clear);
+    if (biome == Biome::Mountain) { // a light wind breaks up what it mirrors
+        material.set_shader_parameter("mirror_ripples", 0.16f);
+        material.set_shader_parameter("mirror_wind", 0.24f);
+        material.set_shader_parameter("mirror_strength", 0.9f);
+    }
 }
 
 godot::Ref<godot::Texture2D> createHeights(const PlayfieldGround &ground)

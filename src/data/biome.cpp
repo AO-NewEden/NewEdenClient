@@ -25,6 +25,8 @@ Biome biomeOf(std::uint32_t playfield)
     case 4005: // Burning Marshes
     case 4312: // Nascense Swamp
         return Biome::Swamp;
+    case 800: // Borealis
+        return Biome::Mountain;
     default:
         return Biome::Green;
     }
@@ -32,11 +34,14 @@ Biome biomeOf(std::uint32_t playfield)
 
 bool isInland(std::uint32_t playfield)
 {
-    return playfield == 566; // Newland City, by the lake in Newland
+    return playfield == 566 // Newland City, by the lake in Newland
+            || playfield == 800; // Borealis, above a mountain lake
 }
 
 bool mirrorsLand(Biome biome, std::uint32_t liquidType)
 {
+    if (biome == Biome::Mountain)
+        return liquidType == StillLiquid::Plain;
     return biome == Biome::Desert
             && (liquidType == StillLiquid::Plain || liquidType == StillLiquid::Swamp
                 || liquidType == StillLiquid::Brown || liquidType == StillLiquid::BlueGreen);
