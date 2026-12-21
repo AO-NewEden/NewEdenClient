@@ -2,8 +2,8 @@
 #include "liquid_surface.h"
 
 #include "lava_flow.h"
-#include "lava_surface.h"
 #include "lava_vents.h"
+#include "liquid_shape.h"
 
 #include <godot_cpp/classes/array_mesh.hpp>
 #include <godot_cpp/classes/image.hpp>
@@ -19,6 +19,7 @@
 #include <cstring>
 #include <optional>
 #include <random>
+#include <set>
 #include <vector>
 
 namespace neweden {
@@ -26,6 +27,7 @@ namespace neweden {
 namespace {
 
 constexpr float HighestBurst = 25; // metres, how far smoke gets from its vent
+constexpr float HighestSpray = 25; // metres, how far mist gets from a fall's foot
 
 // The original game's colours, except for lava. Alpha is how hard the liquid is to see through.
 // Falling liquids have the odd numbers, and look like the still one below them.
@@ -149,34 +151,74 @@ struct Surface
     godot::PackedColorArray colours; // only for liquid.gdshader
     godot::PackedVector2Array uvs;
     godot::PackedVector2Array kinds; // UV2
+    godot::PackedFloat32Array falls; // CUSTOM0, only for liquid.gdshader
 };
 
-// Lava's own surface: UV is the way the nearest fall runs, UV2.x how much it looks like it, and
-// UV2.y how much a fall churns it up.
-Surface createLava(std::span<const WaterTriangle> water)
+// Adds all of the liquid of a kind. Describe gets each corner, and adds what its shader wants to
+// know about it.
+template<typename Describe>
+void addLiquid(Surface &surface, std::span<const WaterTriangle> water, std::uint32_t still,
+               const PlayfieldGround *ground, const Describe &describe)
 {
-    const std::vector<LavaCorner> corners = buildLavaSurface(water);
-    const auto count = std::int64_t(corners.size());
-    Surface surface;
-    surface.positions.resize(count);
-    surface.normals.resize(count);
-    surface.uvs.resize(count);
-    surface.kinds.resize(count);
-    godot::Vector3 *position = surface.positions.ptrw(); // adding one by one takes long
-    godot::Vector3 *normal = surface.normals.ptrw();
-    godot::Vector2 *uv = surface.uvs.ptrw();
-    godot::Vector2 *kind = surface.kinds.ptrw();
+    const std::vector<LiquidCorner> corners = buildLiquidShape(water, still, ground);
+    const std::int64_t before = surface.positions.size();
+    surface.positions.resize(before + std::int64_t(corners.size()));
+    surface.normals.resize(surface.positions.size());
+    surface.uvs.resize(surface.positions.size());
+    surface.kinds.resize(surface.positions.size());
+    godot::Vector3 *position = surface.positions.ptrw() + before; // adding one by one takes long
+    godot::Vector3 *normal = surface.normals.ptrw() + before;
+    godot::Vector2 *uv = surface.uvs.ptrw() + before;
+    godot::Vector2 *kind = surface.kinds.ptrw() + before;
     for (std::size_t i = 0; i + 2 < corners.size(); i += 3) {
         // Its front faces up. Seen from above that is clockwise, in Godot's coordinates.
         const auto &a = corners[i].place, &b = corners[i + 1].place, &c = corners[i + 2].place;
         const float turn = (b[0] - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (b[2] - a[2]);
         for (const std::size_t k : {i, turn > 0 ? i + 2 : i + 1, turn > 0 ? i + 1 : i + 2}) {
-            const LavaCorner &corner = corners[k];
+            const LiquidCorner &corner = corners[k];
             *position++ = {corner.place[0], corner.place[1], -corner.place[2]};
             *normal++ = {corner.normal[0], corner.normal[1], -corner.normal[2]};
-            *uv++ = {corner.way[0], -corner.way[1]};
-            *kind++ = {corner.fall, corner.splash};
+            describe(corner, *uv++, *kind++);
         }
+    }
+}
+
+// Lava's own surface: UV is the way the nearest fall runs, UV2.x how much it looks like it, and
+// UV2.y how much a fall churns it up.
+Surface createLava(std::span<const WaterTriangle> water)
+{
+    Surface surface;
+    addLiquid(surface, water, StillLiquid::Lava, nullptr,
+              [](const LiquidCorner &corner, godot::Vector2 &uv, godot::Vector2 &kind) {
+                  uv = {corner.way[0], -corner.way[1]};
+                  kind = {corner.fall, corner.splash};
+              });
+    return surface;
+}
+
+// Everything else, as liquid.gdshader wants it.
+Surface createWater(std::span<const WaterTriangle> water, const PlayfieldGround &ground,
+                    Biome biome)
+{
+    std::set<std::uint32_t> kinds; // the types that lie still
+    for (const WaterTriangle &triangle : water)
+        kinds.insert(triangle.type & ~1u);
+    Surface surface;
+    for (const std::uint32_t type : kinds) {
+        const auto colour = liquidColour(type);
+        if (!colour || type == StillLiquid::Lava)
+            continue;
+        const godot::Vector2 look(float(waterKind(type, biome)), mirrorsLand(biome, type) ? 2 : 1);
+        addLiquid(surface, water, type, &ground,
+                  [&](const LiquidCorner &corner, godot::Vector2 &uv, godot::Vector2 &kind) {
+                      // Where it bends out of the sea's level, sea.gdshader can't draw it.
+                      uv = {type == StillLiquid::Plain && !corner.isMoved ? 1.f : 0.f, 0};
+                      kind = look;
+                      surface.colours.push_back(*colour);
+                      for (const float value : {corner.way[0], -corner.way[1], corner.fall,
+                                                corner.splash})
+                          surface.falls.push_back(value);
+                  });
     }
     return surface;
 }
@@ -209,7 +251,13 @@ void addSurface(godot::ArrayMesh &mesh, const Surface &surface,
     arrays[godot::Mesh::ARRAY_TEX_UV2] = surface.kinds;
     if (!surface.colours.is_empty())
         arrays[godot::Mesh::ARRAY_COLOR] = surface.colours;
-    mesh.add_surface_from_arrays(godot::Mesh::PRIMITIVE_TRIANGLES, arrays);
+    std::uint64_t format = 0;
+    if (!surface.falls.is_empty()) {
+        arrays[godot::Mesh::ARRAY_CUSTOM0] = surface.falls;
+        format = std::uint64_t(godot::Mesh::ARRAY_CUSTOM_RGBA_FLOAT)
+                << godot::Mesh::ARRAY_FORMAT_CUSTOM0_SHIFT;
+    }
+    mesh.add_surface_from_arrays(godot::Mesh::PRIMITIVE_TRIANGLES, arrays, {}, {}, format);
     mesh.surface_set_material(mesh.get_surface_count() - 1, material);
 }
 
@@ -238,6 +286,57 @@ godot::Ref<godot::Texture2D> createFlowMap(const LavaFlow &flow)
     return godot::ImageTexture::create_from_image(godot::Image::create_from_data(
             std::int32_t(flow.width), std::int32_t(flow.height), false, godot::Image::FORMAT_RGF,
             texels.to_byte_array()));
+}
+
+// Small quads, each with a transform and four numbers for its shader. Null if there are none.
+godot::Ref<godot::MultiMesh> createQuads(const godot::PackedFloat32Array &instances)
+{
+    if (instances.is_empty())
+        return {};
+    godot::Ref<godot::QuadMesh> quad;
+    quad.instantiate();
+    godot::Ref<godot::MultiMesh> quads;
+    quads.instantiate();
+    quads->set_transform_format(godot::MultiMesh::TRANSFORM_3D);
+    quads->set_use_custom_data(true);
+    quads->set_mesh(quad);
+    quads->set_instance_count(std::int32_t(instances.size() / 16));
+    quads->set_buffer(instances);
+    return quads;
+}
+
+// The mist and the drops where falls run into a pool, more of both for higher falls.
+godot::Ref<godot::MultiMesh> createSpray(std::span<const WaterTriangle> water,
+                                         const PlayfieldGround &ground)
+{
+    std::minstd_rand random(1);
+    const auto next = [&random] { return float(random() - random.min()) / float(random.max()); };
+    godot::PackedFloat32Array instances;
+    for (const std::uint32_t still : {0u, 4u, 8u, 10u, 12u, 18u}) { // all that is water
+        for (const FallFoot &foot : findFallFeet(water, still, &ground)) {
+            const float length = std::hypot(foot.to[0] - foot.from[0], foot.to[2] - foot.from[2]);
+            const float force = std::clamp(foot.height / 25, 0.05f, 1.5f);
+            const auto add = [&](int kind, float step, float depth, float inset) {
+                const int count = std::max(int(length / step), 1);
+                for (int i = 0; i < count; ++i) {
+                    const float part = std::lerp(inset, 1 - inset, (float(i) + next()) / float(count));
+                    const float out = (next() - 0.35f) * depth;
+                    const float x = std::lerp(foot.from[0], foot.to[0], part) + foot.way[0] * out;
+                    const float z = std::lerp(foot.from[2], foot.to[2], part) + foot.way[1] * out;
+                    // Its x axis is the way the fall runs.
+                    for (const float value : {foot.way[0], 0.f, foot.way[1], x, //
+                                              0.f, 1.f, 0.f, foot.from[1], //
+                                              -foot.way[1], 0.f, foot.way[0], -z, //
+                                              float(kind), next(), force, foot.level})
+                        instances.push_back(value);
+                }
+            };
+            const float reach = std::min(force * 2, 1.0f); // near the foot of low ones
+            add(0, 0.7f, 6 * reach, 0.12f); // mist
+            add(1, 0.07f / std::max(force, 0.3f), 4 * reach, 0.05f); // drops
+        }
+    }
+    return createQuads(instances);
 }
 
 // Everything the vents can throw up, and what always splashes up where falls run into a pool.
@@ -270,7 +369,8 @@ godot::Ref<godot::MultiMesh> createBursts(const LavaVents &vents,
     constexpr float FootInset = 1.5f; // metres
     constexpr float FootDepth = 5; // metres, how wide the strip is that splashes
     constexpr float Always = -1; // instead of a chance
-    for (const auto &[from, to] : findLavaFallFeet(water)) {
+    for (const FallFoot &foot : findFallFeet(water, StillLiquid::Lava)) {
+        const auto &from = foot.from, &to = foot.to;
         const float length = std::hypot(to[0] - from[0], to[2] - from[2]);
         if (length <= 0)
             continue;
@@ -292,18 +392,7 @@ godot::Ref<godot::MultiMesh> createBursts(const LavaVents &vents,
             }
         }
     }
-    if (instances.is_empty())
-        return {};
-    godot::Ref<godot::QuadMesh> quad;
-    quad.instantiate();
-    godot::Ref<godot::MultiMesh> bursts;
-    bursts.instantiate();
-    bursts->set_transform_format(godot::MultiMesh::TRANSFORM_3D);
-    bursts->set_use_custom_data(true);
-    bursts->set_mesh(quad);
-    bursts->set_instance_count(std::int32_t(instances.size() / 16));
-    bursts->set_buffer(instances);
-    return bursts;
+    return createQuads(instances);
 }
 
 } // namespace
@@ -312,47 +401,42 @@ void LiquidSurface::_bind_methods()
 {
 }
 
-bool LiquidSurface::load(std::span<const WaterTriangle> water, const PlayfieldGround &ground,
+bool LiquidSurface::showQuads(godot::MultiMeshInstance3D *&node,
+                              const godot::Ref<godot::MultiMesh> &quads, const char *material,
+                              float reach, std::string &error)
+{
+    if (quads.is_null())
+        return true;
+    const godot::Ref<godot::Material> loaded =
+            godot::ResourceLoader::get_singleton()->load(material);
+    if (loaded.is_null()) {
+        error = std::string("a material is missing: ") + material;
+        return false;
+    }
+    if (!node) {
+        node = memnew(godot::MultiMeshInstance3D);
+        node->set_cast_shadows_setting(SHADOW_CASTING_SETTING_OFF);
+        node->set_extra_cull_margin(reach);
+        add_child(node);
+    }
+    node->set_multimesh(quads);
+    node->set_material_override(loaded);
+    return true;
+}
+
+bool LiquidSurface::load(std::span<const WaterTriangle> original, const PlayfieldGround &ground,
                          Biome biome, const godot::Ref<godot::Texture2D> &seaMap,
                          std::string &error)
 {
     set_mesh({});
-    if (m_bursts)
-        m_bursts->set_multimesh({});
-
-    const Surface lava = createLava(water);
-    Surface others;
-    for (const WaterTriangle &triangle : water) {
-        const auto colour = liquidColour(triangle.type);
-        if (!colour || (triangle.type & ~1u) == StillLiquid::Lava)
-            continue;
-
-        godot::Vector3 corners[3];
-        for (int i = 0; i < 3; ++i) {
-            const auto &[x, height, z] = triangle.corners[i];
-            corners[i] = {x, height, -z}; // see PlayfieldTerrain
-        }
-        godot::Vector3 normal = (corners[1] - corners[0]).cross(corners[2] - corners[0]);
-        if (normal.is_zero_approx())
-            continue;
-        normal.normalize();
-        if (normal.y < 0)
-            normal = -normal;
-        // The sea is made of panels that tilt a little, which would show as patches of light.
-        if (!(triangle.type & 1))
-            normal = godot::Vector3(0, 1, 0);
-
-        const float maybeSea = triangle.type == 0 ? 1 : 0;
-        const auto kind = float(waterKind(triangle.type, biome));
-        const float still = triangle.type & 1 ? 0 : mirrorsLand(biome, triangle.type) ? 2 : 1;
-        for (const godot::Vector3 &corner : corners) {
-            others.positions.push_back(corner);
-            others.normals.push_back(normal);
-            others.colours.push_back(*colour);
-            others.uvs.push_back({maybeSea, 0});
-            others.kinds.push_back({kind, still});
-        }
+    for (godot::MultiMeshInstance3D *quads : {m_bursts, m_spray}) {
+        if (quads)
+            quads->set_multimesh({});
     }
+
+    const std::vector<WaterTriangle> water = markSteepWater(original);
+    const Surface lava = createLava(water);
+    const Surface others = createWater(water, ground, biome);
     if (lava.positions.is_empty() && others.positions.is_empty())
         return true;
 
@@ -367,6 +451,9 @@ bool LiquidSurface::load(std::span<const WaterTriangle> water, const PlayfieldGr
         material->set_shader_parameter("sea_map", seaMap);
         setLakeLooks(**material, biome);
         addSurface(**mesh, others, material);
+        if (!showQuads(m_spray, createSpray(water, ground), "res://fall_spray.tres", HighestSpray,
+                       error))
+            return false;
     }
     if (!lava.positions.is_empty()) {
         const auto material = loadMaterial("res://lava.tres", ground, heights, error);
@@ -383,23 +470,9 @@ bool LiquidSurface::load(std::span<const WaterTriangle> water, const PlayfieldGr
             material->set_shader_parameter("vent_map", createVentMap(vents));
             material->set_shader_parameter("vent_cell", LavaVents::Cell);
         }
-        const godot::Ref<godot::MultiMesh> bursts = createBursts(vents, water);
-        if (bursts.is_valid()) {
-            const godot::Ref<godot::Material> burst =
-                    godot::ResourceLoader::get_singleton()->load("res://lava_burst.tres");
-            if (burst.is_null()) {
-                error = "the material for lava's bursts is missing";
-                return false;
-            }
-            if (!m_bursts) {
-                m_bursts = memnew(godot::MultiMeshInstance3D);
-                m_bursts->set_cast_shadows_setting(SHADOW_CASTING_SETTING_OFF);
-                m_bursts->set_extra_cull_margin(HighestBurst);
-                add_child(m_bursts);
-            }
-            m_bursts->set_multimesh(bursts);
-            m_bursts->set_material_override(burst);
-        }
+        if (!showQuads(m_bursts, createBursts(vents, water), "res://lava_burst.tres", HighestBurst,
+                       error))
+            return false;
         addSurface(**mesh, lava, material);
     }
     set_mesh(mesh);

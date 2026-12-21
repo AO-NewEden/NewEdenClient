@@ -40,6 +40,10 @@ struct PlayfieldGround
     std::vector<std::uint16_t> tileTextures; // ids of GroundTexture records
 };
 
+// The ground's height at a place, on the triangles that it's drawn with. Places outside are taken to
+// the nearest edge.
+float groundHeightAt(const PlayfieldGround &ground, float x, float z);
+
 // These take a record's contents. They return nothing and set error if it's damaged.
 std::optional<std::string> readPlayfieldName(std::span<const std::byte> record, std::string &error);
 std::optional<PlayfieldGround> readPlayfieldGround(std::span<const std::byte> record,

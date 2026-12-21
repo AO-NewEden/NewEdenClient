@@ -8,14 +8,16 @@ add_library(neweden-data STATIC
     byte_reader.h
     dds_file.cpp
     dds_file.h
+    fall_stream.cpp
+    fall_stream.h
     image_file.cpp
     image_file.h
     lava_flow.cpp
     lava_flow.h
-    lava_surface.cpp
-    lava_surface.h
     lava_vents.cpp
     lava_vents.h
+    liquid_shape.cpp
+    liquid_shape.h
     little_endian.h
     mipmaps.cpp
     mipmaps.h

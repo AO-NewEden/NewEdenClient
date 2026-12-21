@@ -2,7 +2,7 @@
 // Draws lava pools and falls. In pools the crumbs crowd towards the bank, in folds that follow it,
 // and there are a few hot spots of yellow. Falling lava is drawn out as it runs downhill. UV is the
 // direction the nearest fall runs in across the map, UV2.x how much this looks like it, and UV2.y how
-// much a fall that lands here churns it up, see src/data/lava_surface.h.
+// much a fall that lands here churns it up, see src/data/liquid_shape.h.
 shader_type spatial;
 render_mode cull_disabled;
 

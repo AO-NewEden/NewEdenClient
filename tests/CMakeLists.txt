@@ -8,10 +8,11 @@ add_library(bc7decomp STATIC "${CMAKE_SOURCE_DIR}/third_party/bc7enc_rdo/bc7deco
 add_executable(neweden-data-tests
     background_work_test.cpp
     dds_file_test.cpp
+    fall_stream_test.cpp
     image_file_test.cpp
     lava_flow_test.cpp
-    lava_surface_test.cpp
     lava_vents_test.cpp
+    liquid_shape_test.cpp
     model_test.cpp
     object_archive_test.cpp
     object_layout_test.cpp

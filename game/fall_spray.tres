@@ -1,0 +1,9 @@
+[gd_resource type="ShaderMaterial" load_steps=3 format=3]
+
+[ext_resource type="Shader" path="res://fall_spray.gdshader" id="shader"]
+[ext_resource type="Texture2D" path="res://wave_noise.tres" id="noise"]
+
+[resource]
+render_priority = 1
+shader = ExtResource("shader")
+shader_parameter/mist_noise = ExtResource("noise")

@@ -42,11 +42,18 @@ float distanceTo(const WaterTriangle &triangle, float x, float z);
 
 // Which triangles make up a fall: those of the same falling type that share a corner have the same
 // number, the index of one of them. Still ones have their own index.
-std::vector<std::size_t> findFalls(std::span<const WaterTriangle> water);
+//
+// Some falls wrap around a cliff. Alike splits those into parts that run about the same way: it's
+// the least cosine of the angle between two neighbours in one part.
+std::vector<std::size_t> findFalls(std::span<const WaterTriangle> water, float alike = -1);
 
-// Which way each triangle's liquid runs downhill across the map: x and z, of length 1. Falling
-// triangles of a type that share a corner run the same way. Zero for still liquids, and where a fall
+// Which way each triangle's liquid runs downhill across the map: x and z, of length 1. The triangles
+// of a fall, as findFalls() numbers them, run the same way. Zero for still liquids, and where a fall
 // has no way, such as a level one.
-std::vector<std::array<float, 2>> flowDirections(std::span<const WaterTriangle> water);
+std::vector<std::array<float, 2>> flowDirections(std::span<const WaterTriangle> water,
+                                                 std::span<const std::size_t> falls);
+
+// The way up from a piece of a surface: its length is twice the area, and its height never negative.
+std::array<float, 3> upwardNormal(const WaterTriangle &triangle);
 
 } // namespace neweden

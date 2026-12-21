@@ -219,6 +219,25 @@ TEST_CASE("A ground record cut off anywhere is refused")
     }
 }
 
+TEST_CASE("The ground's height is that of the triangles it is drawn with")
+{
+    PlayfieldGround ground;
+    ground.cellsAcross = 1;
+    ground.cellsDown = 1;
+    ground.cellSize = 4;
+    ground.gridWidth = 2;
+    ground.gridHeight = 2;
+    ground.heights = {0, 4, 4, 20}; // south-west, south-east, north-west, north-east
+    CHECK(groundHeightAt(ground, 0, 0) == 0);
+    CHECK(groundHeightAt(ground, 4, 0) == 4);
+    CHECK(groundHeightAt(ground, 0, 4) == 4);
+    CHECK(groundHeightAt(ground, 4, 4) == 20);
+    CHECK(groundHeightAt(ground, 2, 2) == 4); // on the split, not halfway to the high corner
+    CHECK(groundHeightAt(ground, 1, 1) == 2);
+    CHECK(groundHeightAt(ground, 3, 3) == 12);
+    CHECK(groundHeightAt(ground, -9, 90) == 4); // taken to the nearest edge
+}
+
 TEST_CASE("Cooled lava is found in the cells that show it, however they are turned")
 {
     PlayfieldGround ground;

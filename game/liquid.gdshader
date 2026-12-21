@@ -3,12 +3,15 @@
 // how hard it is to see through. UV.x is 1 for water that can be part of the open sea.
 // UV2.x is 1 for clean water, 2 for swamp water, 3 for the brown water of deserts and 4 for their
 // ponds with scum. UV2.y is 1 for liquids that lie still, and 2 if they also mirror the land around
-// them.
+// them. CUSTOM0.xy is the direction the nearest fall runs in across the map, CUSTOM0.z how much this
+// looks like it, and CUSTOM0.w how much a fall that lands here churns it up, see
+// src/data/liquid_shape.h.
 //
 // Still water is calm, clear at its edge, and changes colour as it gets deeper. The biome of the
-// playfield decides its looks, see lakeLook(). Slime and the like only get darker.
+// playfield decides its looks, see lakeLook(). Slime and the like only get darker. Falling water
+// thins out over the lip, and breaks up into white strands with the wet rock between them.
 shader_type spatial;
-render_mode cull_disabled;
+render_mode cull_disabled, depth_draw_always; // or a pool would show through the fall before it
 
 #include "res://water.gdshaderinc"
 #include "res://sea_map.gdshaderinc"
@@ -34,12 +37,17 @@ uniform vec3 scum_dark : source_color = vec3(0.16, 0.19, 0.08);
 uniform vec3 scum_light : source_color = vec3(0.37, 0.37, 0.17);
 uniform vec2 scum_cover = vec2(0.72, 0.28); // the share it covers by the shore, and where it's deep
 
+uniform vec3 foam_colour : source_color = vec3(1.0, 0.98, 0.94); // the sky makes it bluer
+uniform float fall_speed = 6.5; // metres a second, of the slowest strands
+
 varying vec3 world;
 varying vec3 surface;
 varying vec3 tint;
+varying vec4 near_fall; // CUSTOM0
 
 void vertex()
 {
+	near_fall = CUSTOM0;
 	world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	surface = normalize(MODEL_NORMAL_MATRIX * NORMAL);
 	tint = pow(COLOR.rgb, vec3(2.2));
@@ -120,6 +128,41 @@ vec4 mirrored(vec3 from, vec3 towards, mat4 to_screen, mat4 from_screen)
 	return vec4(0.0);
 }
 
+float noise(vec2 place)
+{
+	return texture(scum_noise, place).r;
+}
+
+// How much of a place on a fall is white water. The distance down goes on over the lip and the foot,
+// so nothing breaks off there. Fallen is how much of the pool's look is gone, and grain is how
+// bright the white is.
+float white_water(vec3 place, vec2 way, float fall, out float fallen, out float grain)
+{
+	vec2 down = vec2(dot(place.xz, vec2(-way.y, way.x)), dot(place.xz, way) - place.y);
+	float bent = (noise(vec2(0.3, down.y / 170.0)) - 0.5) * 1.2;
+	float across = down.x + bent;
+	float sheets = noise(vec2(across / 8.0, (down.y - fall_speed * TIME) / 150.0));
+	float strands = noise(vec2(across / 3.3, (down.y - fall_speed * 1.2 * TIME) / 60.0));
+	grain = noise(vec2(across / 1.2, (down.y - fall_speed * 1.45 * TIME) / 13.0));
+	// The rock under it stays where it is: ledges that the water breaks on, and ribs that split it.
+	float ledges = noise(vec2(down.x / 75.0, down.y / 19.0)) - 0.5;
+	float ribs = smoothstep(0.52, 0.72, noise(vec2(across / 17.0 + 0.4, down.y / 110.0)));
+	fallen = smoothstep(0.3, 0.8, fall + (sheets - 0.5) * 0.4);
+	float density = sheets * 0.4 + strands * 0.4 + grain * 0.2 + ledges * 0.2 - ribs * 0.12;
+	return smoothstep(0.24, 0.58, density - (1.0 - fallen) * 0.5) * smoothstep(0.2, 0.7, fallen);
+}
+
+// How much of a pool foam covers where a fall lands. It drifts away from there and thins out.
+float foam_at(vec2 place, vec2 way, float splash)
+{
+	vec2 along = vec2(dot(place, way), dot(place, vec2(-way.y, way.x)));
+	float patches = noise((along - vec2(1.3 * TIME, 0.0)) / vec2(19.0, 14.0));
+	float torn = noise((along - vec2(0.9 * TIME, 0.0)) / vec2(5.3, 7.1) + patches * 0.3);
+	float bubbles = noise((along - vec2(1.6 * TIME, 0.0)) / 1.7);
+	float height = patches * 0.4 + torn * 0.4 + bubbles * 0.2;
+	return smoothstep(0.42, 0.62, height + splash * 0.8 - 0.42);
+}
+
 void fragment()
 {
 	if (has_sea && UV.x > 0.5 && is_sea(world.xz))
@@ -140,7 +183,15 @@ void fragment()
 		tilt += waves * vec2(0.5, 1.0) * mirror_wind * max(gust, 0.2)
 				/ (1.0 + eye_distance / 90.0);
 	}
-	NORMAL = facing_normal(normalize(surface + vec3(tilt.x, 0.0, tilt.y)), VIEW, VIEW_MATRIX);
+	vec3 normal = normalize(surface + vec3(tilt.x, 0.0, tilt.y));
+	if (near_fall.z > 0.0) {
+		// Falls are seen from the front also where they are higher than the camera.
+		vec3 turned = (VIEW_MATRIX * vec4(normal, 0.0)).xyz;
+		float front = dot((VIEW_MATRIX * vec4(surface, 0.0)).xyz, VIEW) < 0.0 ? -1.0 : 1.0;
+		NORMAL = normalize(turned * front + VIEW * max(0.08 - dot(turned * front, VIEW), 0.0));
+	} else {
+		NORMAL = facing_normal(normal, VIEW, VIEW_MATRIX);
+	}
 
 	float thickness = max(thickness_at(SCREEN_UV, INV_PROJECTION_MATRIX, eye_distance), 0.0);
 	vec3 clear;
@@ -179,5 +230,29 @@ void fragment()
 		ROUGHNESS = mix(ROUGHNESS, 0.85, scum.a);
 		SPECULAR *= 1.0 - scum.a * 0.8;
 	}
-	ALPHA = smoothstep(0.0, 0.15, thickness); // no hard line along the shore
+	float shore = 0.15; // metres, so that there is no hard line along it
+	if (dot(near_fall.xy, near_fall.xy) > 0.01 && near_fall.z + near_fall.w > 0.0) {
+		vec2 way = normalize(near_fall.xy);
+		float fallen;
+		float grain;
+		float white = white_water(world, way, near_fall.z, fallen, grain);
+		white = max(white, foam_at(world.xz, way, near_fall.w));
+		// It runs fast over the lip, which clouds it. Between the strands farther down there is only
+		// a thin film, which makes the rock dark.
+		float cloudy = smoothstep(0.0, 0.35, near_fall.z);
+		vec3 water = lake ? lake_middle[look] : tint;
+		ALBEDO = mix(ALBEDO, water, cloudy * 0.85);
+		ALBEDO = mix(ALBEDO * (1.0 - fallen * 0.4), foam_colour * mix(0.62, 1.0, grain), white);
+		EMISSION *= mix(1.0, 0.15, cloudy) * (1.0 - white);
+		ROUGHNESS = mix(mix(ROUGHNESS, 0.25, fallen), 0.8, white);
+		SPECULAR *= (1.0 - white * 0.8) * (1.0 - fallen * 0.6);
+		// Its sides fray where it runs over the rock.
+		float film = depth_below(world) * surface.y - max(grain - 0.35, 0.0) * 0.5;
+		shore = mix(shore, 0.04, fallen);
+		ALPHA = smoothstep(0.0, shore, thickness) * mix(1.0, smoothstep(0.0, 0.14, film), cloudy);
+	} else {
+		ALPHA = smoothstep(0.0, shore, thickness);
+	}
+	if (ALPHA < 0.02)
+		discard; // what isn't there can't hide anything
 }

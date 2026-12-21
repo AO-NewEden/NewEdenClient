@@ -237,6 +237,27 @@ std::optional<std::span<const std::byte>> findGroundImage(std::span<const std::b
     return std::nullopt;
 }
 
+float groundHeightAt(const PlayfieldGround &ground, float x, float z)
+{
+    const float column = std::clamp(x / ground.cellSize, 0.0f, float(ground.cellsAcross));
+    const float row = std::clamp(z / ground.cellSize, 0.0f, float(ground.cellsDown));
+    const auto west = std::min(std::uint32_t(column), ground.cellsAcross - 1);
+    const auto south = std::min(std::uint32_t(row), ground.cellsDown - 1);
+    const float east = column - float(west);
+    const float north = row - float(south);
+    const auto height = [&ground](std::uint32_t c, std::uint32_t r) {
+        return ground.heights[std::size_t(r) * ground.gridWidth + c];
+    };
+    const float southEast = height(west + 1, south);
+    const float northWest = height(west, south + 1);
+    if (east + north < 1) {
+        const float corner = height(west, south);
+        return corner + (southEast - corner) * east + (northWest - corner) * north;
+    }
+    const float corner = height(west + 1, south + 1);
+    return corner + (northWest - corner) * (1 - east) + (southEast - corner) * (1 - north);
+}
+
 std::vector<std::uint8_t> findCooledLava(const PlayfieldGround &ground)
 {
     // Found by looking through every reddish ground texture. Seen by eye, not measured.

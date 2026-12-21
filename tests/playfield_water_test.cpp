@@ -107,25 +107,39 @@ TEST_CASE("Falling water and single triangles keep their own corners")
 TEST_CASE("Falling liquid runs downhill, all of a fall the same way")
 {
     using Way = std::array<float, 2>;
+    const auto directions = [](const std::vector<WaterTriangle> &pieces, float alike = -1) {
+        return flowDirections(pieces, findFalls(pieces, alike));
+    };
     // A slope that falls towards the east, in two triangles that face opposite ways.
     const Point a{0, 9, 0}, b{0, 9, 8}, c{8, 1, 0}, d{8, 1, 8};
     // Another that falls towards the south, and shares no corner with it.
     const Point e{50, 5, 9}, f{60, 5, 9}, g{50, 1, 3};
     const std::vector<WaterTriangle> water{
             {3, {a, b, c}}, {3, {b, c, d}}, {3, {e, f, g}}, {2, {a, b, c}}};
-    CHECK(flowDirections(water) == std::vector<Way>{{1, 0}, {1, 0}, {0, -1}, {0, 0}});
+    CHECK(directions(water) == std::vector<Way>{{1, 0}, {1, 0}, {0, -1}, {0, 0}});
 
     // A piece that leans another way still runs with the rest of its fall.
     const Point h{8, 0, 12};
-    const auto bent = flowDirections(std::vector<WaterTriangle>{
-            {3, {a, b, c}}, {3, {b, c, d}}, {3, {c, d, h}}});
+    const auto bent = directions({{3, {a, b, c}}, {3, {b, c, d}}, {3, {c, d, h}}});
     CHECK(bent[0] == bent[1]);
     CHECK(bent[0] == bent[2]);
     CHECK(bent[0][0] > 0.9f);
 
-    CHECK(flowDirections(std::vector<WaterTriangle>{
-                  {3, {Point{0, 5, 0}, Point{0, 5, 8}, Point{8, 5, 0}}}})
+    CHECK(directions({{3, {Point{0, 5, 0}, Point{0, 5, 8}, Point{8, 5, 0}}}})
           == std::vector<Way>{{0, 0}});
+}
+
+TEST_CASE("A fall around a cliff can be split into parts that run alike")
+{
+    // One part falls towards the east, the other towards the north, and they share an edge.
+    const Point a{0, 9, 0}, b{0, 9, 8}, c{8, 1, 0}, d{8, 1, 8}, e{0, 1, 16};
+    const std::vector<WaterTriangle> water{{1, {a, b, c}}, {1, {b, c, d}}, {1, {b, d, e}}};
+    const auto whole = findFalls(water);
+    CHECK(whole[0] == whole[1]);
+    CHECK(whole[0] == whole[2]);
+    const auto parts = findFalls(water, 0.8f);
+    CHECK(parts[0] == parts[1]);
+    CHECK(parts[0] != parts[2]);
 }
 
 TEST_CASE("The distance to water is measured across the map")

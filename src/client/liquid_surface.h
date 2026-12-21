@@ -6,6 +6,7 @@
 #include "playfield_water.h"
 
 #include <godot_cpp/classes/mesh_instance3d.hpp>
+#include <godot_cpp/classes/multi_mesh.hpp>
 #include <godot_cpp/classes/multi_mesh_instance3d.hpp>
 #include <godot_cpp/classes/texture2d.hpp>
 
@@ -23,14 +24,20 @@ public:
     // Replaces the liquids, and leaves out what SeaSurface draws. The map is SeaSurface::map(), and
     // the ground tells how deep they are. The biome decides how clean water looks. Returns false
     // and sets error if they can't be drawn.
-    bool load(std::span<const WaterTriangle> water, const PlayfieldGround &ground, Biome biome,
+    bool load(std::span<const WaterTriangle> original, const PlayfieldGround &ground, Biome biome,
               const godot::Ref<godot::Texture2D> &seaMap, std::string &error);
 
 protected:
     static void _bind_methods();
 
 private:
+    // Shows the quads in the node, and makes that if there is none. Null shows nothing. Reach is
+    // how many metres they fly at most. Returns false and sets error if the material is missing.
+    bool showQuads(godot::MultiMeshInstance3D *&node, const godot::Ref<godot::MultiMesh> &quads,
+                   const char *material, float reach, std::string &error);
+
     godot::MultiMeshInstance3D *m_bursts = nullptr; // what the lava's hot spots throw up
+    godot::MultiMeshInstance3D *m_spray = nullptr; // where waterfalls land
 };
 
 } // namespace neweden
