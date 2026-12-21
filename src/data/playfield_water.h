@@ -14,6 +14,7 @@ namespace neweden {
 // Some of the types of a WaterTriangle that lie still.
 namespace StillLiquid {
 constexpr std::uint32_t Plain = 0; // the sea too
+constexpr std::uint32_t Lava = 2;
 constexpr std::uint32_t Swamp = 4;
 constexpr std::uint32_t Brown = 8;
 constexpr std::uint32_t BlueGreen = 10;
@@ -38,5 +39,14 @@ std::optional<float> stillLevelAt(std::span<const WaterTriangle> water, float x,
 
 // How far a place is from the triangle across the map, in metres. 0 above or below it.
 float distanceTo(const WaterTriangle &triangle, float x, float z);
+
+// Which triangles make up a fall: those of the same falling type that share a corner have the same
+// number, the index of one of them. Still ones have their own index.
+std::vector<std::size_t> findFalls(std::span<const WaterTriangle> water);
+
+// Which way each triangle's liquid runs downhill across the map: x and z, of length 1. Falling
+// triangles of a type that share a corner run the same way. Zero for still liquids, and where a fall
+// has no way, such as a level one.
+std::vector<std::array<float, 2>> flowDirections(std::span<const WaterTriangle> water);
 
 } // namespace neweden

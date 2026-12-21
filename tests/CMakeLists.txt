@@ -9,6 +9,9 @@ add_executable(neweden-data-tests
     background_work_test.cpp
     dds_file_test.cpp
     image_file_test.cpp
+    lava_flow_test.cpp
+    lava_surface_test.cpp
+    lava_vents_test.cpp
     model_test.cpp
     object_archive_test.cpp
     object_layout_test.cpp

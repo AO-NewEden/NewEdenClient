@@ -10,6 +10,12 @@ add_library(neweden-data STATIC
     dds_file.h
     image_file.cpp
     image_file.h
+    lava_flow.cpp
+    lava_flow.h
+    lava_surface.cpp
+    lava_surface.h
+    lava_vents.cpp
+    lava_vents.h
     little_endian.h
     mipmaps.cpp
     mipmaps.h

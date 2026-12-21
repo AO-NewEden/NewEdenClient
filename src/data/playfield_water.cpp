@@ -8,6 +8,9 @@
 #include <bit>
 #include <cmath>
 #include <limits>
+#include <map>
+#include <numeric>
+#include <utility>
 
 namespace neweden {
 
@@ -162,6 +165,59 @@ std::optional<float> stillLevelAt(std::span<const WaterTriangle> water, float x,
             highest = level;
     }
     return highest;
+}
+
+std::vector<std::size_t> findFalls(std::span<const WaterTriangle> water)
+{
+    // Follows each triangle to the one that stands for its fall.
+    std::vector<std::size_t> fallOf(water.size());
+    std::iota(fallOf.begin(), fallOf.end(), std::size_t(0));
+    const auto find = [&fallOf](std::size_t i) {
+        while (fallOf[i] != i)
+            i = fallOf[i] = fallOf[fallOf[i]];
+        return i;
+    };
+    std::map<std::pair<std::uint32_t, Point>, std::size_t> corners;
+    for (std::size_t i = 0; i < water.size(); ++i) {
+        if (!(water[i].type & 1))
+            continue;
+        for (const Point &corner : water[i].corners) {
+            const auto [other, added] = corners.try_emplace({water[i].type, corner}, i);
+            if (!added)
+                fallOf[find(i)] = find(other->second);
+        }
+    }
+    for (std::size_t i = 0; i < water.size(); ++i)
+        fallOf[i] = find(i);
+    return fallOf;
+}
+
+std::vector<std::array<float, 2>> flowDirections(std::span<const WaterTriangle> water)
+{
+    const std::vector<std::size_t> fallOf = findFalls(water);
+
+    // A slope's upward normal leans the way that it falls. Its length counts by the area.
+    std::vector<std::array<float, 2>> sums(water.size());
+    for (std::size_t i = 0; i < water.size(); ++i) {
+        if (!(water[i].type & 1))
+            continue;
+        const auto &[a, b, c] = water[i].corners;
+        const Point toB{b[0] - a[0], b[1] - a[1], b[2] - a[2]};
+        const Point toC{c[0] - a[0], c[1] - a[1], c[2] - a[2]};
+        const float up = toB[2] * toC[0] - toB[0] * toC[2];
+        const float side = up < 0 ? -1.0f : 1.0f;
+        std::array<float, 2> &sum = sums[fallOf[i]];
+        sum[0] += side * (toB[1] * toC[2] - toB[2] * toC[1]);
+        sum[1] += side * (toB[0] * toC[1] - toB[1] * toC[0]);
+    }
+    std::vector<std::array<float, 2>> result(water.size());
+    for (std::size_t i = 0; i < water.size(); ++i) {
+        const std::array<float, 2> sum = sums[fallOf[i]];
+        const float length = std::hypot(sum[0], sum[1]);
+        if ((water[i].type & 1) && length > 0)
+            result[i] = {sum[0] / length, sum[1] / length};
+    }
+    return result;
 }
 
 float distanceTo(const WaterTriangle &triangle, float x, float z)

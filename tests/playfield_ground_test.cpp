@@ -219,6 +219,22 @@ TEST_CASE("A ground record cut off anywhere is refused")
     }
 }
 
+TEST_CASE("Cooled lava is found in the cells that show it, however they are turned")
+{
+    PlayfieldGround ground;
+    ground.tileTextures = {1, 476};
+    ground.tiles = {0, 1, 0x4000, 0xc001};
+    const std::vector<std::uint8_t> shares = findCooledLava(ground);
+    REQUIRE(shares.size() == ground.tiles.size());
+    CHECK(shares[0] == 0);
+    CHECK(shares[1] > 0);
+    CHECK(shares[2] == 0);
+    CHECK(shares[3] == shares[1]);
+
+    ground.tiles = {0, 0x4000};
+    CHECK(findCooledLava(ground).empty());
+}
+
 TEST_CASE("Playfield names end at the first zero")
 {
     std::string record(20, '\x01');

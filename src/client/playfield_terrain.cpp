@@ -113,6 +113,18 @@ godot::Ref<godot::Material> PlayfieldTerrain::createMaterial(
     material->set_shader(shader);
     material->set_shader_parameter("cells", godot::ImageTexture::create_from_image(cells));
     material->set_shader_parameter("tile_images", arrays);
+
+    const std::vector<std::uint8_t> shares = findCooledLava(m_ground);
+    if (!shares.empty()) {
+        godot::PackedByteArray lava;
+        lava.resize(std::int64_t(shares.size()));
+        std::ranges::copy(shares, lava.ptrw());
+        const auto image = godot::Image::create_from_data(cells->get_width(), cells->get_height(),
+                                                          false, godot::Image::FORMAT_R8, lava);
+        material->set_shader_parameter("lava_shares", godot::ImageTexture::create_from_image(image));
+        material->set_shader_parameter(
+                "lava_noise", godot::ResourceLoader::get_singleton()->load("res://wave_noise.tres"));
+    }
     return material;
 }
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Draws lakes, rivers and other liquids. COLOR is the liquid's colour, and its alpha how hard it is
-// to see through. UV.x is how much it glows. UV.y is 1 for water that can be part of the open sea.
+// Draws lakes, rivers and other liquids, but not lava. COLOR is the liquid's colour, and its alpha
+// how hard it is to see through. UV.x is 1 for water that can be part of the open sea.
 // UV2.x is 1 for clean water, 2 for swamp water, 3 for the brown water of deserts and 4 for their
 // ponds with scum. UV2.y is 1 for liquids that lie still, and 2 if they also mirror the land around
 // them.
@@ -12,9 +12,9 @@ render_mode cull_disabled;
 
 #include "res://water.gdshaderinc"
 #include "res://sea_map.gdshaderinc"
+#include "res://ground_depth.gdshaderinc"
 
 uniform bool has_sea = false;
-uniform sampler2D ground_heights : filter_nearest, repeat_disable; // one for each of its corners
 
 // Still water's colours at these depths in metres, for each kind of water in UV2.x.
 uniform vec4 lake_depths = vec4(1.2, 3.5, 6.5, 10.0);
@@ -43,38 +43,18 @@ void vertex()
 	tint = pow(COLOR.rgb, vec3(2.2));
 }
 
-// How deep the liquid is here, down to the triangles that the ground is drawn with.
-float depth_here()
-{
-	ivec2 last = textureSize(ground_heights, 0) - 1;
-	vec2 cell = clamp(cell_at(world.xz), vec2(0.0), vec2(last) - 0.001);
-	ivec2 corner = ivec2(cell);
-	vec2 part = cell - vec2(corner);
-	float east = texelFetch(ground_heights, corner + ivec2(1, 0), 0).r;
-	float north = texelFetch(ground_heights, corner + ivec2(0, 1), 0).r;
-	float height;
-	if (part.x + part.y < 1.0) {
-		float near = texelFetch(ground_heights, corner, 0).r;
-		height = near + (east - near) * part.x + (north - near) * part.y;
-	} else {
-		float far = texelFetch(ground_heights, corner + ivec2(1, 1), 0).r;
-		height = far + (north - far) * (1.0 - part.x) + (east - far) * (1.0 - part.y);
-	}
-	return max(world.y - height, 0.0);
-}
-
-vec3 lake_at(int look, float depth_below)
+vec3 lake_at(int look, float below)
 {
 	vec3 colour = mix(lake_shallow[look], lake_middle[look],
-			smoothstep(lake_depths.x, lake_depths.y, depth_below));
-	colour = mix(colour, lake_deep[look], smoothstep(lake_depths.y, lake_depths.z, depth_below));
-	return mix(colour, lake_deepest[look], smoothstep(lake_depths.z, lake_depths.w, depth_below));
+			smoothstep(lake_depths.x, lake_depths.y, below));
+	colour = mix(colour, lake_deep[look], smoothstep(lake_depths.y, lake_depths.z, below));
+	return mix(colour, lake_deepest[look], smoothstep(lake_depths.z, lake_depths.w, below));
 }
 
 // The colour of the scum at a place, and in its alpha how much of it covers the water. Large
 // patches are torn into smaller ones, and most of them gather in the shallows. Around them, more of
 // it hangs just below the surface; sunken is how much.
-vec4 scum_at(vec2 place, float depth_below, out float sunken)
+vec4 scum_at(vec2 place, float below, out float sunken)
 {
 	vec2 torn = vec2(texture(scum_noise, place / 47.0).r, texture(scum_noise, place.yx / 53.0).r);
 	vec2 bent = place + (torn - 0.5) * 5.0;
@@ -82,7 +62,7 @@ vec4 scum_at(vec2 place, float depth_below, out float sunken)
 	float pieces = texture(scum_noise, bent / 45.0 + 0.3).r;
 	float grain = texture(scum_noise, bent / 11.0).r;
 	float height = patches * 0.5 + pieces * 0.3 + grain * 0.2;
-	float cover = mix(scum_cover.x, scum_cover.y, smoothstep(0.5, 5.5, depth_below));
+	float cover = mix(scum_cover.x, scum_cover.y, smoothstep(0.5, 5.5, below));
 	// The noise mostly lies between 0.25 and 0.75.
 	float above = height - (0.75 - cover * 0.5);
 	float fine = texture(scum_noise, place / 2.9).r;
@@ -140,7 +120,7 @@ vec4 mirrored(vec3 from, vec3 towards, mat4 to_screen, mat4 from_screen)
 
 void fragment()
 {
-	if (has_sea && UV.y > 0.5 && is_sea(world.xz))
+	if (has_sea && UV.x > 0.5 && is_sea(world.xz))
 		discard; // sea.gdshader draws it
 
 	float eye_distance = length(VERTEX);
@@ -157,21 +137,20 @@ void fragment()
 	vec3 behind = see_through(lake ? vec4(COLOR.rgb, 0.0) : COLOR, SCREEN_UV, tilt,
 			INV_PROJECTION_MATRIX, eye_distance, thickness, clear);
 
-	float glow = UV.x * (0.6 + tilt.x + tilt.y);
 	if (lake) {
 		// Things in the water, such as reeds, are nearer to the surface than the ground.
-		float below = depth_here();
+		float below = depth_below(world);
 		float seen = min(below, thickness * abs(dot(VIEW, VIEW_MATRIX[1].xyz)));
 		float through = exp(-seen / lake_clear[look]);
 		ALBEDO = lake_at(look, below) * (1.0 - through);
 		EMISSION = behind * mix(lake_shallow[look], vec3(1.0), 0.6) * through;
 	} else {
-		float darker = UV2.y > 0.5 && UV.x < 0.5
-				? mix(1.2, 0.5, smoothstep(0.0, 6.0, depth_here())) : 1.0;
+		float darker = UV2.y > 0.5
+				? mix(1.2, 0.5, smoothstep(0.0, 6.0, depth_below(world))) : 1.0;
 		ALBEDO = tint * darker * (1.0 - clear);
-		EMISSION = behind + tint * max(glow, 0.0);
+		EMISSION = behind;
 	}
-	ROUGHNESS = mix(0.08, 0.9, UV.x);
+	ROUGHNESS = 0.08;
 	SPECULAR = lake ? 0.12 : 0.25; // a lake's own colour shows more than the sky's
 	if (mirrors) {
 		SPECULAR = 0.5; // like real water
@@ -184,7 +163,7 @@ void fragment()
 	}
 	if (lake && look == 3) {
 		float sunken;
-		vec4 scum = scum_at(world.xz, depth_here(), sunken);
+		vec4 scum = scum_at(world.xz, depth_below(world), sunken);
 		ALBEDO = mix(mix(ALBEDO, scum_dark * 0.7, sunken), scum.rgb, scum.a);
 		EMISSION *= (1.0 - sunken) * (1.0 - scum.a);
 		ROUGHNESS = mix(ROUGHNESS, 0.85, scum.a);

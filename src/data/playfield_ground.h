@@ -50,6 +50,10 @@ std::optional<PlayfieldGround> readPlayfieldGround(std::span<const std::byte> re
 std::optional<std::span<const std::byte>> findGroundImage(std::span<const std::byte> record,
                                                           std::string &error);
 
+// How much of each cell's picture is lava, from 0 to 255, in the order of tiles. Empty if the ground
+// has none. The lava that things float on is a liquid instead.
+std::vector<std::uint8_t> findCooledLava(const PlayfieldGround &ground);
+
 // False for the small unnamed playfields, whose ground is stored in a way we can't read yet.
 bool isKnownGroundFormat(std::span<const std::byte> record);
 

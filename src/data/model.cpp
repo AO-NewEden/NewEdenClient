@@ -427,4 +427,16 @@ std::optional<Model> readModel(std::span<const std::byte> record, std::string &e
     return std::move(model.model);
 }
 
+bool showsLava(std::uint32_t texture)
+{
+    // Found by looking through every reddish texture of the placed models. 13617 isn't here: it
+    // looks like lava, but belongs to a lava lamp.
+    constexpr std::array<std::uint32_t, 10> Textures{
+            119188, 119189, 206531, // only lava
+            206216, 206217, // in a crack
+            206846, 206849, 214997, 225772, 227093, // with rock along one side
+    };
+    return std::ranges::find(Textures, texture) != Textures.end();
+}
+
 } // namespace neweden

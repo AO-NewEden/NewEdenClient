@@ -8,6 +8,8 @@
 #include <godot_cpp/classes/array_mesh.hpp>
 #include <godot_cpp/classes/multi_mesh.hpp>
 #include <godot_cpp/classes/multi_mesh_instance3d.hpp>
+#include <godot_cpp/classes/resource_loader.hpp>
+#include <godot_cpp/classes/shader_material.hpp>
 #include <godot_cpp/classes/standard_material3d.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 
@@ -106,6 +108,18 @@ godot::Ref<godot::StandardMaterial3D> createMaterial(const Model::Material &orig
     return material;
 }
 
+// Our lava in place of the picture's. Null if the picture or the material is missing.
+godot::Ref<godot::Material> createLavaMaterial(const godot::Ref<godot::Texture2D> &picture)
+{
+    const godot::Ref<godot::ShaderMaterial> original =
+            godot::ResourceLoader::get_singleton()->load("res://lava_model.tres");
+    if (picture.is_null() || original.is_null())
+        return {};
+    const godot::Ref<godot::ShaderMaterial> material = original->duplicate();
+    material->set_shader_parameter("picture", picture);
+    return material;
+}
+
 struct Surface
 {
     godot::PackedVector3Array positions;
@@ -166,12 +180,15 @@ godot::Ref<godot::ArrayMesh> createMesh(std::uint32_t id, const Model &model,
         mesh->add_surface_from_arrays(godot::Mesh::PRIMITIVE_TRIANGLES, arrays);
 
         const auto found = textures.find(key.second);
-        mesh->surface_set_material(
-                mesh->get_surface_count() - 1,
-                createMaterial(model.materials[key.first],
-                               found == textures.end() ? godot::Ref<godot::Texture2D>()
-                                                       : found->second,
-                               beforeWater));
+        const godot::Ref<godot::Texture2D> texture =
+                found == textures.end() ? godot::Ref<godot::Texture2D>() : found->second;
+        const Model::Material &original = model.materials[key.first];
+        godot::Ref<godot::Material> material;
+        if (showsLava(key.second) && original.blend == Model::Blend::None)
+            material = createLavaMaterial(texture);
+        if (material.is_null())
+            material = createMaterial(original, texture, beforeWater);
+        mesh->surface_set_material(mesh->get_surface_count() - 1, material);
     }
     return mesh;
 }

@@ -237,4 +237,43 @@ std::optional<std::span<const std::byte>> findGroundImage(std::span<const std::b
     return std::nullopt;
 }
 
+std::vector<std::uint8_t> findCooledLava(const PlayfieldGround &ground)
+{
+    // Found by looking through every reddish ground texture. Seen by eye, not measured.
+    const auto shareOf = [](std::uint16_t texture) -> std::uint8_t {
+        switch (texture) {
+        case 476:
+        case 477:
+        case 478:
+        case 479:
+            return 255;
+        case 521: // from here on beside grey stone
+        case 523:
+            return 220;
+        case 519:
+        case 520:
+        case 522:
+            return 130;
+        case 518:
+            return 30;
+        case 536: // and beside black rock
+        case 538:
+            return 150;
+        case 534:
+        case 535:
+        case 537:
+            return 100;
+        default:
+            return 0;
+        }
+    };
+    std::vector<std::uint8_t> shares(ground.tiles.size());
+    std::ranges::transform(ground.tiles, shares.begin(), [&](std::uint16_t tile) {
+        return shareOf(ground.tileTextures[tile & PlayfieldGround::TileMask]);
+    });
+    if (std::ranges::all_of(shares, [](std::uint8_t share) { return share == 0; }))
+        shares.clear();
+    return shares;
+}
+
 } // namespace neweden

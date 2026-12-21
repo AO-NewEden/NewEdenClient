@@ -60,4 +60,8 @@ struct Model
 // Takes a Model or LowDetailModel record. Returns nothing and sets error if it's damaged.
 std::optional<Model> readModel(std::span<const std::byte> record, std::string &error);
 
+// Whether an ObjectTexture shows lava, or lava beside rock. Some streams of lava are models with a
+// picture of it, instead of a liquid.
+bool showsLava(std::uint32_t texture);
+
 } // namespace neweden

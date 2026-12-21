@@ -6,6 +6,7 @@
 #include "playfield_water.h"
 
 #include <godot_cpp/classes/mesh_instance3d.hpp>
+#include <godot_cpp/classes/multi_mesh_instance3d.hpp>
 #include <godot_cpp/classes/texture2d.hpp>
 
 #include <span>
@@ -27,6 +28,9 @@ public:
 
 protected:
     static void _bind_methods();
+
+private:
+    godot::MultiMeshInstance3D *m_bursts = nullptr; // what the lava's hot spots throw up
 };
 
 } // namespace neweden

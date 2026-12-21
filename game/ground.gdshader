@@ -1,11 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Draws every cell of a playfield's ground with its own tile. UV counts cells.
+// Draws every cell of a playfield's ground with its own tile. UV counts cells. Where the tiles show
+// lava, it has cooled: a black crust that lies still, with the melt glowing in its cracks.
 shader_type spatial;
+
+#include "res://lava_melt.gdshaderinc"
 
 // One texel for each cell: the low and high byte of its layer, its array, and how it's turned.
 uniform sampler2D cells : filter_nearest, repeat_disable;
 // Tiles of the same size share an array.
 uniform sampler2DArray tile_images[4] : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
+// How much of each cell is lava. Without any, all of it is black.
+uniform sampler2D lava_shares : filter_linear, repeat_disable, hint_default_black;
+
+varying vec3 world;
+
+void vertex()
+{
+	world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
 
 // Turns a place or a direction inside a cell into the tile's own. The original game's four ways.
 vec2 turned(vec2 v, uint turn)
@@ -37,6 +49,18 @@ vec3 tile_color(uint array, vec3 place, vec2 slope_x, vec2 slope_y)
 	}
 }
 
+float crust_height(vec2 still)
+{
+	return noise(still / 11.0) * 0.6 + noise(still.yx / 3.7) * 0.3 + noise(still / 1.3) * 0.1;
+}
+
+// Winding lines, about a seventh of period apart. Returns how close this is to the middle of one:
+// 1 there, and 0 from width on.
+float crack(vec2 still, float period, float width)
+{
+	return clamp(1.0 - abs(noise(still / period) - 0.5) / width, 0.0, 1.0);
+}
+
 void fragment()
 {
 	ivec2 cell = clamp(ivec2(floor(UV)), ivec2(0), textureSize(cells, 0) - 1);
@@ -52,4 +76,38 @@ void fragment()
 			turned(dFdy(UV), turn));
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.2;
+
+	vec2 still = world.xz;
+	float pixel = max(length(dFdx(still)), length(dFdy(still)));
+	float share = texture(lava_shares, UV / vec2(textureSize(cells, 0))).r;
+	if (share > 0.0) {
+		float ragged = noise(still / 37.0) * 0.6 + noise(still / 9.0) * 0.4 - 0.5;
+		float cooled = smoothstep(0.22, 0.5, share + ragged * 0.6);
+
+		// Slabs that catch the light on one side.
+		float lit = crust_height(still) - crust_height(still + vec2(0.16, 0.12));
+		float grain = clamp(noise(still / 2.3) * 0.5 + lit * 5.0, 0.0, 1.0);
+		vec3 crust = mix(crust_dark * 0.6, crust_light, grain);
+
+		// The painted lava goes, also where little of it is left.
+		float painted = clamp((ALBEDO.r - max(ALBEDO.g, ALBEDO.b) * 1.3) * 10.0, 0.0, 1.0);
+		ALBEDO = mix(ALBEDO, crust, max(painted, cooled));
+
+		// A few streams that froze last, and thin cracks around them.
+		vec2 bent = still + (vec2(noise(still / 23.0), noise(still.yx / 23.0 + 0.3)) - 0.5) * 5.0;
+		float alive = smoothstep(0.3, 0.7, noise(still / 90.0 + 0.4)) * cooled;
+		float stream = crack(bent, 95.0, mix(0.015, 0.06, alive));
+		float near = crack(bent, 95.0, 0.2);
+		float thin = crack(bent + 7.0, 21.0, 0.035) * smoothstep(0.35, 0.65, noise(still / 31.0));
+		float broken = smoothstep(0.3, 0.6, noise(still / 4.1) + near * 0.25);
+		float heat = max(stream * 1.1, thin * 0.75) * broken;
+		// The glow comes and goes slowly, as the crust cools and tears.
+		heat *= 0.75 + 0.35 * noise(still / 45.0 + TIME * 0.004);
+
+		vec3 light = glow_of(clamp(heat, 0.0, 1.0)) * smoothstep(0.08, 0.35, heat);
+		light += vec3(0.16, 0.008, 0.0) * near * near * (0.3 + 0.7 * alive);
+		// From afar the cracks are too thin to show one by one.
+		light = mix(light, vec3(0.16, 0.012, 0.001), smoothstep(0.4, 2.5, pixel));
+		EMISSION = light * cooled * brightness;
+	}
 }
