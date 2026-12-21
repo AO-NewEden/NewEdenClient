@@ -41,8 +41,8 @@ uniform vec3 moon_directions[3];
 uniform vec3 moon_colours[3] : source_color;
 uniform float moon_radii[3]; // degrees
 uniform float moon_brightness = 0.75;
-uniform float day_moon_blur = 0.14; // of their edges by day, in their radii
-uniform float night_moon_blur = 0.05;
+uniform float day_moon_blur = 0.03; // of their edges by day, in their radii; thin, or they lose them
+uniform float night_moon_blur = 0.015;
 uniform float day_moons = 0.38; // how bright they are by day, compared with the night
 
 // The rings lie around the planet's equator, as the original's opening film shows them. From here,
@@ -149,7 +149,7 @@ vec4 moons(vec3 eye, float dark, float blur, out float relief)
 		vec3 middle = moon_directions[i];
 		if (dot(eye, middle) <= 0.0)
 			continue;
-		// A place on its disc, from -1 to 1. The picture shows the disc from edge to edge.
+		// A place on its disc, from -1 to 1.
 		vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), middle));
 		vec3 above = cross(middle, right);
 		vec2 disc = vec2(dot(eye, right), dot(eye, above)) / sin(radians(moon_radii[i]));
@@ -162,12 +162,19 @@ vec4 moons(vec3 eye, float dark, float blur, out float relief)
 		float towards = sqrt(max(1.0 - from_middle * from_middle, 0.0));
 		vec3 normal = right * disc.x + above * disc.y - middle * towards;
 		float lit = smoothstep(-0.05, 0.6, dot(normal, sun_directions[0])); // makes its phases
-		// Where the edge is blurred, so is the picture: these are its smaller copies.
-		float lod = 6.0 * smoothstep(1.0 - 2.0 * blur, 1.0, from_middle);
-		vec3 surface = textureLod(moon_picture, vec2(0.5) + vec2(disc.x, -disc.y) * 0.485, lod).rgb;
-		vec3 colour = surface * moon_colours[i] * moon_brightness * (dark + lit);
+		// The picture lies on the half of the sphere that faces us, from its middle to the rim. So it
+		// grows denser towards the rim, where it turns away. The smaller copies keep it smooth there,
+		// and where the edge is blurred.
+		float angle = asin(min(from_middle, 1.0)) / (0.5 * PI);
+		vec2 place = disc / max(length(disc), 0.0001) * angle * 0.485;
+		float texels = pixel * float(textureSize(moon_picture, 0).x) * 0.485 / (0.5 * PI)
+				/ max(towards, 0.12);
+		float lod = max(log2(max(texels, 1.0)), 2.0 * smoothstep(1.0 - 2.0 * blur, 1.0, from_middle));
+		vec3 surface = textureLod(moon_picture, vec2(0.5) + vec2(place.x, -place.y), lod).rgb;
+		float turned = mix(0.6, 1.0, sqrt(towards)); // the rim gives us less light
+		vec3 colour = surface * moon_colours[i] * moon_brightness * (dark + lit) * turned;
 		seen = vec4(mix(seen.rgb, colour, solid), max(seen.a, solid));
-		relief = clamp(dot(surface, vec3(0.3, 0.6, 0.1)) / 0.3, 0.2, 2.5);
+		relief = clamp(dot(surface, vec3(0.3, 0.6, 0.1)) / 0.3, 0.2, 2.5) * mix(0.8, 1.0, turned);
 	}
 	return seen;
 }
