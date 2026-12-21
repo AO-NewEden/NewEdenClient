@@ -44,10 +44,17 @@ bool isInland(std::uint32_t playfield)
             || playfield == 800; // Borealis, above a mountain lake
 }
 
-bool isMuddy(std::uint32_t playfield)
+PlainWater plainWaterOf(std::uint32_t playfield)
 {
-    return playfield == 585 // Aegean
-            || playfield == 586; // Wartorn Valley, with the end of the same river
+    switch (playfield) {
+    case 585: // Aegean
+    case 586: // Wartorn Valley, with the end of the same river
+        return PlainWater::Muddy;
+    case 565: // Newland Desert
+        return PlainWater::Blue;
+    default:
+        return PlainWater::OfBiome;
+    }
 }
 
 bool mirrorsLand(Biome biome, std::uint32_t liquidType)

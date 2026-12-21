@@ -19,9 +19,14 @@ Biome biomeOf(std::uint32_t playfield);
 // that continues in the next playfield.
 bool isInland(std::uint32_t playfield);
 
-// Whether a playfield's plain water is a muddy river, brown from what it carries, and so are its
-// falls.
-bool isMuddy(std::uint32_t playfield);
+// How a playfield's plain water looks. Most have that of their biome.
+enum class PlainWater {
+    OfBiome,
+    Muddy, // rivers and falls that are brown from what they carry
+    Blue, // clear lakes with a light wind on them
+};
+
+PlainWater plainWaterOf(std::uint32_t playfield);
 
 // Whether a liquid mirrors the land around it: plain, swamp and blue green water do, and the brown
 // water of deserts. The type is a WaterTriangle's. The sea never does, though it's plain water.

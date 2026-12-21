@@ -33,6 +33,7 @@ uniform float lake_ripples : hint_range(0.0, 1.0) = 0.3; // of the ripples on ot
 uniform float mirror_ripples : hint_range(0.0, 1.0) = 0.12;
 uniform float mirror_strength : hint_range(0.0, 1.0) = 0.5; // 0.5 is like real water
 uniform float mirror_wind : hint_range(0.0, 1.0) = 0.0; // how steep the small waves of a wind are
+uniform float lake_wind : hint_range(0.0, 1.0) = 0.0; // the same, but only on clean water
 uniform float own_colour : hint_range(0.0, 1.0) = 0.65; // how much of it clean water mirrors no sky
 uniform float least_facing : hint_range(0.0, 0.1) = 0.08; // of clean water, see facing_normal()
 uniform float river_waves : hint_range(0.0, 1.0) = 0.27; // how steep they are where it runs fast
@@ -251,12 +252,13 @@ void fragment()
 	vec2 tilt = ripple_tilt(world.xz, eye_distance);
 	if (lake)
 		tilt *= mirrors ? mirror_ripples : lake_ripples;
-	if (mirrors && mirror_wind > 0.0) {
+	float wind = look == 0 ? max(mirror_wind, lake_wind) : mirror_wind;
+	if (mirrors && wind > 0.0) {
 		// Short waves with long crests, stronger where a gust touches the water.
 		vec2 waves = ripple(world.xz / vec2(9.0, 3.6) + TIME * vec2(0.01, 0.07))
 				+ ripple(world.xz / vec2(4.1, 1.9) + TIME * vec2(-0.02, 0.11)) * 0.7;
 		float gust = 0.7 + 0.6 * ripple(world.xz / 160.0 + TIME * 0.003).x;
-		tilt += waves * vec2(0.5, 1.0) * mirror_wind * max(gust, 0.2)
+		tilt += waves * vec2(0.5, 1.0) * wind * max(gust, 0.2)
 				/ (1.0 + eye_distance / 90.0);
 	}
 	River river = River(vec2(0.0), 0.0);

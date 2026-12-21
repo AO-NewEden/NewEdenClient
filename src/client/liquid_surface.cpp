@@ -125,13 +125,24 @@ const LakeLook MuddyRiver{{0.34f, 0.28f, 0.17f}, {0.29f, 0.25f, 0.15f}, {0.25f, 
 const godot::Vector4 MuddyDepths(1.2f, 2.8f, 3.8f, 5.0f); // metres; these rivers are shallow
 const godot::Color MuddyFoam(0.80f, 0.72f, 0.60f);
 
-void setLakeLooks(godot::ShaderMaterial &material, Biome biome, bool muddy)
+// An oasis lake: olive at the bank, and then as blue as a clear sky.
+const LakeLook BlueLake{{0.19f, 0.22f, 0.14f}, {0.14f, 0.25f, 0.30f}, {0.11f, 0.23f, 0.32f},
+                        {0.09f, 0.21f, 0.30f}, 0.16f};
+const godot::Vector4 BlueDepths(0.1f, 0.7f, 2.5f, 8.0f); // metres; it's blue close to the bank
+
+void setLakeLooks(godot::ShaderMaterial &material, Biome biome, PlainWater plain)
 {
+    const auto lookOf = [&](Water water) {
+        if (water == Water::Clean && plain == PlainWater::Muddy)
+            return MuddyRiver;
+        if (water == Water::Clean && plain == PlainWater::Blue)
+            return BlueLake;
+        return lakeLook(biome, water);
+    };
     godot::PackedColorArray shallow, middle, deep, deepest;
     godot::PackedFloat32Array clear;
     for (const Water water : {Water::Clean, Water::Oasis, Water::Brown, Water::Scum, Water::Swamp}) {
-        const LakeLook look = muddy && water == Water::Clean ? MuddyRiver
-                                                             : lakeLook(biome, water);
+        const LakeLook look = lookOf(water);
         shallow.push_back(look.shallow);
         middle.push_back(look.middle);
         deep.push_back(look.deep);
@@ -154,9 +165,14 @@ void setLakeLooks(godot::ShaderMaterial &material, Biome biome, bool muddy)
         material.set_shader_parameter("own_colour", 0.0f);
         material.set_shader_parameter("least_facing", 0.01f);
     } else { // rivers keep the colour of the lakes
-        material.set_shader_parameter("river_colour", lakeLook(biome, Water::Clean).middle * 1.3f);
+        material.set_shader_parameter("river_colour", lookOf(Water::Clean).middle * 1.3f);
     }
-    if (muddy) { // it hides what is in it, but mirrors the banks and a little of the sky
+    if (plain == PlainWater::Blue) { // the wind on it doesn't reach the ponds between their palms
+        material.set_shader_parameter("lake_depths", BlueDepths);
+        material.set_shader_parameter("lake_wind", 0.3f);
+        material.set_shader_parameter("own_colour", 0.5f);
+    }
+    if (plain == PlainWater::Muddy) { // it hides what is in it, but mirrors the banks and a little of the sky
         material.set_shader_parameter("wave_light", 0.3f); // more would look like a bed of gravel
         material.set_shader_parameter("lake_depths", MuddyDepths);
         material.set_shader_parameter("river_colour", godot::Color(0.29f, 0.27f, 0.165f));
@@ -520,7 +536,7 @@ bool LiquidSurface::load(std::span<const WaterTriangle> original, const Playfiel
             return false;
         material->set_shader_parameter("has_sea", seaMap.is_valid());
         material->set_shader_parameter("sea_map", seaMap);
-        setLakeLooks(**material, biome, isMuddy(playfield));
+        setLakeLooks(**material, biome, plainWaterOf(playfield));
         showFlow(**material, findRiverFlow(ground, water, sea, riverEnds(playfield)));
         addSurface(**mesh, others, material);
         if (!showQuads(m_spray, createSpray(water, ground), "res://fall_spray.tres", HighestSpray,

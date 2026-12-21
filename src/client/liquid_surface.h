@@ -24,7 +24,7 @@ class LiquidSurface : public godot::MeshInstance3D
 public:
     // Replaces the liquids, and leaves out what SeaSurface draws: the sea, and SeaSurface::map() of
     // it. The ground tells how deep they are. The playfield's biome decides how clean water looks,
-    // unless it's muddy, see isMuddy(). Returns false and sets error if they can't be drawn.
+    // unless plainWaterOf() says otherwise. Returns false and sets error if they can't be drawn.
     bool load(std::span<const WaterTriangle> original, const PlayfieldGround &ground,
               std::uint32_t playfield, const SeaMap &sea, const godot::Ref<godot::Texture2D> &seaMap, std::string &error);
 
