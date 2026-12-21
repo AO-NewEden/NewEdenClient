@@ -17,6 +17,7 @@ render_mode cull_disabled, depth_draw_always; // or a pool would show through th
 #include "res://sea_map.gdshaderinc"
 #include "res://ground_depth.gdshaderinc"
 
+global uniform float daylight; // 1 by day, and near 0 at night
 uniform bool has_sea = false;
 
 // Still water's colours at these depths in metres, for each kind of water in UV2.x.
@@ -219,8 +220,8 @@ void fragment()
 				INV_PROJECTION_MATRIX);
 		// A big lake keeps its own colour far away, where it would mirror little but the sky.
 		if (look == 0)
-			RADIANCE = vec4(mix(lake_middle[0] * 1.5, RADIANCE.rgb, RADIANCE.a),
-					mix(0.65, 1.0, RADIANCE.a));
+			RADIANCE = vec4(mix(lake_middle[0] * 1.5 * daylight, RADIANCE.rgb, RADIANCE.a),
+					mix(0.65 * daylight, 1.0, RADIANCE.a)); // at night only the sky is left to see
 	}
 	if (lake && look == 3) {
 		float sunken;

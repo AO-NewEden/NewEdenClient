@@ -100,9 +100,9 @@ void FlyCamera::saveScreenshot() const
             {"Direction", ascii(godot::vformat("%.1f degrees clockwise from north, "
                                                "%.1f degrees above the horizon",
                                                turn, turned.x))},
-            {"View", ascii(godot::vformat("--playfield=%d --view=%.1f,%.1f,%.1f,%.1f,%.1f",
-                                          m_playfield, place.x, place.y, -place.z, turn,
-                                          turned.x))}};
+            {"View", ascii(godot::vformat("--playfield=%d --view=%.1f,%.1f,%.1f,%.1f,%.1f%s",
+                                          m_playfield, place.x, place.y, -place.z, turn, turned.x,
+                                          m_isNight ? " --night" : ""))}};
 
     const godot::PackedByteArray picture =
             get_viewport()->get_texture()->get_image()->save_png_to_buffer();

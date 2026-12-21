@@ -50,7 +50,7 @@ godot --path game -- --game=<game folder> --playfield=565
 ```
 
 This draws Newland Desert. Try 540 for Old Athen or 4582 for ICC Shuttleport; `rdbinfo --playfields`
-lists the others, and says which have an open sea. Buildings and plants are still missing.
+lists the others, and says which have an open sea.
 
 The camera starts above the middle. `--view=<x>,<height>,<z>,<turn>,<tilt>` starts it somewhere else, in
 the game's coordinates and degrees. This stands at the water's edge of ICC Shuttleport's beach:
@@ -58,6 +58,8 @@ the game's coordinates and degrees. This stands at the water's edge of ICC Shutt
 ```sh
 godot --path game -- --game=<game folder> --playfield=4582 --view=985,24,765,80,-10
 ```
+
+Add `--night` to see it by moonlight.
 
 | Control | Action |
 | --- | --- |

@@ -9,3 +9,10 @@ config/features=PackedStringArray("4.7", "Forward Plus")
 [rendering]
 
 renderer/rendering_method="forward_plus"
+
+[shader_globals]
+
+daylight={
+"type": "float",
+"value": 1.0
+}

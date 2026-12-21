@@ -21,8 +21,12 @@ public:
     void _process(double seconds) override;
     void _unhandled_input(const godot::Ref<godot::InputEvent> &event) override;
 
-    // The playfield it looks at, for its screenshots.
-    void setPlayfield(std::int64_t id) { m_playfield = id; }
+    // The playfield it looks at, and whether by night, for its screenshots.
+    void setPlayfield(std::int64_t id, bool isNight)
+    {
+        m_playfield = id;
+        m_isNight = isNight;
+    }
 
 protected:
     static void _bind_methods();
@@ -31,6 +35,7 @@ private:
     void saveScreenshot() const;
 
     std::int64_t m_playfield = 0;
+    bool m_isNight = false;
 };
 
 } // namespace neweden

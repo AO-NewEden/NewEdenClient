@@ -28,6 +28,15 @@ rotation_degrees = Vector3(-40, 50, 0)
 shadow_enabled = true
 directional_shadow_max_distance = 600.0
 
+[node name="Moon" type="DirectionalLight3D" parent="."]
+visible = false
+rotation_degrees = Vector3(-48, -130, 0)
+light_color = Color(0.68, 0.79, 1, 1)
+light_energy = 0.28
+light_angular_distance = 0.5
+shadow_enabled = true
+directional_shadow_max_distance = 600.0
+
 [node name="Terrain" type="PlayfieldTerrain" parent="."]
 
 [node name="Liquids" type="LiquidSurface" parent="."]
