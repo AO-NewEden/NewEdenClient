@@ -30,6 +30,11 @@ Biome biomeOf(std::uint32_t playfield)
     }
 }
 
+bool isInland(std::uint32_t playfield)
+{
+    return playfield == 566; // Newland City, by the lake in Newland
+}
+
 bool mirrorsLand(Biome biome, std::uint32_t liquidType)
 {
     return biome == Biome::Desert

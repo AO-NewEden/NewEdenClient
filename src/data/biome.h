@@ -14,6 +14,10 @@ enum class Biome {
 
 Biome biomeOf(std::uint32_t playfield);
 
+// Whether a playfield has no sea, though its water looks like one to findSea(): a lake that
+// continues in the next playfield.
+bool isInland(std::uint32_t playfield);
+
 // Whether a liquid mirrors the land around it: plain, swamp, brown and blue green water in a desert
 // are dark, calm lakes. The type is a WaterTriangle's. The sea never does, though it's plain water.
 bool mirrorsLand(Biome biome, std::uint32_t liquidType);

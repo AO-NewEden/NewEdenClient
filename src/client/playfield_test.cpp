@@ -186,13 +186,14 @@ godot::String PlayfieldTest::finish()
 
     std::string error;
     const float cellSize = m_ground.cellSize;
-    const Biome biome = biomeOf(std::uint32_t(m_playfield));
+    const auto id = std::uint32_t(m_playfield);
+    const Biome biome = biomeOf(id);
     const auto textures = m_tiles->textures(error);
     std::vector<PlacedModel> statics;
     statics.reserve(m_objects.objects.size());
     for (const PlacedObject &object : m_objects.objects)
         statics.push_back({&m_objects.models.at(object.model), placementOf(object)});
-    const SeaMap seaMap = findSea(m_ground, m_water, statics);
+    const SeaMap seaMap = isInland(id) ? SeaMap() : findSea(m_ground, m_water, statics);
     markObjectsAtWater(m_objects.objects, m_objects.models, m_water, biome, seaMap);
     if (!textures || !sea->load(seaMap, cellSize, error)
         || !liquids->load(m_water, m_ground, biome, sea->map(), error)

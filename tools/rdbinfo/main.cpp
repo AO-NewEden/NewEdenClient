@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Lists what a game installation's resource database contains, and can check every record.
+#include "biome.h"
 #include "model.h"
 #include "placed_objects.h"
 #include "playfield_ground.h"
@@ -115,7 +116,7 @@ std::size_t listPlayfields(const ResourceDatabase &database, const std::filesyst
                   << " to " << highest << "\t" << ground->tileTextures.size() << " tiles";
         for (const auto &[type, triangles] : liquids)
             std::cout << "\tliquid " << type << ": " << triangles << " triangles";
-        if (!neweden::findSea(*ground, *water).points.empty())
+        if (!neweden::isInland(entry.id) && !neweden::findSea(*ground, *water).points.empty())
             std::cout << "\tsea";
         const auto objects = readObjects(folder, entry.id, error);
         if (objects) {
