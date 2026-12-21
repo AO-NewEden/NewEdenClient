@@ -2,7 +2,7 @@
 // Draws lakes, rivers and other liquids, but not lava. COLOR is the liquid's colour, and its alpha
 // how hard it is to see through. UV.x is 1 for water that can be part of the open sea.
 // UV2.x is 1 for clean water, 2 for swamp water, 3 for the brown water of deserts and 4 for their
-// ponds with scum. UV2.y is 1 for liquids that lie still, and 2 if they also mirror the land around
+// ponds with scum. It's 5 for toxic sludge, which glows day and night. UV2.y is 1 for liquids that lie still, and 2 if they also mirror the land around
 // them. CUSTOM0.xy is the direction the nearest fall runs in across the map, CUSTOM0.z how much this
 // looks like it, and CUSTOM0.w how much a fall that lands here churns it up, see
 // src/data/liquid_shape.h.
@@ -38,7 +38,9 @@ uniform vec3 scum_dark : source_color = vec3(0.16, 0.19, 0.08);
 uniform vec3 scum_light : source_color = vec3(0.37, 0.37, 0.17);
 uniform vec2 scum_cover = vec2(0.72, 0.28); // the share it covers by the shore, and where it's deep
 
-uniform vec3 foam_colour : source_color = vec3(1.0, 0.98, 0.94); // the sky makes it bluer
+uniform vec3 toxic_glow : source_color = vec3(0.22, 1.0, 0.08);
+
+uniform vec3 foam_colour: source_color = vec3(1.0, 0.98, 0.94); // the sky makes it bluer
 uniform float fall_speed = 6.5; // metres a second, of the slowest strands
 
 varying vec3 world;
@@ -164,13 +166,27 @@ float foam_at(vec2 place, vec2 way, float splash)
 	return smoothstep(0.42, 0.62, height + splash * 0.8 - 0.42);
 }
 
+// How brightly toxic sludge glows at a place. Slow swirls push it around, with bright threads where
+// they meet.
+float toxic_light(vec2 place)
+{
+	vec2 swirl = vec2(noise(place / 270.0 + TIME * 0.0011), noise(place.yx / 230.0 - TIME * 0.0009));
+	vec2 bent = place + (swirl - 0.5) * 55.0;
+	float clouds = noise(bent / 410.0 - TIME * 0.0008);
+	float thread = 1.0 - smoothstep(0.0, 0.09, abs(noise(bent / 290.0 + TIME * 0.001) - 0.5));
+	float grain = noise(bent / 60.0);
+	return 0.2 + 0.3 * smoothstep(0.25, 0.75, clouds)
+			+ 0.3 * thread * thread * smoothstep(0.2, 0.7, grain);
+}
+
 void fragment()
 {
 	if (has_sea && UV.x > 0.5 && is_sea(world.xz))
 		discard; // sea.gdshader draws it
 
 	float eye_distance = length(VERTEX);
-	bool lake = UV2.x > 0.5 && UV2.y > 0.5;
+	bool toxic = UV2.x > 4.5;
+	bool lake = UV2.x > 0.5 && !toxic && UV2.y > 0.5;
 	int look = clamp(int(UV2.x - 0.5), 0, 3);
 	bool mirrors = lake && UV2.y > 1.5;
 	vec2 tilt = ripple_tilt(world.xz, eye_distance);
@@ -211,6 +227,10 @@ void fragment()
 				? mix(1.2, 0.5, smoothstep(0.0, 6.0, depth_below(world))) : 1.0;
 		ALBEDO = tint * darker * (1.0 - clear);
 		EMISSION = behind;
+		if (toxic) {
+			ALBEDO *= 0.6;
+			EMISSION += toxic_glow * toxic_light(world.xz) * (1.0 - clear);
+		}
 	}
 	ROUGHNESS = 0.08;
 	SPECULAR = lake ? 0.12 : 0.25; // a lake's own colour shows more than the sky's

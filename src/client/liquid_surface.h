@@ -38,6 +38,7 @@ private:
 
     godot::MultiMeshInstance3D *m_bursts = nullptr; // what the lava's hot spots throw up
     godot::MultiMeshInstance3D *m_spray = nullptr; // where waterfalls land
+    godot::Node3D *m_toxicGlow = nullptr; // lights along the shores of toxic liquid
 };
 
 } // namespace neweden

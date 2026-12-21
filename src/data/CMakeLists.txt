@@ -49,6 +49,8 @@ add_library(neweden-data STATIC
     texture_cache.h
     texture_compressor.cpp
     texture_compressor.h
+    toxic_glow.cpp
+    toxic_glow.h
 )
 
 target_compile_features(neweden-data PUBLIC cxx_std_20)

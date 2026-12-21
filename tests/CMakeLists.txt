@@ -27,6 +27,7 @@ add_executable(neweden-data-tests
     sky_dome_test.cpp
     texture_cache_test.cpp
     texture_compressor_test.cpp
+    toxic_glow_test.cpp
 )
 target_compile_options(neweden-data-tests PRIVATE -Wall -Wextra)
 target_compile_definitions(neweden-data-tests PRIVATE

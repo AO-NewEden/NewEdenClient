@@ -16,6 +16,7 @@ namespace StillLiquid {
 constexpr std::uint32_t Plain = 0; // the sea too
 constexpr std::uint32_t Lava = 2;
 constexpr std::uint32_t Swamp = 4;
+constexpr std::uint32_t Toxic = 6;
 constexpr std::uint32_t Brown = 8;
 constexpr std::uint32_t BlueGreen = 10;
 } // namespace StillLiquid

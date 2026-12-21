@@ -4,11 +4,13 @@
 #include "lava_flow.h"
 #include "lava_vents.h"
 #include "liquid_shape.h"
+#include "toxic_glow.h"
 
 #include <godot_cpp/classes/array_mesh.hpp>
 #include <godot_cpp/classes/image.hpp>
 #include <godot_cpp/classes/image_texture.hpp>
 #include <godot_cpp/classes/multi_mesh.hpp>
+#include <godot_cpp/classes/omni_light3d.hpp>
 #include <godot_cpp/classes/quad_mesh.hpp>
 #include <godot_cpp/classes/resource_loader.hpp>
 #include <godot_cpp/classes/shader_material.hpp>
@@ -28,6 +30,7 @@ namespace {
 
 constexpr float HighestBurst = 25; // metres, how far smoke gets from its vent
 constexpr float HighestSpray = 25; // metres, how far mist gets from a fall's foot
+constexpr std::uint32_t LiquidLayer = 2; // the render layer that only liquids are in
 
 // The original game's colours, except for lava. Alpha is how hard the liquid is to see through.
 // Falling liquids have the odd numbers, and look like the still one below them.
@@ -55,7 +58,7 @@ std::optional<godot::Color> liquidColour(std::uint32_t type)
     }
 }
 
-enum class Water { None, Clean, Swamp, Brown, Scum }; // as in liquid.gdshader
+enum class Water { None, Clean, Swamp, Brown, Scum, Toxic }; // as in liquid.gdshader
 
 Water waterKind(std::uint32_t type, Biome biome)
 {
@@ -70,8 +73,10 @@ Water waterKind(std::uint32_t type, Biome biome)
         return Water::Swamp;
     case 8:
         return biome == Biome::Desert ? Water::Brown : Water::None; // elsewhere it's mud
+    case StillLiquid::Toxic:
+        return Water::Toxic;
     default:
-        return Water::None; // toxic waste, mud and the like
+        return Water::None; // mud and the like
     }
 }
 
@@ -339,6 +344,28 @@ godot::Ref<godot::MultiMesh> createSpray(std::span<const WaterTriangle> water,
     return createQuads(instances);
 }
 
+// The green light that toxic liquid throws on its shores. Null if there is none.
+godot::Node3D *createToxicGlow(const PlayfieldGround &ground, std::span<const WaterTriangle> water)
+{
+    const auto places = findToxicGlow(ground, water);
+    if (places.empty())
+        return nullptr;
+    auto *lights = memnew(godot::Node3D);
+    for (const auto &[x, height, z] : places) {
+        auto *light = memnew(godot::OmniLight3D);
+        light->set_position({x, height, -z});
+        light->set_color({0.2f, 1, 0.1f});
+        light->set_param(godot::Light3D::PARAM_ENERGY, 3);
+        light->set_param(godot::Light3D::PARAM_RANGE, 24);
+        light->set_cull_mask(~LiquidLayer); // the liquid would show each of them as a spot
+        light->set_enable_distance_fade(true);
+        light->set_distance_fade_begin(200);
+        light->set_distance_fade_length(60);
+        lights->add_child(light);
+    }
+    return lights;
+}
+
 // Everything the vents can throw up, and what always splashes up where falls run into a pool.
 // The shader hides what isn't in the air. Null if there is none of it.
 godot::Ref<godot::MultiMesh> createBursts(const LavaVents &vents,
@@ -433,6 +460,12 @@ bool LiquidSurface::load(std::span<const WaterTriangle> original, const Playfiel
         if (quads)
             quads->set_multimesh({});
     }
+    set_layer_mask(LiquidLayer);
+    if (m_toxicGlow)
+        m_toxicGlow->queue_free();
+    m_toxicGlow = createToxicGlow(ground, original);
+    if (m_toxicGlow)
+        add_child(m_toxicGlow);
 
     const std::vector<WaterTriangle> water = markSteepWater(original);
     const Surface lava = createLava(water);
