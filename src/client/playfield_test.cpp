@@ -12,7 +12,6 @@
 
 #include <godot_cpp/classes/camera3d.hpp>
 #include <godot_cpp/classes/label.hpp>
-#include <godot_cpp/classes/light3d.hpp>
 #include <godot_cpp/classes/os.hpp>
 #include <godot_cpp/classes/progress_bar.hpp>
 #include <godot_cpp/classes/rendering_server.hpp>
@@ -130,14 +129,14 @@ void PlayfieldTest::showEnd(const godot::String &error)
     set_process(false);
 }
 
-// Puts the moons and the stars in the place of the sun and its sky.
+// Puts the moons and the stars in the place of the suns and their sky.
 godot::String PlayfieldTest::makeNight()
 {
     auto *world = get_node<godot::WorldEnvironment>("WorldEnvironment");
-    auto *sun = get_node<godot::Light3D>("Sun");
-    if (!world || !sun || !m_night->replaceSky(*world))
+    auto *suns = get_node<godot::Node3D>("Suns");
+    if (!world || !suns || !m_night->replaceSky(*world))
         return "The test scene has no night";
-    sun->hide();
+    suns->hide();
     // For shaders that add light of their own.
     godot::RenderingServer::get_singleton()->global_shader_parameter_set("daylight", NightLight);
     return {};

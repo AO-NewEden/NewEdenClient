@@ -23,7 +23,7 @@ namespace neweden {
 //   --textures=<a folder filled by neweden-textures> --night
 //
 // Without --textures, it looks for a folder "textures" next to the program. With --night, the moons
-// shine instead of the sun.
+// shine instead of the suns.
 //
 // The view is where the camera starts, in the game's coordinates. Turn is in degrees clockwise from
 // north, and tilt in degrees above the horizon.
@@ -31,7 +31,8 @@ namespace neweden {
 // Its scene has to contain a PlayfieldTerrain "Terrain", a LiquidSurface "Liquids", a SeaSurface
 // "Sea", a PlayfieldObjects "Objects", a Camera3D "Camera", a Label "Interface/Message", which shows
 // what is going on or what went wrong, and a ProgressBar "Interface/Progress". For the night it also
-// needs a WorldEnvironment "WorldEnvironment", a light "Sun" and a NightSky "Night".
+// needs a WorldEnvironment "WorldEnvironment", a Node3D "Suns" with the lights of the day, and a
+// NightSky "Night".
 class PlayfieldTest : public godot::Node3D
 {
     GDCLASS(PlayfieldTest, godot::Node3D)
