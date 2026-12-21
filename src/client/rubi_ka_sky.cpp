@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "rubi_ka_sky.h"
 
+#include "biome.h"
 #include "original_texture.h"
 #include "playfield_ground.h"
 #include "resource_database.h"
@@ -30,6 +31,21 @@ constexpr float NightLight = 0.05f; // of the light by day
 
 const godot::Color SandColour(0.76f, 0.55f, 0.36f); // in the air, in full daylight
 constexpr float ThickestSand = 0.028f; // the fog's density: little is left after a hundred metres
+
+// What each kind of aurora makes of the night's light on the ground.
+const std::array<godot::Color, AuroraKinds> AuroraGlow{{{0.14f, 0.42f, 0.32f},
+                                                        {0.14f, 0.42f, 0.27f},
+                                                        {0.42f, 0.24f, 0.36f},
+                                                        {0.3f, 0.25f, 0.5f},
+                                                        {0.42f, 0.2f, 0.26f}}};
+
+constexpr float CycleSeconds = 20; // for each kind, when they are shown one after the other
+
+// Its waves move in real time, however fast the sky does. They repeat after an hour.
+float auroraSeconds()
+{
+    return float(double(godot::Time::get_singleton()->get_ticks_msec() % 3600000) / 1000);
+}
 
 void warn(const char *what, const std::string &reason)
 {
@@ -205,7 +221,7 @@ DesertWeather RubiKaSky::weatherAt(double time) const
     return weather;
 }
 
-bool RubiKaSky::showIn(const godot::WorldEnvironment &world, Biome biome)
+bool RubiKaSky::showIn(const godot::WorldEnvironment &world, std::uint32_t playfield)
 {
     const godot::Ref<godot::Environment> environment = world.get_environment();
     const godot::Ref<godot::Sky> sky = environment.is_valid() ? environment->get_sky()
@@ -225,11 +241,19 @@ bool RubiKaSky::showIn(const godot::WorldEnvironment &world, Biome biome)
     if (!find("Sun", m_sun) || !find("LargeMoon", m_moons[0]) || !find("SmallMoon", m_moons[1])
         || !find("MediumMoon", m_moons[2]))
         return false;
-    if (biome == Biome::Desert) {
+    if (biomeOf(playfield) == Biome::Desert) {
         m_sand = get_node<SandStorm>("Sand");
         if (!m_sand || !m_sand->load())
             return false;
     }
+    if (hasAurorae(playfield)) {
+        m_aurora = get_node<godot::GeometryInstance3D>("Aurora");
+        m_auroraMaterial = m_aurora ? m_aurora->get_material_override()
+                                    : godot::Ref<godot::Material>();
+        if (m_auroraMaterial.is_null())
+            return false;
+    }
+    m_nightColour = environment->get_ambient_light_color();
 
     godot::PackedColorArray colours;
     for (const Light &moon : m_moons)
@@ -266,9 +290,13 @@ void RubiKaSky::_process(double)
     if (m_environment.is_null())
         return;
     paintClouds();
+    if (m_aurora && m_aurora->is_visible())
+        m_auroraMaterial->set_shader_parameter("aurora_seconds", auroraSeconds());
     const double time = now();
     if (std::abs(time - m_shown) >= UpdateStep) // every update renders the sky's light anew
         update(time);
+    else if (m_cyclesAurorae)
+        showAurora(time); // or it would fade in steps
 }
 
 // Starts to paint them when they are needed, and shows them once they are ready.
@@ -299,6 +327,31 @@ void RubiKaSky::paintClouds()
     m_cloudWork.reset();
     m_cloudPainter.reset();
     m_cloudMap = {};
+}
+
+void RubiKaSky::showAurora(double time)
+{
+    if (!m_aurora)
+        return;
+    Aurora aurora = auroraAt(time);
+    if (m_auroraKind)
+        aurora = {1, *m_auroraKind, aurora.shape};
+    if (m_cyclesAurorae) {
+        const float turns = auroraSeconds() / CycleSeconds;
+        const float since = (turns - std::floor(turns)) * CycleSeconds;
+        aurora = {rise(0, 2, since) * (1 - rise(CycleSeconds - 2, CycleSeconds, since)),
+                  AuroraKind(int(turns) % AuroraKinds), aurora.shape};
+    }
+    aurora.strength *= m_auroraClear;
+    m_aurora->set_visible(aurora.strength > 0.001f);
+    for (const godot::Ref<godot::ShaderMaterial> &material : {m_material, m_auroraMaterial}) {
+        material->set_shader_parameter("aurora", aurora.strength);
+        material->set_shader_parameter("aurora_kind", std::int32_t(aurora.kind));
+        material->set_shader_parameter("aurora_shape", aurora.shape);
+        material->set_shader_parameter("aurora_seconds", auroraSeconds());
+    }
+    m_environment->set_ambient_light_color(
+            m_nightColour.lerp(AuroraGlow.at(std::size_t(aurora.kind)), 0.3f * aurora.strength));
 }
 
 void RubiKaSky::update(double time)
@@ -371,6 +424,8 @@ void RubiKaSky::update(double time)
         shine(*m_moons[i].node, moon, m_moons[i].colour,
               m_moons[i].energy * lit * night * rise(-3, 10, degreesUp(moon)) * throughSand);
     }
+    m_auroraClear = night * night * (1 - storm) * (1 - storm); // none by day, or behind the sand
+    showAurora(time);
     // By day the sky lights the shadows, and by night a dim colour of the scene's does.
     m_environment->set_ambient_light_sky_contribution(day);
     m_lampLight = 1 - rise(0.35f, 0.75f, day * std::lerp(1.0f, 0.4f, storm));

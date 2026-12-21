@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
+#include "aurora.h"
 #include "background_work.h"
-#include "biome.h"
 #include "cirrus_map.h"
 #include "mipmaps.h"
 #include "model.h"
@@ -11,6 +11,7 @@
 #include "weather.h"
 
 #include <godot_cpp/classes/environment.hpp>
+#include <godot_cpp/classes/geometry_instance3d.hpp>
 #include <godot_cpp/classes/light3d.hpp>
 #include <godot_cpp/classes/node3d.hpp>
 #include <godot_cpp/classes/shader_material.hpp>
@@ -36,7 +37,8 @@ class ResourceDatabase;
 //
 // Its scene has to contain a DirectionalLight3D "Sun", for the large one, and one for each moon,
 // "LargeMoon", "SmallMoon" and "MediumMoon". Their colour and energy are those high in the sky. It
-// turns them itself. It also needs a SandStorm "Sand".
+// turns them itself. It also needs a SandStorm "Sand", and a GeometryInstance3D "Aurora" with
+// aurora.gdshader, see aurora.h.
 class RubiKaSky : public godot::Node3D
 {
     GDCLASS(RubiKaSky, godot::Node3D)
@@ -52,6 +54,12 @@ public:
     void setCirrusKind(CirrusKind kind) { m_cirrusKind = kind; }
     void setStorm(float storm) { m_storm = storm; }
 
+    // Shows an aurora of this kind every night, in the playfields that have them.
+    void setAurora(AuroraKind kind) { m_auroraKind = kind; }
+
+    // The same, with one kind after the other.
+    void cycleAurorae() { m_cyclesAurorae = true; }
+
     // The time it shows, as setTime() takes it.
     godot::String timeText() const;
 
@@ -65,9 +73,9 @@ public:
     std::size_t done() const { return m_work ? m_work->done() : 0; }
     bool isFinished() const { return !m_work || m_work->isFinished(); }
 
-    // Shows it in a world with sky.gdshader, once it's finished. Returns false if that, a light or
-    // the sand is missing.
-    bool showIn(const godot::WorldEnvironment &world, Biome biome);
+    // Shows it in a world with sky.gdshader, once it's finished, as it is above a playfield. Returns
+    // false if that, a light, the sand or the aurora is missing.
+    bool showIn(const godot::WorldEnvironment &world, std::uint32_t playfield);
 
     void _process(double seconds) override;
 
@@ -87,6 +95,7 @@ private:
     void update(double time);
     DesertWeather weatherAt(double time) const;
     void paintClouds();
+    void showAurora(double time);
 
     double m_start = 0; // the time shown when the program started; 0 for the player's own
     double m_speed = 1;
@@ -96,6 +105,12 @@ private:
     std::optional<CirrusKind> m_cirrusKind;
     std::optional<float> m_storm;
     SandStorm *m_sand = nullptr; // null where there is no desert
+    std::optional<AuroraKind> m_auroraKind; // of every night, instead of the night's own
+    bool m_cyclesAurorae = false;
+    float m_auroraClear = 0; // how much of an aurora could be seen at the last update
+    godot::GeometryInstance3D *m_aurora = nullptr; // null where there are none
+    godot::Ref<godot::ShaderMaterial> m_auroraMaterial;
+    godot::Color m_nightColour; // the scene's ambient light
 
     godot::Ref<godot::Environment> m_environment; // null until it's shown
     godot::Ref<godot::ShaderMaterial> m_material;

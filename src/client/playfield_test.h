@@ -22,10 +22,12 @@ namespace neweden {
 //   --game=<the game's folder> --playfield=<id> --view=<x>,<height>,<z>,<turn>,<tilt>
 //   --textures=<a folder filled by neweden-textures> --time=<time> --time-speed=<number>
 //   --cirrus=<from 0 to 1> --cirrus-kind=<bands or feathers> --storm=<from 0 to 1>
+//   --aurora=<ribbons, curtains, fan, violet, crimson, or cycle for one after the other>
 //
 // Without --textures, it looks for a folder "textures" next to the program. The sky follows the
 // computer's clock, or starts at the time, see RubiKaSky::setTime(). It moves that many times as fast
-// as in reality, and not at all with 0. The last three fix the weather of a desert.
+// as in reality, and not at all with 0. The next three fix the weather of a desert, and the last one
+// shows that aurora every night in the playfields that have them.
 //
 // The view is where the camera starts, in the game's coordinates. Turn is in degrees clockwise from
 // north, and tilt in degrees above the horizon.

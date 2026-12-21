@@ -1,11 +1,15 @@
-[gd_scene load_steps=6 format=3]
+[gd_scene load_steps=8 format=3]
 
 [ext_resource type="Shader" path="res://sky.gdshader" id="sky_shader"]
 [ext_resource type="Texture2D" path="res://wave_noise.tres" id="noise"]
+[ext_resource type="Material" path="res://aurora.tres" id="aurora"]
 
 [sub_resource type="ShaderMaterial" id="sky_material"]
 shader = ExtResource("sky_shader")
 shader_parameter/ring_noise = ExtResource("noise")
+
+[sub_resource type="QuadMesh" id="screen"]
+size = Vector2(2, 2)
 
 [sub_resource type="Sky" id="sky"]
 sky_material = SubResource("sky_material")
@@ -57,6 +61,13 @@ light_energy = 0.17
 sky_mode = 1
 shadow_enabled = true
 directional_shadow_max_distance = 600.0
+
+[node name="Aurora" type="MeshInstance3D" parent="Sky"]
+visible = false
+custom_aabb = AABB(-100000, -100000, -100000, 200000, 200000, 200000)
+material_override = ExtResource("aurora")
+cast_shadow = 0
+mesh = SubResource("screen")
 
 [node name="Sand" type="SandStorm" parent="Sky"]
 

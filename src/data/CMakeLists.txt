@@ -1,11 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Game file reading. Must not depend on Godot.
 add_library(neweden-data STATIC
+    aurora.cpp
+    aurora.h
     background_work.cpp
     background_work.h
     biome.cpp
     biome.h
     byte_reader.h
+    chance.h
     cirrus_map.cpp
     cirrus_map.h
     dds_file.cpp

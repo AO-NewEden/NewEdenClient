@@ -18,6 +18,7 @@
 #include <godot_cpp/classes/world_environment.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 
+#include <array>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -40,6 +41,17 @@ godot::String text(const std::string &utf8)
 std::filesystem::path toPath(const godot::String &path)
 {
     return reinterpret_cast<const char8_t *>(path.utf8().get_data());
+}
+
+std::optional<AuroraKind> auroraKindNamed(const godot::String &name)
+{
+    constexpr std::array<const char *, AuroraKinds> Names{"ribbons", "curtains", "fan", "violet",
+                                                          "crimson"};
+    for (std::size_t i = 0; i < Names.size(); ++i) {
+        if (name == godot::String(Names[i]))
+            return AuroraKind(i);
+    }
+    return std::nullopt;
 }
 
 } // namespace
@@ -159,6 +171,10 @@ godot::String PlayfieldTest::start()
             m_sky->setCirrusKind(CirrusKind::Feathers);
         } else if (argument.begins_with("--storm=") && value.is_valid_float()) {
             m_sky->setStorm(godot::Math::clamp(float(value.to_float()), 0.0f, 1.0f));
+        } else if (argument.begins_with("--aurora=") && auroraKindNamed(value)) {
+            m_sky->setAurora(*auroraKindNamed(value));
+        } else if (argument == godot::String("--aurora=cycle")) {
+            m_sky->cycleAurorae();
         } else {
             return godot::vformat("Unknown option: %s", argument);
         }
@@ -226,7 +242,7 @@ godot::String PlayfieldTest::finish()
         return godot::vformat("Can't draw playfield %d: %s", m_playfield, text(error));
     objects->load(m_objects, m_objectTextures->textures());
     m_shownObjects = objects;
-    if (!m_sky->showIn(*world, biome))
+    if (!m_sky->showIn(*world, id))
         return "The test scene's sky is incomplete";
 
     if (auto *flying = godot::Object::cast_to<FlyCamera>(camera))

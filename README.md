@@ -68,6 +68,10 @@ Deserts have thin clouds now and then, and sand storms, which everyone in the wo
 moment. `--storm=1` and `--cirrus=1` show them at once, and 0 keeps them away. There are two kinds of
 clouds: `--cirrus-kind=bands` and `--cirrus-kind=feathers`.
 
+In Avalon (505), Mort (560), Perpetual Wastelands (570) and Three Craters West and East (6101, 6102),
+one night in ten has an aurora in the north. `--aurora=ribbons` shows one every night; the others are
+`curtains`, `fan`, `violet` and `crimson`, and `cycle` shows one after the other.
+
 | Control | Action |
 | --- | --- |
 | W, A, S, D | Fly |

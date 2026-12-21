@@ -67,6 +67,8 @@ uniform vec3 cloud_colour : source_color = vec3(0.95, 0.96, 0.98);
 uniform float storm : hint_range(0.0, 1.0) = 0.0;
 uniform vec3 sand_colour : source_color = vec3(0.7, 0.5, 0.32); // as bright as the hour makes it
 
+#include "res://aurora.gdshaderinc"
+
 // Adds a sun to the sky: a disc that is white in its middle, and a glow around it.
 // Covered is how much a moon hides of what is behind it there.
 vec3 with_sun(vec3 sky, vec3 eye, int which, vec3 glow, float covered)
@@ -236,6 +238,8 @@ void sky()
 		lit = mix(lit, mix(dusk_far, dusk_near, 0.35 + 0.65 * near) * 1.1, twilight * 0.8);
 		colour = mix(colour, lit, cirrus_at(EYEDIR) * 0.9);
 	}
+	if (AT_CUBEMAP_PASS) // only for what mirrors the sky, see aurora.gdshader
+		colour += aurora_light(EYEDIR, 12);
 	if (storm > 0.0) {
 		// The sand is thickest near the ground. Overhead, the suns are pale discs behind it.
 		float cover = 1.0 - pow(1.0 - storm, 1.5) * (1.0 - storm * 0.5);
