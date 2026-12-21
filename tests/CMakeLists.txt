@@ -30,6 +30,7 @@ add_executable(neweden-data-tests
     sea_map_test.cpp
     sky_dome_test.cpp
     sky_motion_test.cpp
+    snow_free_test.cpp
     texture_cache_test.cpp
     texture_compressor_test.cpp
     toxic_glow_test.cpp

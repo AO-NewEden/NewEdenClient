@@ -58,6 +58,8 @@ add_library(neweden-data STATIC
     sky_dome.h
     sky_motion.cpp
     sky_motion.h
+    snow_free.cpp
+    snow_free.h
     texture_cache.cpp
     texture_cache.h
     texture_compressor.cpp
