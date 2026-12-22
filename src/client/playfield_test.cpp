@@ -10,6 +10,7 @@
 #include "resource_database.h"
 #include "sea_map.h"
 #include "sea_surface.h"
+#include "sky_depth.h"
 #include "snow_free.h"
 #include "snowless.h"
 #include "texture_cache.h"
@@ -291,6 +292,13 @@ godot::String PlayfieldTest::finish()
     const godot::Ref<godot::Texture2D> snowCover = createSnowTexture(snow);
     terrain->showSnow(snowCover);
     objects->load(m_objects, m_objectTextures->textures(), snowCover);
+    if (snowCover.is_valid()) {
+        auto *skyDepth = get_node<SkyDepth>("SkyDepth");
+        if (!skyDepth)
+            return "The test scene has no SkyDepth";
+        camera->set_cull_mask_value(SkyDepth::SkyLayer, false);
+        skyDepth->start(camera);
+    }
     m_shownObjects = objects;
     m_sky->setWhiteChristmas(!snow.snow.empty());
     if (!m_sky->showIn(*world, id))

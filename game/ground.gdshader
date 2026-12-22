@@ -4,6 +4,7 @@
 shader_type spatial;
 
 #include "res://lava_melt.gdshaderinc"
+#include "res://sky_depth.gdshaderinc"
 
 // One texel for each cell: the low and high byte of its layer, its array, and how it's turned.
 uniform sampler2D cells : filter_nearest, repeat_disable;
@@ -15,6 +16,7 @@ uniform sampler2D lava_shares : filter_linear, repeat_disable, hint_default_blac
 uniform bool has_snow = false;
 uniform sampler2D snow_cover : filter_linear, repeat_disable, hint_default_black;
 uniform float snow_cell = 1.0;
+uniform float least_snow_up = 0.7071; // no snow on slopes of 45 degrees or more (Joe decided)
 
 varying vec3 world;
 
@@ -88,9 +90,10 @@ void fragment()
 		// The map counts z towards the north, as the game does; a point stands for each texel.
 		vec2 game = vec2(world.x, -world.z) / snow_cell;
 		float cover = texture(snow_cover, (game + 0.5) / vec2(textureSize(snow_cover, 0))).r;
-		// It slides off slopes steeper than about 50 degrees.
 		float up = (INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).y;
-		float lying = smoothstep(0.6, 0.78, up);
+		// None on slopes of 45 degrees or more, nor under anything (the sky-depth map).
+		float lying = smoothstep(least_snow_up - 0.01, least_snow_up + 0.01, up)
+				* open_sky(world, 0.3);
 		// A ragged edge, but none where the map allows no snow at all.
 		float ragged = noise(still / 6.0) * 0.5 + noise(still / 1.7) * 0.2 - 0.35;
 		float snow = smoothstep(0.25, 0.7, cover * lying + ragged) * step(0.004, cover);

@@ -35,8 +35,8 @@ public:
     // The middle of the playfield, on the ground.
     godot::Vector3 middle() const;
 
-    // Covers the ground with snow, as much as the map from createSnowTexture() allows. Call it after
-    // load().
+    // Covers the ground with snow, as much as the map from createSnowTexture() allows, and where
+    // the sky-depth map shows nothing above it (see SkyDepth). Call it after load().
     void showSnow(const godot::Ref<godot::Texture2D> &snow);
 
 protected:

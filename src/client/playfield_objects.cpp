@@ -7,6 +7,8 @@
 #include "pipe.h"
 #include "playfield_ground.h"
 #include "resource_database.h"
+#include "sky_depth.h"
+#include "snow_cover.h"
 #include "snow_free.h"
 
 #include <godot_cpp/classes/array_mesh.hpp>
@@ -20,6 +22,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <future>
+#include <map>
 #include <set>
 #include <string>
 #include <tuple>
@@ -165,6 +169,82 @@ void append(Surface &surface, const Model::Part &part)
         surface.corners.push_back(first + corner);
 }
 
+// The snow over a model where it stands (see makeSnowCover()), drawn with material; null if none
+// lies on it.
+godot::Ref<godot::ArrayMesh> createSnowMesh(const SnowCoverMesh &cover,
+                                            const godot::Ref<godot::Material> &material)
+{
+    if (cover.corners.empty())
+        return {};
+    godot::PackedVector3Array positions;
+    godot::PackedVector3Array normals;
+    godot::PackedVector2Array heights;
+    for (std::size_t i = 0; i < cover.positions.size(); ++i) {
+        positions.push_back(toGodot(cover.positions[i]));
+        normals.push_back(toGodot(cover.normals[i]));
+        heights.push_back({cover.heights[i], 0});
+    }
+    godot::PackedInt32Array corners;
+    for (const std::uint32_t corner : cover.corners)
+        corners.push_back(std::int32_t(corner));
+    godot::Array arrays;
+    arrays.resize(godot::Mesh::ARRAY_MAX);
+    arrays[godot::Mesh::ARRAY_VERTEX] = positions;
+    arrays[godot::Mesh::ARRAY_NORMAL] = normals;
+    arrays[godot::Mesh::ARRAY_TEX_UV2] = heights;
+    arrays[godot::Mesh::ARRAY_INDEX] = corners;
+    godot::Ref<godot::ArrayMesh> mesh;
+    mesh.instantiate();
+    mesh->add_surface_from_arrays(godot::Mesh::PRIMITIVE_TRIANGLES, arrays);
+    mesh->surface_set_material(0, material);
+    return mesh;
+}
+
+// Which snow cover an object gets: the same for the same model, standing the same way up at the
+// same size.
+using SnowKey = std::tuple<std::uint32_t, std::int32_t, std::int32_t, std::int32_t, std::int32_t>;
+
+SnowKey snowKeyOf(const PlacedObject &object)
+{
+    const Placement placement = placementOf(object);
+    // The world's up in the model's coordinates, and how many metres a unit of it is.
+    const std::array<float, 3> up{placement.axes[0][1], placement.axes[1][1], placement.axes[2][1]};
+    const float size = std::hypot(up[0], up[1], up[2]);
+    const float metres = std::hypot(placement.axes[1][0], placement.axes[1][1],
+                                    placement.axes[1][2]);
+    if (size <= 0)
+        return {object.model, 0, 1000, 0, std::int32_t(std::lround(metres * 20))};
+    return {object.model, std::int32_t(std::lround(up[0] / size * 50)),
+            std::int32_t(std::lround(up[1] / size * 50)),
+            std::int32_t(std::lround(up[2] / size * 50)), std::int32_t(std::lround(metres * 20))};
+}
+
+// The model's solid parts as one surface, drawn into the sky-depth map with sky_height.gdshader.
+// Null if it has none.
+godot::Ref<godot::ArrayMesh> createHeightMesh(const Model &model,
+                                              const godot::Ref<godot::Material> &material)
+{
+    Surface surface;
+    for (const Model::Part &part : model.parts) {
+        if (part.material >= model.materials.size())
+            continue;
+        const Model::Material &look = model.materials[part.material];
+        if (look.blend == Model::Blend::None && look.cutoff == 0 && look.opacity >= 1)
+            append(surface, part);
+    }
+    if (surface.corners.is_empty())
+        return {};
+    godot::Array arrays;
+    arrays.resize(godot::Mesh::ARRAY_MAX);
+    arrays[godot::Mesh::ARRAY_VERTEX] = surface.positions;
+    arrays[godot::Mesh::ARRAY_INDEX] = surface.corners;
+    godot::Ref<godot::ArrayMesh> mesh;
+    mesh.instantiate();
+    mesh->add_surface_from_arrays(godot::Mesh::PRIMITIVE_TRIANGLES, arrays);
+    mesh->surface_set_material(0, material);
+    return mesh;
+}
+
 // Null if the model has nothing to draw. Adds the materials of lamps' covers, and of the glowing
 // textures, to lampCovers. With onlyPart, just that part; otherwise all but the separate ones.
 godot::Ref<godot::ArrayMesh> createMesh(std::uint32_t id, const Model &model,
@@ -173,7 +253,6 @@ godot::Ref<godot::ArrayMesh> createMesh(std::uint32_t id, const Model &model,
                                         const std::set<std::uint32_t> &glowing,
                                         PlacedObject::BeforeWater beforeWater,
                                         std::vector<godot::Ref<godot::StandardMaterial3D>> &lampCovers,
-                                        const godot::Ref<godot::ShaderMaterial> &snowPass,
                                         std::optional<std::size_t> onlyPart = std::nullopt)
 {
     // Parts with the same material and texture become one surface.
@@ -233,24 +312,6 @@ godot::Ref<godot::ArrayMesh> createMesh(std::uint32_t id, const Model &model,
             }
             if (isCover)
                 lampCovers.push_back(standard);
-            // Snow on what is solid, and on leaves within their outline; none on glass or glows.
-            const auto transparency = standard->get_transparency();
-            if (snowPass.is_valid()
-                && (transparency == godot::BaseMaterial3D::TRANSPARENCY_DISABLED
-                    || transparency == godot::BaseMaterial3D::TRANSPARENCY_ALPHA_SCISSOR)) {
-                const godot::Ref<godot::ShaderMaterial> snow = snowPass->duplicate();
-                if (texture.is_valid())
-                    snow->set_shader_parameter("albedo_texture", texture);
-                if (transparency == godot::BaseMaterial3D::TRANSPARENCY_ALPHA_SCISSOR)
-                    snow->set_shader_parameter("alpha_cut",
-                                               standard->get_alpha_scissor_threshold());
-                godot::Ref<godot::BaseMaterial3D> last = standard;
-                while (last->get_next_pass().is_valid()
-                       && godot::Object::cast_to<godot::BaseMaterial3D>(
-                               last->get_next_pass().ptr()))
-                    last = last->get_next_pass();
-                last->set_next_pass(snow);
-            }
             material = standard;
         }
         mesh->surface_set_material(mesh->get_surface_count() - 1, material);
@@ -379,18 +440,82 @@ void PlayfieldObjects::setLamps(float light)
 }
 
 void PlayfieldObjects::load(const ObjectsToDraw &objects, const TextureMap &textures,
-                            const godot::Ref<godot::Texture2D> &snow)
+                            const godot::Ref<godot::Texture2D> &snowFree)
 {
     addLampLights(objects);
 
-    godot::Ref<godot::ShaderMaterial> snowPass;
-    if (snow.is_valid()) {
-        snowPass.instantiate();
-        snowPass->set_shader(
-                godot::ResourceLoader::get_singleton()->load("res://object_snow.gdshader"));
-        snowPass->set_shader_parameter("snow_cover", snow);
-        snowPass->set_shader_parameter("snow_cell", SnowFreeMap::CellSize);
+    // While snow lies: a snow cover over each object, and the height pass for the sky-depth map.
+    auto *loader = godot::ResourceLoader::get_singleton();
+    godot::Ref<godot::Material> heightMaterial;
+    std::map<SnowKey, godot::Ref<godot::ArrayMesh>> snowMeshes; // null where none lies
+    if (snowFree.is_valid()) {
+        godot::Ref<godot::ShaderMaterial> height;
+        height.instantiate();
+        height->set_shader(loader->load("res://sky_height.gdshader"));
+        heightMaterial = height;
+
+        godot::Ref<godot::ShaderMaterial> snow;
+        snow.instantiate();
+        snow->set_shader(loader->load("res://object_snow.gdshader"));
+        snow->set_shader_parameter("snow_cover", snowFree);
+        snow->set_shader_parameter("snow_cell", SnowFreeMap::CellSize);
+        snow->set_shader_parameter("snow_noise", loader->load("res://wave_noise.tres"));
+        // The covers take a while to make, so they are made side by side.
+        std::map<SnowKey, std::future<SnowCoverMesh>> making;
+        for (const PlacedObject &object : objects.objects) {
+            const SnowKey key = snowKeyOf(object);
+            if (making.contains(key) || !objects.models.contains(object.model))
+                continue;
+            const Placement placement = placementOf(object);
+            const std::array<float, 3> up{placement.axes[0][1], placement.axes[1][1],
+                                          placement.axes[2][1]};
+            const float metres = std::hypot(placement.axes[1][0], placement.axes[1][1],
+                                            placement.axes[1][2]);
+            making.emplace(key, std::async(std::launch::async, makeSnowCover,
+                                           std::cref(objects.models.at(object.model)), up,
+                                           metres));
+        }
+        for (auto &[key, cover] : making)
+            snowMeshes.emplace(key, createSnowMesh(cover.get(), snow));
     }
+    // The snow covers of the group's objects, inside the object's node, as addSeparate() puts the
+    // separate parts.
+    const auto addSnow = [&](godot::MultiMeshInstance3D *instance, const ObjectGroup &group,
+                             float square) {
+        if (snowMeshes.empty())
+            return;
+        const godot::Vector3 origin((float(group.column) + 0.5f) * square, 0,
+                                    -(float(group.row) + 0.5f) * square);
+        std::map<SnowKey, std::vector<std::size_t>> byCover;
+        for (const std::size_t i : group.objects) {
+            const SnowKey key = snowKeyOf(objects.objects[i]);
+            const auto found = snowMeshes.find(key);
+            if (found != snowMeshes.end() && found->second.is_valid())
+                byCover[key].push_back(i);
+        }
+        const godot::NodePath parent = instance->get_visibility_parent();
+        for (const auto &[key, members] : byCover) {
+            godot::Ref<godot::MultiMesh> copies;
+            copies.instantiate();
+            copies->set_transform_format(godot::MultiMesh::TRANSFORM_3D);
+            copies->set_mesh(snowMeshes.at(key));
+            copies->set_instance_count(std::int32_t(members.size()));
+            for (std::size_t m = 0; m < members.size(); ++m)
+                copies->set_instance_transform(std::int32_t(m),
+                                               transformOf(objects.objects[members[m]], origin));
+            auto *snow = memnew(godot::MultiMeshInstance3D);
+            snow->set_multimesh(copies);
+            snow->set_visibility_range_begin(instance->get_visibility_range_begin());
+            snow->set_visibility_range_begin_margin(instance->get_visibility_range_begin_margin());
+            snow->set_visibility_range_end(instance->get_visibility_range_end());
+            snow->set_visibility_range_end_margin(instance->get_visibility_range_end_margin());
+            instance->add_child(snow);
+            if (!parent.is_empty())
+                snow->set_visibility_parent(
+                        snow->get_path_to(instance->get_node<godot::Node>(parent)));
+        }
+    };
+
 
     using Swaps = std::vector<std::pair<std::uint32_t, std::uint32_t>>;
     using Key = std::tuple<std::uint32_t, Swaps, PlacedObject::BeforeWater>;
@@ -400,6 +525,7 @@ void PlayfieldObjects::load(const ObjectsToDraw &objects, const TextureMap &text
         godot::Ref<godot::ArrayMesh> farMesh; // the same one if the game has no simpler model
         std::vector<godot::Ref<godot::ArrayMesh>> separateMeshes; // one for each separate part
         std::vector<godot::Ref<godot::ArrayMesh>> farSeparateMeshes; // none with a simpler model
+        godot::Ref<godot::ArrayMesh> heightMesh; // for the sky-depth map, while snow lies
         float radius = 0;
     };
     std::map<Key, Shape> shapes;
@@ -416,17 +542,19 @@ void PlayfieldObjects::load(const ObjectsToDraw &objects, const TextureMap &text
             return shape;
         shape.mesh = createMesh(group.model, objects.models.at(group.model), group.textures,
                                 textures, objects.glowingTextures, group.beforeWater,
-                                m_lampCovers, snowPass);
+                                m_lampCovers);
         shape.farMesh = shape.mesh;
         if (shape.mesh.is_null())
             return shape;
         const Model &model = objects.models.at(group.model);
+        if (heightMaterial.is_valid())
+            shape.heightMesh = createHeightMesh(model, heightMaterial);
         for (std::size_t i = 0; i < model.parts.size(); ++i) {
             if (!model.parts[i].isSeparate)
                 continue;
             const auto mesh = createMesh(group.model, model, group.textures, textures,
                                          objects.glowingTextures, group.beforeWater, m_lampCovers,
-                                         snowPass, i);
+                                         i);
             if (mesh.is_valid())
                 shape.separateMeshes.push_back(mesh);
         }
@@ -437,8 +565,7 @@ void PlayfieldObjects::load(const ObjectsToDraw &objects, const TextureMap &text
         if (simple != objects.simpleModels.end() && group.textures.empty()
             && shape.radius <= LargestSimple) {
             const auto mesh = createMesh(group.model, simple->second, {}, textures,
-                                         objects.glowingTextures, group.beforeWater, m_lampCovers,
-                                         snowPass);
+                                         objects.glowingTextures, group.beforeWater, m_lampCovers);
             if (mesh.is_valid()) {
                 shape.farMesh = mesh;
                 shape.farSeparateMeshes.clear();
@@ -510,6 +637,7 @@ void PlayfieldObjects::load(const ObjectsToDraw &objects, const TextureMap &text
         instance->set_visibility_range_end(range + FarSquare * HalfDiagonal);
         instance->set_visibility_range_end_margin(Margin);
         addSeparate(instance, shape.farSeparateMeshes);
+        addSnow(instance, group, FarSquare);
         farAway[{key, group.column, group.row}] = instance;
     }
 
@@ -519,18 +647,30 @@ void PlayfieldObjects::load(const ObjectsToDraw &objects, const TextureMap &text
         if (shape.mesh.is_null())
             continue;
         auto *instance = addCopies(group, shape.mesh, Square);
+        if (shape.heightMesh.is_valid()) {
+            // Only the sky-depth camera sees it, and from wherever it is.
+            const godot::Ref<godot::MultiMesh> copies = instance->get_multimesh()->duplicate();
+            copies->set_mesh(shape.heightMesh);
+            auto *height = memnew(godot::MultiMeshInstance3D);
+            height->set_multimesh(copies);
+            height->set_layer_mask(1u << (SkyDepth::SkyLayer - 1));
+            height->set_cast_shadows_setting(godot::GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+            instance->add_child(height);
+        }
         const auto around = farAway.find({key, largeSquare(group.column, FarSquares),
                                           largeSquare(group.row, FarSquares)});
         if (around != farAway.end()) {
             // Godot shows it exactly while the far one is too near to show.
             instance->set_visibility_parent(instance->get_path_to(around->second));
             addSeparate(instance, shape.separateMeshes);
+            addSnow(instance, group, Square);
             continue;
         }
         const float range = visibleUpTo(shape.radius * largestIn(group));
         instance->set_visibility_range_end(range + Square * HalfDiagonal);
         instance->set_visibility_range_end_margin(Margin);
         addSeparate(instance, shape.separateMeshes);
+        addSnow(instance, group, Square);
     }
 }
 

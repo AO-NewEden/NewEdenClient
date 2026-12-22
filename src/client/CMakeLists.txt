@@ -24,6 +24,8 @@ add_library(neweden SHARED
     sand_storm.h
     sea_surface.cpp
     sea_surface.h
+    sky_depth.cpp
+    sky_depth.h
     snow_fall.cpp
     snow_fall.h
     startup_label.cpp

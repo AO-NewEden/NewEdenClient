@@ -16,3 +16,15 @@ daylight={
 "type": "float",
 "value": 1.0
 }
+sky_depth={
+"type": "sampler2D",
+"value": ""
+}
+sky_origin={
+"type": "vec2",
+"value": Vector2(0, 0)
+}
+sky_size={
+"type": "float",
+"value": 0.0
+}

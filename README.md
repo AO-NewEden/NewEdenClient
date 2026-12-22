@@ -74,7 +74,9 @@ one night in ten has an aurora in the north. `--aurora=ribbons` shows one every 
 
 `--snow=1` turns on the white Christmas: snow lies on the ground of every outdoor playfield except
 those listed in `game/white_christmas.txt` (Inferno and Adonis). It lies right up to the edge of
-water, but never within 10 m of lava or acid, nor where the sea's waves run up the beach. Snow
+water, but never within 10 m of lava or acid, nor where the sea's waves run up the beach. On the
+objects it lies up to half a metre deep, rounding over the edges of roofs and ledges, on surfaces
+less steep than 45 degrees with nothing over them; smaller surfaces catch less. Snow
 falls in spells, the same for everyone at the same moment; `--snowfall=1` makes it fall as hard as
 it can at once, and 0 keeps it from falling.
 

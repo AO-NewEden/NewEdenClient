@@ -62,6 +62,8 @@ add_library(neweden-data STATIC
     sky_dome.h
     sky_motion.cpp
     sky_motion.h
+    snow_cover.cpp
+    snow_cover.h
     snow_free.cpp
     snow_free.h
     snowless.cpp
