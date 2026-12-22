@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "playfield_terrain.h"
 
-#include "snow_cover.h"
-
 #include <godot_cpp/classes/array_mesh.hpp>
 #include <godot_cpp/classes/image.hpp>
 #include <godot_cpp/classes/image_texture.hpp>
@@ -104,7 +102,6 @@ void PlayfieldTerrain::showSnow(const godot::Ref<godot::Texture2D> &snow)
         return;
     m_material->set_shader_parameter("snow_cover", snow);
     m_material->set_shader_parameter("snow_cell", SnowFreeMap::CellSize);
-    m_material->set_shader_parameter("least_snow_up", SnowCover::LeastSlopeCosine);
     m_material->set_shader_parameter("has_snow", true);
     m_material->set_shader_parameter(
             "lava_noise", godot::ResourceLoader::get_singleton()->load("res://wave_noise.tres"));
