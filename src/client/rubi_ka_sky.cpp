@@ -218,6 +218,8 @@ DesertWeather RubiKaSky::weatherAt(double time) const
     DesertWeather weather = desertWeatherAt(time - double(zone["bias"]) * 60);
     weather.cirrus = m_cirrus.value_or(weather.cirrus);
     weather.kind = m_cirrusKind.value_or(weather.kind);
+    if (m_whiteChristmas)
+        weather.storm = 0; // no sand blows over snow (Joe)
     weather.storm = m_storm.value_or(weather.storm);
     return weather;
 }

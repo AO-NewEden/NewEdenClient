@@ -78,7 +78,7 @@ water, but never within 10 m of lava or acid, nor where the sea's waves run up t
 objects it lies up to half a metre deep, rounding over the edges of roofs and ledges, on surfaces
 less steep than 45 degrees with nothing over them; smaller surfaces catch less. Snow
 falls in spells, the same for everyone at the same moment; `--snowfall=1` makes it fall as hard as
-it can at once, and 0 keeps it from falling.
+it can at once, and 0 keeps it from falling. Where snow lies, no sand storms blow.
 
 | Control | Action |
 | --- | --- |
