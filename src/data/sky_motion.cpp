@@ -21,8 +21,8 @@ constexpr std::array<double, 3> RingDistances{1.47, 1.95, 2.7};
 
 // Seconds. Moons with short orbits pass the suns quickly, so that no eclipse lasts most of a day.
 constexpr double LargeMoonOrbit = 11.7 * 3600;
-// The rings are slower than the moons' orbits ask for, to drift calmly past.
-constexpr double InnerRingOrbit = 1.3 * 3600;
+// The rings turn fast enough to see them move (Joe): the inner one about 1.2 degrees a second.
+constexpr double InnerRingOrbit = 5 * 60;
 
 // How long an orbit takes, if one at another distance takes that long: Kepler's third law.
 double orbitAt(double distance, double known, double knownOrbit)

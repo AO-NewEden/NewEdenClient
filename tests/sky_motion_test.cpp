@@ -158,3 +158,16 @@ TEST_CASE("Inner rings overtake outer ones")
     CHECK(moved(1) > moved(2));
     CHECK(moved(2) > 0);
 }
+
+TEST_CASE("Every ring turns fast enough to see it move")
+{
+    constexpr double Seconds = 10;
+    constexpr float LeastDegreesASecond = 0.1f; // Joe: "spinning fast enough to see in real time"
+    const SkyState before = skyAt(Midnight);
+    const SkyState after = skyAt(Midnight + Seconds);
+    for (std::size_t i = 0; i < before.ringTurns.size(); ++i) {
+        float turn = after.ringTurns[i] - before.ringTurns[i];
+        turn -= std::floor(turn);
+        CHECK(turn * 360 / float(Seconds) >= LeastDegreesASecond);
+    }
+}

@@ -303,6 +303,11 @@ void RubiKaSky::_process(double)
         update(time);
     else if (m_cyclesAurorae)
         showAurora(time); // or it would fade in steps
+    // The rings turn fast enough to see (Joe), so they move every frame, or they would jump.
+    godot::PackedFloat32Array rings;
+    for (const float turn : skyAt(time).ringTurns)
+        rings.push_back(turn);
+    m_material->set_shader_parameter("ring_turns", rings);
 }
 
 // Starts to paint them when they are needed, and shows them once they are ready.
