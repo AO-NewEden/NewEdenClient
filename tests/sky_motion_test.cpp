@@ -124,7 +124,7 @@ TEST_CASE("A moon in front of a sun covers it")
     }
 }
 
-TEST_CASE("Every moon eclipses the large sun now and then, but not on most days")
+TEST_CASE("Every moon passes in front of the large sun now and then, but not on most days")
 {
     int days = 0;
     int eclipses = 0;
@@ -138,7 +138,8 @@ TEST_CASE("Every moon eclipses the large sun now and then, but not on most days"
             std::array<std::array<float, 3>, 3> alone{};
             alone.fill({-sky.largeSun[0], -sky.largeSun[1], -sky.largeSun[2]});
             alone[i] = sky.moons[i];
-            seen[i] = seen[i] || uncovered(sky.largeSun, SkyMotion::LargeSunRadius, alone) < 0.5f;
+            // A moon smaller than the sun can't hide most of it, only pass in front.
+            seen[i] = seen[i] || uncovered(sky.largeSun, SkyMotion::LargeSunRadius, alone) < 0.9f;
         }
         eclipses += uncovered(sky.largeSun, SkyMotion::LargeSunRadius, sky.moons) < 0.5f;
     }
