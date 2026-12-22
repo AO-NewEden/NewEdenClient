@@ -21,6 +21,11 @@ render_mode cull_disabled, depth_draw_always; // or a pool would show through th
 
 global uniform float daylight; // 1 by day, and near 0 at night
 uniform bool has_sea = false;
+// The white Christmas: water that lies flat is ice, with snow along its shores. Falls, and where
+// they land, keep running.
+uniform bool frozen = false;
+uniform vec3 ice_colour : source_color = vec3(0.56, 0.76, 0.8);
+uniform vec3 shore_snow : source_color = vec3(0.8, 0.83, 0.88); // as the ground's
 
 // Still water's colours at these depths in metres, for each kind of water in UV2.x.
 uniform vec4 lake_depths = vec4(1.2, 3.5, 6.5, 10.0);
@@ -225,6 +230,39 @@ float foam_at(vec2 place, vec2 current, float splash)
 	return smoothstep(0.34, 0.8, height + splash * 0.8 - 0.36) * smoothstep(0.0, 0.25, splash);
 }
 
+// How far a place is from the nearest border between random cells about size metres across,
+// in metres: where ice cracks, the cracks run long and nearly straight between such borders.
+float crack_distance(vec2 place, float size, int seed)
+{
+	vec2 at = place / size;
+	ivec2 cell = ivec2(floor(at));
+	vec2 inside = fract(at);
+	vec2 nearest = vec2(0.0);
+	float best = 8.0;
+	for (int y = -1; y <= 1; y++) {
+		for (int x = -1; x <= 1; x++) {
+			ivec2 other = cell + ivec2(x, y);
+			vec2 point = vec2(ivec2(x, y)) + cell_chances(other * 3 + seed).xy - inside;
+			float d = dot(point, point);
+			if (d < best) {
+				best = d;
+				nearest = point;
+			}
+		}
+	}
+	float border = 8.0;
+	for (int y = -2; y <= 2; y++) {
+		for (int x = -2; x <= 2; x++) {
+			ivec2 other = cell + ivec2(x, y);
+			vec2 point = vec2(ivec2(x, y)) + cell_chances(other * 3 + seed).xy - inside;
+			vec2 between = point - nearest;
+			if (dot(between, between) > 0.0001)
+				border = min(border, dot(0.5 * (nearest + point), normalize(between)));
+		}
+	}
+	return border * size;
+}
+
 // How brightly toxic sludge glows at a place. Slow swirls push it around, with bright threads where
 // they meet.
 float toxic_light(vec2 place)
@@ -249,6 +287,11 @@ void fragment()
 	int look = clamp(int(UV2.x - 0.5), 0, 4);
 	bool swamp = lake && look == 4;
 	bool mirrors = lake && UV2.y > 1.5;
+	// How much of it is ice: water that lies flat, away from where a fall runs or lands.
+	float ice = frozen && UV2.x > 0.5 && !toxic
+			? smoothstep(0.88, 0.97, surface.y) * (1.0 - smoothstep(0.0, 0.2, near_fall.z))
+					* (1.0 - smoothstep(0.02, 0.3, near_fall.w))
+			: 0.0;
 	vec2 tilt = ripple_tilt(world.xz, eye_distance);
 	if (lake)
 		tilt *= mirrors ? mirror_ripples : lake_ripples;
@@ -291,6 +334,7 @@ void fragment()
 		// It holds small waves down, but the rings of bubbles rock it a little.
 		tilt = tilt * (1.0 - weed.a) + bubble_rings(world.xz, below) * mix(1.0, 0.3, weed.a);
 	}
+	tilt *= 1.0 - ice;
 	vec3 normal = normalize(surface + vec3(tilt.x, 0.0, tilt.y));
 	if (near_fall.z > 0.0) {
 		// Falls are seen from the front also where they are higher than the camera.
@@ -351,6 +395,50 @@ void fragment()
 		ROUGHNESS = mix(ROUGHNESS, 0.6, weed.a);
 		SPECULAR *= 1.0 - smoothstep(0.0, 0.4, weed.a) * 0.75; // no glint around every leaf
 	}
+	float snowy = 0.0;
+	if (ice > 0.0) {
+		// Clear ice over the water's own colours, cloudier where it's deep, with white cracks
+		// that run a long way and the trapped bubbles of the first freeze.
+		float pixel = max(length(dFdx(world.xz)), length(dFdy(world.xz)));
+		float below = depth_below(world);
+		// Bent a little, gently enough never to fold over (the noise's bumps are about 8 m apart).
+		vec2 bent = world.xz + (vec2(noise(world.xz / 61.0), noise(world.zx / 57.0)) - 0.5) * 2.5;
+		// Long cracks with a halo of white where the ice around them shattered, and finer ones
+		// between them; only some of the borders crack. Each is at least a pixel wide, and they
+		// fade out where they would be much finer than that.
+		float long_crack = crack_distance(bent, 24.0, 5);
+		float short_crack = crack_distance(bent + 7.3, 7.0, 11);
+		float cracks = ((1.0 - smoothstep(0.025, 0.025 + pixel * 1.5, long_crack))
+						+ (1.0 - smoothstep(0.0, 0.5, long_crack)) * 0.25)
+						* smoothstep(0.42, 0.55, noise(bent / 140.0))
+				+ ((1.0 - smoothstep(0.012, 0.012 + pixel * 1.5, short_crack))
+						+ (1.0 - smoothstep(0.0, 0.2, short_crack)) * 0.15)
+						* 0.6 * smoothstep(0.5, 0.62, noise(bent / 60.0 + 0.5));
+		cracks *= 1.0 - smoothstep(0.08, 0.4, pixel); // too fine far away
+		float bubbles = smoothstep(0.74, 0.8, noise(world.xz / 0.7)) * smoothstep(0.62, 0.72, noise(world.xz / 30.0));
+		vec3 under = lake ? lake_at(look, below) : tint;
+		vec3 frozen_look = mix(ice_colour * mix(1.0, 0.55, smoothstep(0.5, 6.0, below)), under, 0.3);
+		frozen_look = mix(frozen_look, vec3(0.88, 0.93, 0.96), clamp(cracks, 0.0, 1.0) * 0.8 + bubbles * 0.35);
+		// Snow lies thick at the shore and thins out over the first few metres, in drifts, with
+		// patches blown farther out.
+		float drift = (noise(world.xz / 40.0) - 0.5) + (noise(world.xz / 11.0) - 0.5) * 0.4;
+		// How far the shore is: the depth over how steeply the bed falls away there.
+		vec2 bed = vec2(depth_below(world + vec3(1.5, 0.0, 0.0)) - depth_below(world - vec3(1.5, 0.0, 0.0)),
+				depth_below(world + vec3(0.0, 0.0, 1.5)) - depth_below(world - vec3(0.0, 0.0, 1.5))) / 3.0;
+		float to_shore = below / max(length(bed), 0.03);
+		float edge = 1.0 - smoothstep(0.3, 4.0, to_shore + drift * 3.0);
+		// Farther out, only a thin frost in wide, soft clouds.
+		float frost = noise(world.xz / 160.0) * 0.7 + noise(world.zx / 45.0) * 0.3;
+		float patches = smoothstep(0.45, 0.8, frost) * 0.35;
+		snowy = clamp(max(edge, patches), 0.0, 1.0) * ice;
+		vec3 snow = shore_snow * (0.94 + 0.08 * noise(world.xz / 0.9));
+		ALBEDO = mix(ALBEDO, mix(frozen_look, snow, snowy / max(ice, 0.001)), ice);
+		EMISSION *= 1.0 - ice * 0.75; // the ice hides most of what is under it
+		ROUGHNESS = mix(ROUGHNESS, mix(0.12, 0.8, snowy), ice);
+		SPECULAR = mix(SPECULAR, mix(0.35, 0.4, snowy), ice);
+		if (mirrors)
+			RADIANCE.a *= 1.0 - snowy;
+	}
 	float shore = 0.15; // metres, so that there is no hard line along it
 	if (dot(near_fall.xy, near_fall.xy) > 0.01 && near_fall.z + near_fall.w > 0.0) {
 		vec2 way = normalize(near_fall.xy);
@@ -376,6 +464,7 @@ void fragment()
 	} else {
 		ALPHA = smoothstep(0.0, shore, thickness);
 	}
+	ALPHA = mix(ALPHA, smoothstep(0.0, 0.03, thickness), ice); // ice is solid right up to the shore
 	if (ALPHA < 0.02)
 		discard; // what isn't there can't hide anything
 }

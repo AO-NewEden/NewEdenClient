@@ -286,7 +286,7 @@ godot::String PlayfieldTest::finish()
     const SnowFreeMap snow = hasSnow(id) ? findSnowFree(m_ground, m_water, seaMap)
                                          : SnowFreeMap();
     if (!textures || !sea->load(seaMap, cellSize, error)
-        || !liquids->load(m_water, m_ground, id, seaMap, sea->map(), error)
+        || !liquids->load(m_water, m_ground, id, seaMap, sea->map(), hasSnow(id), error)
         || !terrain->load(std::move(m_ground), *textures, error))
         return godot::vformat("Can't draw playfield %d: %s", m_playfield, text(error));
     const godot::Ref<godot::Texture2D> snowCover = createSnowTexture(snow);
