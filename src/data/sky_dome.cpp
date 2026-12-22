@@ -12,6 +12,7 @@ namespace {
 using Vector = std::array<float, 3>;
 
 constexpr float Degree = std::numbers::pi_v<float> / 180;
+constexpr float Haze = SkyPainter::Haze;
 
 Vector cross(const Vector &a, const Vector &b)
 {
@@ -111,8 +112,10 @@ void SkyPainter::paintRow(std::uint32_t row, std::span<std::byte> pixels) const
         if (!found)
             continue;
         const Vector colour = colourAt(place);
-        for (std::size_t i = 0; i < 3; ++i)
-            pixels[std::size_t(column) * 3 + i] = std::byte(std::lround(colour[i]));
+        for (std::size_t i = 0; i < 3; ++i) {
+            const float kept = std::max(colour[i] - Haze, 0.0f) * 255 / (255 - Haze);
+            pixels[std::size_t(column) * 3 + i] = std::byte(std::lround(kept));
+        }
     }
 }
 

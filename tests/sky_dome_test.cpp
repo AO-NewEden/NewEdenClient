@@ -4,7 +4,9 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <vector>
 
 using namespace neweden;
@@ -42,11 +44,18 @@ const Model::Part Dome = [] {
     return part;
 }();
 
-std::vector<std::byte> paint(std::uint32_t row)
+std::vector<std::byte> paint(std::uint32_t row, const TextureImage &picture = Picture)
 {
     std::vector<std::byte> pixels(Width * 3, std::byte(7));
-    SkyPainter(Dome, Picture, Width, Height).paintRow(row, pixels);
+    SkyPainter(Dome, picture, Width, Height).paintRow(row, pixels);
     return pixels;
+}
+
+// What a value of the picture becomes on the map.
+std::byte shown(float value)
+{
+    return std::byte(std::lround(std::max(value - SkyPainter::Haze, 0.0f) * 255
+                                 / (255 - SkyPainter::Haze)));
 }
 
 } // namespace
@@ -54,10 +63,22 @@ std::vector<std::byte> paint(std::uint32_t row)
 TEST_CASE("The sky's map goes clockwise around from north")
 {
     const std::vector<std::byte> pixels = paint(12); // about a third of the way up
-    CHECK(pixels[1 * 3] == std::byte(50));
-    CHECK(pixels[11 * 3] == std::byte(100));
-    CHECK(pixels[21 * 3] == std::byte(150));
-    CHECK(pixels[31 * 3] == std::byte(200));
+    CHECK(pixels[1 * 3] == shown(50));
+    CHECK(pixels[11 * 3] == shown(100));
+    CHECK(pixels[21 * 3] == shown(150));
+    CHECK(pixels[31 * 3] == shown(200));
+}
+
+TEST_CASE("The picture's faint haze is black on the map, and its brightest stays as bright")
+{
+    TextureImage picture{2, 2, {}};
+    for (const int value : {int(SkyPainter::Haze), 0, 255, 255}) {
+        for (int channel = 0; channel < 4; ++channel)
+            picture.pixels.push_back(std::byte(value));
+    }
+    const std::vector<std::byte> pixels = paint(12, picture);
+    CHECK(pixels[1 * 3] == std::byte(0)); // the north side shows the haze
+    CHECK(pixels[21 * 3] == std::byte(255));
 }
 
 TEST_CASE("The sky's map has no holes above the dome's edge, and nothing below it")

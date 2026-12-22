@@ -28,6 +28,10 @@ class SkyPainter
 {
 public:
     static constexpr float Lowest = -12; // degrees above the horizon
+    // Of 255. The picture's galaxies fade out in a faint glow, and the dome's triangles take pieces
+    // of it all over the sky, where they show as patches with straight edges. What is no brighter
+    // is black, and brighter colours are stretched to keep their top.
+    static constexpr float Haze = 8;
 
     // Both are used later, so keep them.
     SkyPainter(const Model::Part &dome, const TextureImage &picture, std::uint32_t width,
