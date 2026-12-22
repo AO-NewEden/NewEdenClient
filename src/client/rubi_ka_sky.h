@@ -7,6 +7,7 @@
 #include "mipmaps.h"
 #include "model.h"
 #include "sand_storm.h"
+#include "snow_fall.h"
 #include "sky_dome.h"
 #include "weather.h"
 
@@ -37,7 +38,7 @@ class ResourceDatabase;
 //
 // Its scene has to contain a DirectionalLight3D "Sun", for the large one, "SmallSun", and one for each
 // moon, "LargeMoon", "SmallMoon" and "MediumMoon". Their colour and energy are those high in the sky,
-// but the small sun is always half as strong as the large one. It turns them itself. It also needs a SandStorm "Sand", and a GeometryInstance3D "Aurora" with
+// but the small sun is always half as strong as the large one. It turns them itself. It also needs a SandStorm "Sand", a SnowFall "Snow", and a GeometryInstance3D "Aurora" with
 // aurora.gdshader, see aurora.h.
 class RubiKaSky : public godot::Node3D
 {
@@ -53,6 +54,11 @@ public:
     void setCirrus(float cirrus) { m_cirrus = cirrus; }
     void setCirrusKind(CirrusKind kind) { m_cirrusKind = kind; }
     void setStorm(float storm) { m_storm = storm; }
+
+    // Lets snow fall during the white Christmas. Call it before showIn().
+    void setWhiteChristmas(bool on) { m_whiteChristmas = on; }
+    // Fixes how hard it snows then, from 0 to 1.
+    void setSnowfall(float snowfall) { m_snowfall = snowfall; }
 
     // Shows an aurora of this kind every night, in the playfields that have them.
     void setAurora(AuroraKind kind) { m_auroraKind = kind; }
@@ -105,6 +111,9 @@ private:
     std::optional<CirrusKind> m_cirrusKind;
     std::optional<float> m_storm;
     SandStorm *m_sand = nullptr; // null where there is no desert
+    bool m_whiteChristmas = false;
+    std::optional<float> m_snowfall; // instead of the weather's own
+    SnowFall *m_snowFall = nullptr; // null unless it snows
     std::optional<AuroraKind> m_auroraKind; // of every night, instead of the night's own
     bool m_cyclesAurorae = false;
     float m_auroraClear = 0; // how much of an aurora could be seen at the last update

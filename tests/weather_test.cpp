@@ -66,6 +66,30 @@ TEST_CASE("Clouds don't change their kind while they show")
     }
 }
 
+TEST_CASE("Snow falls in as many slots as its chance says, from nothing to full and back")
+{
+    constexpr int Slots = 50000;
+    int spells = 0;
+    for (int i = 0; i < Slots; ++i) {
+        const double begin = Start + i * Weather::SnowSlot;
+        if (snowfallAt(begin + Weather::SnowSlot / 2) == 0)
+            continue;
+        ++spells;
+        CHECK(snowfallAt(begin) == Approx(0).margin(1e-4));
+        CHECK(snowfallAt(begin + Weather::SnowSlot / 2) == Approx(1));
+        CHECK(snowfallAt(begin + Weather::SnowSlot - 0.01) == Approx(0).margin(1e-4));
+    }
+    CHECK(double(spells) / Slots == Approx(Weather::SnowChance).margin(0.01));
+}
+
+TEST_CASE("Snowfall never changes suddenly")
+{
+    for (int i = 0; i < 20000; ++i) {
+        const double time = Start + i * 61.0;
+        CHECK(std::abs(snowfallAt(time) - snowfallAt(time + 1)) < 0.01f);
+    }
+}
+
 TEST_CASE("The weather never changes suddenly")
 {
     for (int i = 0; i < 20000; ++i) {

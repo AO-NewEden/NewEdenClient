@@ -78,6 +78,8 @@ mesh = SubResource("screen")
 
 [node name="Sand" type="SandStorm" parent="Sky"]
 
+[node name="Snow" type="SnowFall" parent="Sky"]
+
 [node name="Terrain" type="PlayfieldTerrain" parent="."]
 
 [node name="Liquids" type="LiquidSurface" parent="."]

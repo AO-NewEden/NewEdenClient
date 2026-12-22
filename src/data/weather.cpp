@@ -15,6 +15,8 @@ constexpr double Settling = 5 * 60;
 
 constexpr double CloudsForm = 10 * 60; // and as long to melt away
 
+constexpr double SnowBuilds = 5 * 60; // seconds; and as long to die away
+
 // How strong something is that has a chance to happen in each slot. It fills its slot: it grows from
 // nothing, and is gone at the end.
 float strengthAt(double time, double slot, double likely, double grows, double fades,
@@ -50,6 +52,12 @@ DesertWeather desertWeatherAt(double time)
                                                                 : CirrusKind::Feathers;
     result.drift = {turned(time, 48 * 60), turned(time, 170 * 60)};
     return result;
+}
+
+float snowfallAt(double time)
+{
+    constexpr std::uint64_t Snow = 0x736e6f77;
+    return strengthAt(time, Weather::SnowSlot, Weather::SnowChance, SnowBuilds, SnowBuilds, Snow);
 }
 
 } // namespace neweden

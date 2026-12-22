@@ -218,6 +218,8 @@ godot::String PlayfieldTest::start()
             m_sky->cycleAurorae();
         } else if (argument == godot::String("--snow=1") || argument == godot::String("--snow=0")) {
             m_whiteChristmas = value == godot::String("1");
+        } else if (argument.begins_with("--snowfall=") && value.is_valid_float()) {
+            m_sky->setSnowfall(godot::Math::clamp(float(value.to_float()), 0.0f, 1.0f));
         } else {
             return godot::vformat("Unknown option: %s", argument);
         }
@@ -290,6 +292,7 @@ godot::String PlayfieldTest::finish()
     terrain->showSnow(snowCover);
     objects->load(m_objects, m_objectTextures->textures(), snowCover);
     m_shownObjects = objects;
+    m_sky->setWhiteChristmas(!snow.snow.empty());
     if (!m_sky->showIn(*world, id))
         return "The test scene's sky is incomplete";
 

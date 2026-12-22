@@ -247,6 +247,11 @@ bool RubiKaSky::showIn(const godot::WorldEnvironment &world, std::uint32_t playf
         if (!m_sand || !m_sand->load())
             return false;
     }
+    if (m_whiteChristmas) {
+        m_snowFall = get_node<SnowFall>("Snow");
+        if (!m_snowFall || !m_snowFall->load())
+            return false;
+    }
     if (hasAurorae(playfield)) {
         m_aurora = get_node<godot::GeometryInstance3D>("Aurora");
         m_auroraMaterial = m_aurora ? m_aurora->get_material_override()
@@ -413,6 +418,12 @@ void RubiKaSky::update(double time)
     m_environment->set_fog_light_color(sand);
     if (m_sand)
         m_sand->setStorm(storm);
+    if (m_snowFall) {
+        // The weather goes by universal time, as the sand's does.
+        const godot::Dictionary zone = godot::Time::get_singleton()->get_time_zone_from_system();
+        m_snowFall->setSnowfall(
+                m_snowfall.value_or(snowfallAt(time - double(zone["bias"]) * 60)));
+    }
 
     shine(*m_sun.node, sky.largeSun, m_sun.colour * sunlightAt(largeHeight),
           m_sun.energy * rise(-1.5f, 10, largeHeight) * largeShare * throughSand);
