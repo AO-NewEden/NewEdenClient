@@ -2,6 +2,7 @@
 #include "liquid_surface.h"
 
 #include "biome.h"
+#include "godot_colour.h"
 #include "lava_vents.h"
 #include "liquid_flow.h"
 #include "liquid_shape.h"
@@ -406,7 +407,7 @@ godot::Node3D *createToxicGlow(const PlayfieldGround &ground, std::span<const Wa
     for (const auto &[x, height, z] : places) {
         auto *light = memnew(godot::OmniLight3D);
         light->set_position({x, height, -z});
-        light->set_color({0.2f, 1, 0.1f});
+        light->set_color(workingColour({0.2f, 1, 0.1f}));
         light->set_param(godot::Light3D::PARAM_ENERGY, 3);
         light->set_param(godot::Light3D::PARAM_RANGE, 24);
         light->set_cull_mask(~LiquidLayer); // the liquid would show each of them as a spot

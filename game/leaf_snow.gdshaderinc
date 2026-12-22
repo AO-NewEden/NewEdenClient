@@ -5,6 +5,7 @@
 // sky-depth map) or near lava (the snow-free map).
 
 #include "res://sky_depth.gdshaderinc"
+#include "res://working_colour.gdshaderinc"
 
 // Not repeated: at a card's edge, the far edge's leaves would show as a line.
 uniform sampler2D albedo_texture : source_color, filter_linear_mipmap_anisotropic, repeat_disable,
@@ -80,7 +81,7 @@ void fragment()
 	float reach = 1.0 - smoothstep(0.1, 0.9, below);
 	float snow = shape * smoothstep(0.45, 0.55, patchy * (0.6 + 0.5 * reach)) * step(0.5, allowed);
 
-	ALBEDO = vec3(0.86, 0.88, 0.92);
+	ALBEDO = working(vec3(0.86, 0.88, 0.92));
 	ROUGHNESS = 0.8;
 	ALPHA = snow * 0.95;
 }

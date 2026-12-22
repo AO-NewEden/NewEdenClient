@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "mipmaps.h"
 
+#include "colour.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -16,7 +18,7 @@ constexpr std::uint32_t BlockSide = 4;
 
 using Pixel = std::array<float, 4>;
 
-// Colours as light, normals from -1 to 1, everything else from 0 to 1.
+// Colours as light in the working space, normals from -1 to 1, everything else from 0 to 1.
 struct Level
 {
     std::uint32_t width = 0;
@@ -51,8 +53,11 @@ Level readImage(const TextureImage &image, TextureUse use)
         for (float &value : pixel)
             value = float(std::to_integer<int>(*source++)) / 255;
         if (use == TextureUse::Color) {
+            std::array<float, 3> rgb{};
             for (int i = 0; i < 3; ++i)
-                pixel[i] = light[std::to_integer<std::size_t>(source[i - 4])];
+                rgb[std::size_t(i)] = light[std::to_integer<std::size_t>(source[i - 4])];
+            rgb = toWorkingColour(rgb);
+            std::copy(rgb.begin(), rgb.end(), pixel.begin());
         } else if (use == TextureUse::NormalMap) {
             // Only red and green are kept in the end, so blue always follows from them.
             const float x = pixel[0] * 2 - 1;
@@ -232,7 +237,8 @@ std::vector<TextureImage> makeMipmaps(const TextureImage &image, TextureUse use,
     const std::uint32_t width = (image.width + BlockSide - 1) / BlockSide * BlockSide;
     const std::uint32_t height = (image.height + BlockSide - 1) / BlockSide * BlockSide;
     if (width == image.width && height == image.height) {
-        levels.push_back(image);
+        // Colours change into the working space; the rest stays exactly as it was.
+        levels.push_back(use == TextureUse::Color ? writeImage(level, use) : image);
     } else {
         level = resize(level, width, height, use);
         levels.push_back(write());

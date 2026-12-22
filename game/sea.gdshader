@@ -5,6 +5,7 @@ render_mode cull_disabled, world_vertex_coords, depth_draw_always, shadows_disab
 
 #include "res://water.gdshaderinc"
 #include "res://surf.gdshaderinc"
+#include "res://working_colour.gdshaderinc"
 
 uniform sampler2D foam_pattern : filter_linear_mipmap_anisotropic, repeat_enable;
 // The original's deep blue out at sea, turning teal as the water gets shallower (Joe). Not linear,
@@ -60,6 +61,9 @@ void fragment()
 	vec3 clear;
 	vec3 behind = see_through(colour, SCREEN_UV, tilt, INV_PROJECTION_MATRIX, eye_distance,
 			thickness, clear);
+	// Mixed as sRGB with the sea's own colours, which are written that way; all of it goes into the
+	// working space at the end.
+	behind = from_working(behind);
 
 	// Foam: tumbling on breaking waves and trailing behind them, where waves hit a wall, and along
 	// the edge of the water as it runs up and back.
@@ -99,4 +103,6 @@ void fragment()
 		ROUGHNESS = mix(ROUGHNESS, 0.25 + 0.6 * left, film);
 		ALPHA = mix(ALPHA, max(wet * 0.45, left * 0.8), film);
 	}
+	ALBEDO = working(ALBEDO);
+	EMISSION = working(EMISSION);
 }

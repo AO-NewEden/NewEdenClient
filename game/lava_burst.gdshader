@@ -9,6 +9,7 @@ shader_type spatial;
 render_mode cull_disabled, world_vertex_coords, depth_draw_never, shadows_disabled, unshaded;
 
 #include "res://lava_vents.gdshaderinc"
+#include "res://working_colour.gdshaderinc"
 
 uniform sampler2D lava_noise : filter_linear_mipmap, repeat_enable;
 uniform sampler2D scene_depth : hint_depth_texture, filter_nearest, repeat_disable;
@@ -144,4 +145,5 @@ void fragment()
 		float gap = length(behind.xyz / behind.w) - length(VERTEX);
 		ALPHA = cloud * shown * 0.6 * smoothstep(0.0, 1.5, gap);
 	}
+	ALBEDO = working(ALBEDO);
 }

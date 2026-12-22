@@ -68,6 +68,7 @@ uniform float storm : hint_range(0.0, 1.0) = 0.0;
 uniform vec3 sand_colour : source_color = vec3(0.7, 0.5, 0.32); // as bright as the hour makes it
 
 #include "res://aurora.gdshaderinc"
+#include "res://working_colour.gdshaderinc"
 
 // Adds a sun to the sky: a disc that is white in its middle, and a glow around it.
 // Covered is how much a moon hides of what is behind it there.
@@ -253,5 +254,5 @@ void sky()
 		cover *= mix(1.0, mix(0.97, 0.86, day), smoothstep(0.1, 0.9, height));
 		colour = mix(colour, sand_colour, cover);
 	}
-	COLOR = colour;
+	COLOR = working(colour);
 }

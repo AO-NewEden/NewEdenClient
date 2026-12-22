@@ -4,6 +4,8 @@
 // it in metres, from its lower end.
 shader_type spatial;
 
+#include "res://working_colour.gdshaderinc"
+
 uniform sampler2D rust_noise : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform float girth = 0.7; // metres around
 uniform float joint_every = 2.3; // metres
@@ -49,7 +51,7 @@ void fragment()
 	color = mix(color, dirt, grime * 0.75);
 	color = mix(color, dark_rust * (0.7 + 0.7 * grain), eaten);
 	color = mix(color, bright_rust * (0.7 + 0.6 * blots), bright * 0.8);
-	ALBEDO = color * (1.0 - 0.6 * rim);
+	ALBEDO = working(color) * (1.0 - 0.6 * rim);
 
 	// Rust is rough and stands out a little from the steel. The collar is a ring around the pipe.
 	float height = grain * 0.002 * eaten + eaten * 0.0005 + collar * 0.01;

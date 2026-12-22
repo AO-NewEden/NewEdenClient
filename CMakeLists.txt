@@ -59,6 +59,7 @@ find_package(Threads REQUIRED)
 
 add_subdirectory(src/data)
 add_subdirectory(src/client)
+add_subdirectory(tools/colour)
 add_subdirectory(tools/rdbinfo)
 add_subdirectory(tools/textures)
 

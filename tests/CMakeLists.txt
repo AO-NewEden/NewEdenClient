@@ -9,6 +9,7 @@ add_executable(neweden-data-tests
     aurora_test.cpp
     background_work_test.cpp
     cirrus_map_test.cpp
+    colour_test.cpp
     dds_file_test.cpp
     fall_stream_test.cpp
     image_file_test.cpp

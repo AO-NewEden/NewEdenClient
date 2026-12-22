@@ -5,6 +5,7 @@ shader_type spatial;
 
 #include "res://lava_melt.gdshaderinc"
 #include "res://sky_depth.gdshaderinc"
+#include "res://working_colour.gdshaderinc"
 
 // One texel for each cell: the low and high byte of its layer, its array, and how it's turned.
 uniform sampler2D cells : filter_nearest, repeat_disable;
@@ -94,7 +95,7 @@ void fragment()
 		// A ragged edge, but none where the map allows no snow at all.
 		float ragged = noise(still / 6.0) * 0.5 + noise(still / 1.7) * 0.2 - 0.35;
 		float snow = smoothstep(0.25, 0.7, cover * lying + ragged) * step(0.004, cover);
-		vec3 white = vec3(0.8, 0.83, 0.88) * (0.94 + 0.08 * noise(still / 0.9));
+		vec3 white = working(vec3(0.8, 0.83, 0.88)) * (0.94 + 0.08 * noise(still / 0.9));
 		ALBEDO = mix(ALBEDO, white, snow);
 		ROUGHNESS = mix(ROUGHNESS, 0.8, snow);
 		SPECULAR = mix(SPECULAR, 0.4, snow);
@@ -108,10 +109,11 @@ void fragment()
 		// Slabs that catch the light on one side.
 		float lit = crust_height(still) - crust_height(still + vec2(0.16, 0.12));
 		float grain = clamp(noise(still / 2.3) * 0.5 + lit * 5.0, 0.0, 1.0);
-		vec3 crust = mix(crust_dark * 0.6, crust_light, grain);
+		vec3 crust = working(mix(crust_dark * 0.6, crust_light, grain));
 
-		// The painted lava goes, also where little of it is left.
-		float painted = clamp((ALBEDO.r - max(ALBEDO.g, ALBEDO.b) * 1.3) * 10.0, 0.0, 1.0);
+		// The painted lava goes, also where little of it is left; judged in sRGB, as it was painted.
+		vec3 tile = from_working(ALBEDO);
+		float painted = clamp((tile.r - max(tile.g, tile.b) * 1.3) * 10.0, 0.0, 1.0);
 		ALBEDO = mix(ALBEDO, crust, max(painted, cooled));
 
 		// A few streams that froze last, and thin cracks around them.
@@ -129,6 +131,6 @@ void fragment()
 		light += vec3(0.16, 0.008, 0.0) * near * near * (0.3 + 0.7 * alive);
 		// From afar the cracks are too thin to show one by one.
 		light = mix(light, vec3(0.16, 0.012, 0.001), smoothstep(0.4, 2.5, pixel));
-		EMISSION = light * cooled * brightness;
+		EMISSION = working(light) * cooled * brightness;
 	}
 }

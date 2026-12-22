@@ -138,8 +138,8 @@ void fragment()
 	float to_bank = depth_here / max(steepness, 0.15); // metres, about
 	float cooled = smoothstep(0.05, -0.05, to_bank - mix(-0.1, 0.8, smoothstep(0.2, 0.8, rough)));
 	float grain = noise(world.xz / 1.9 + 0.3);
-	melt = mix_melts(melt, Melt(mix(crust_dark, crust_light, grain),
-			vec3(0.05, 0.003, 0.0) * (1.0 - grain), 1.0), cooled);
+	melt = mix_melts(melt, Melt(working(mix(crust_dark, crust_light, grain)),
+			working(vec3(0.05, 0.003, 0.0) * (1.0 - grain)), 1.0), cooled);
 
 	ALBEDO = melt.crust;
 	EMISSION = melt.light;

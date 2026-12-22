@@ -2,6 +2,8 @@
 // What all lava looks like: a bright orange melt with dark crumbs and lumps of crust floating on it.
 // Where it is hottest there are yellow veins, and stretches of yellow.
 
+#include "res://working_colour.gdshaderinc"
+
 uniform sampler2D lava_noise : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform vec3 crust_dark : source_color = vec3(0.05, 0.045, 0.045);
 uniform vec3 crust_light : source_color = vec3(0.17, 0.15, 0.15);
@@ -114,9 +116,9 @@ Melt melt_at(vec2 floating, float bank, float folds, float hot, float vent)
 	float crust = max(max(crumbs, pieces) * (1.0 - pool), lump);
 
 	float grain = clamp(0.5 + finest * 1.3 + fine * 1.4, 0.0, 1.0);
-	return Melt(mix(crust_dark, crust_light, grain) * crust,
-			glow_of(clamp(heat, 0.0, 1.0)) * brightness * (1.0 - crust)
-					+ vec3(0.05, 0.003, 0.0) * crust * (1.0 - grain),
+	return Melt(working(mix(crust_dark, crust_light, grain) * crust),
+			working(glow_of(clamp(heat, 0.0, 1.0)) * brightness * (1.0 - crust)
+					+ vec3(0.05, 0.003, 0.0) * crust * (1.0 - grain)),
 			crust);
 }
 

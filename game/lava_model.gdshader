@@ -46,9 +46,10 @@ void fragment()
 	else if (share > 0.0)
 		melt = mix_melts(melt, second, share);
 
-	// The picture's dark spots are crust, not rock. So look at how red it is over a wider part.
+	// The picture's dark spots are crust, not rock. So look at how red it is over a wider part, in
+	// sRGB as it was painted.
 	vec3 rock = texture(picture, UV).rgb;
-	vec3 wide = textureLod(picture, UV, max(textureQueryLod(picture, UV).y, 3.5)).rgb;
+	vec3 wide = from_working(textureLod(picture, UV, max(textureQueryLod(picture, UV).y, 3.5)).rgb);
 	float red = wide.r - max(wide.g, wide.b) * 1.4;
 	float ragged = noise(still / 5.0) * 0.6 + noise(still / 1.6) * 0.4 - 0.5;
 	float lava = smoothstep(0.06, 0.12, red + ragged * 0.09);

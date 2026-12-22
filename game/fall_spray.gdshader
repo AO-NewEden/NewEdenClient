@@ -8,6 +8,8 @@
 shader_type spatial;
 render_mode cull_disabled, world_vertex_coords, depth_draw_never, shadows_disabled;
 
+#include "res://working_colour.gdshaderinc"
+
 uniform sampler2D mist_noise : filter_linear_mipmap, repeat_enable;
 uniform sampler2D scene_depth : hint_depth_texture, filter_nearest, repeat_disable;
 uniform float farthest = 500.0; // metres
@@ -69,7 +71,7 @@ void vertex()
 void fragment()
 {
 	vec2 corner = UV * 2.0 - 1.0;
-	ALBEDO = vec3(0.86, 0.9, 0.92);
+	ALBEDO = working(vec3(0.86, 0.9, 0.92));
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.0;
 	if (kind == 1) {

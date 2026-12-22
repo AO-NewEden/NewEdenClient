@@ -9,6 +9,8 @@
 shader_type spatial;
 render_mode cull_disabled, world_vertex_coords, depth_draw_never, shadows_disabled;
 
+#include "res://working_colour.gdshaderinc"
+
 uniform float snowfall : hint_range(0.0, 1.0) = 0.0;
 uniform vec3 wind = vec3(1.2, 0.0, 0.5); // metres a second
 uniform float fall_speed = 1.1; // metres a second
@@ -43,7 +45,7 @@ void vertex()
 void fragment()
 {
 	vec2 corner = UV * 2.0 - 1.0;
-	ALBEDO = vec3(0.92, 0.94, 0.97);
+	ALBEDO = working(vec3(0.92, 0.94, 0.97));
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.0;
 	ALPHA = density * (1.0 - smoothstep(0.3, 1.0, length(corner)));

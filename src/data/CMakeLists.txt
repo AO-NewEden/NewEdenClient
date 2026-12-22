@@ -11,6 +11,7 @@ add_library(neweden-data STATIC
     chance.h
     cirrus_map.cpp
     cirrus_map.h
+    colour.h
     dds_file.cpp
     dds_file.h
     fall_stream.cpp
@@ -76,6 +77,7 @@ add_library(neweden-data STATIC
     toxic_glow.h
     weather.cpp
     weather.h
+    working_colour.h
 )
 
 target_compile_features(neweden-data PUBLIC cxx_std_20)

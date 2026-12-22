@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "playfield_objects.h"
 
+#include "godot_colour.h"
 #include "lamp.h"
 #include "object_layout.h"
 #include "original_texture.h"
@@ -80,7 +81,7 @@ godot::Ref<godot::StandardMaterial3D> createMaterial(const Model::Material &orig
     using Material = godot::BaseMaterial3D;
     godot::Ref<godot::StandardMaterial3D> material;
     material.instantiate();
-    material->set_albedo(color(original.diffuse, original.opacity));
+    material->set_albedo(workingColour(color(original.diffuse, original.opacity)));
     material->set_roughness(0.85f);
     if (texture.is_valid()) {
         material->set_texture(Material::TEXTURE_ALBEDO, texture);
@@ -90,7 +91,7 @@ godot::Ref<godot::StandardMaterial3D> createMaterial(const Model::Material &orig
     // though only their covers should look lit.
     if (isCover && texture.is_valid()) { // setLamps() lights it
         material->set_feature(Material::FEATURE_EMISSION, true);
-        material->set_emission(color(original.emissive));
+        material->set_emission(workingColour(color(original.emissive)));
         material->set_emission_operator(Material::EMISSION_OP_MULTIPLY);
         material->set_texture(Material::TEXTURE_EMISSION, texture);
         material->set_emission_energy_multiplier(0);
@@ -465,7 +466,7 @@ void PlayfieldObjects::addLampLights(const ObjectsToDraw &objects)
             const float side = std::sqrt(lamp.area) * object.scale;
             auto *light = memnew(godot::OmniLight3D);
             light->set_position(toGodot(placement.apply(lamp.position)));
-            light->set_color(color(objects.lampColours.at(lamp.texture)));
+            light->set_color(workingColour(color(objects.lampColours.at(lamp.texture))));
             light->set_param(godot::Light3D::PARAM_RANGE, LeastLampRange + LampRange * side);
             light->set_shadow(true);
             light->set_enable_distance_fade(true);

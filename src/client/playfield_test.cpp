@@ -2,6 +2,7 @@
 #include "playfield_test.h"
 
 #include "biome.h"
+#include "display_transform_effect.h"
 #include "fly_camera.h"
 #include "liquid_surface.h"
 #include "misplaced.h"
@@ -16,6 +17,8 @@
 #include "texture_cache.h"
 
 #include <godot_cpp/classes/camera3d.hpp>
+#include <godot_cpp/classes/compositor.hpp>
+#include <godot_cpp/classes/compositor_effect.hpp>
 #include <godot_cpp/classes/file_access.hpp>
 #include <godot_cpp/classes/label.hpp>
 #include <godot_cpp/classes/os.hpp>
@@ -270,6 +273,13 @@ godot::String PlayfieldTest::finish()
     const auto *world = get_node<godot::WorldEnvironment>("WorldEnvironment");
     if (!terrain || !liquids || !sea || !objects || !camera || !world)
         return "The test scene is incomplete";
+    // Only the player's view goes to the screen; the sky depth camera's data stays as it is.
+    godot::Ref<godot::Compositor> compositor;
+    compositor.instantiate();
+    godot::TypedArray<godot::CompositorEffect> effects;
+    effects.push_back(memnew(DisplayTransformEffect));
+    compositor->set_compositor_effects(effects);
+    camera->set_compositor(compositor);
 
     std::string error;
     const float cellSize = m_ground.cellSize;

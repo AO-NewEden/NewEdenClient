@@ -2,6 +2,7 @@
 #include "rubi_ka_sky.h"
 
 #include "biome.h"
+#include "godot_colour.h"
 #include "original_texture.h"
 #include "playfield_ground.h"
 #include "resource_database.h"
@@ -136,7 +137,7 @@ void shine(godot::Light3D &light, const std::array<float, 3> &from, const godot:
            float energy)
 {
     light.set_visible(energy > 0.001f);
-    light.set_color(colour);
+    light.set_color(workingColour(colour));
     light.set_param(godot::Light3D::PARAM_ENERGY, energy);
     light.set_basis(godot::Basis::looking_at(-toGodot(from)));
 }
@@ -363,8 +364,8 @@ void RubiKaSky::showAurora(double time)
         material->set_shader_parameter("aurora_shape", aurora.shape);
         material->set_shader_parameter("aurora_seconds", auroraSeconds());
     }
-    m_environment->set_ambient_light_color(
-            m_nightColour.lerp(AuroraGlow.at(std::size_t(aurora.kind)), 0.3f * aurora.strength));
+    m_environment->set_ambient_light_color(workingColour(
+            m_nightColour.lerp(AuroraGlow.at(std::size_t(aurora.kind)), 0.3f * aurora.strength)));
 }
 
 void RubiKaSky::update(double time)
@@ -422,7 +423,7 @@ void RubiKaSky::update(double time)
     m_material->set_shader_parameter("sand_colour", sand);
     m_environment->set_fog_enabled(storm > 0);
     m_environment->set_fog_density(ThickestSand * storm * storm);
-    m_environment->set_fog_light_color(sand);
+    m_environment->set_fog_light_color(workingColour(sand));
     if (m_sand)
         m_sand->setStorm(storm);
     if (m_snowFall) {

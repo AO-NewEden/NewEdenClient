@@ -14,6 +14,7 @@ playfields, and has no game features yet.
 - Python 3, which Godot's C++ bindings use while building
 - MinGW-w64, only for building the Windows version on Linux
 - Catch2 version 3, only for the tests
+- OpenColorIO 2.4, only for writing the colour files again
 
 ## Build
 
@@ -38,6 +39,12 @@ cmake --build ../build/linux-debug --target neweden
 | `windows-release` | Exported games for Windows |
 
 The finished library goes into `game/bin/`, where Godot looks for it.
+
+Colour goes through [OpenColorIO](https://opencolorio.org): the scene is lit in ACEScg, and shown
+through the ACES 1.0 SDR view of OpenColorIO's built-in configuration
+`cg-config-v2.2.0_aces-v1.3_ocio-v2.4`. Neither players nor builds need OpenColorIO, as the files
+made from it are in the source. After changing the configuration in `tools/colour/main.cpp`, build
+the `colour` target to write them again.
 
 ## Run
 

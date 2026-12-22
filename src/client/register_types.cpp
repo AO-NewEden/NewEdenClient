@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "register_types.h"
 
+#include "display_transform_effect.h"
 #include "fly_camera.h"
 #include "liquid_surface.h"
 #include "playfield_objects.h"
@@ -22,6 +23,7 @@ void initialize_neweden(godot::ModuleInitializationLevel level)
         return;
 
     // Runtime classes do nothing while a scene is open in the editor.
+    GDREGISTER_RUNTIME_CLASS(neweden::DisplayTransformEffect);
     GDREGISTER_RUNTIME_CLASS(neweden::FlyCamera);
     GDREGISTER_RUNTIME_CLASS(neweden::LiquidSurface);
     GDREGISTER_RUNTIME_CLASS(neweden::PlayfieldObjects);

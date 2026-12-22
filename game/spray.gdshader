@@ -9,6 +9,7 @@ shader_type spatial;
 render_mode cull_disabled, world_vertex_coords, depth_draw_never, shadows_disabled;
 
 #include "res://surf.gdshaderinc"
+#include "res://working_colour.gdshaderinc"
 
 // The wind that combs the spray into a veil, in metres per second, until there is weather.
 uniform vec2 wind = vec2(3.0, 1.5);
@@ -72,7 +73,7 @@ void fragment()
 	float body = 1.0 - smoothstep(0.35, 1.0, length(corner));
 	float cloud = smoothstep(mix(0.15, 0.35, veil), mix(0.55, 0.85, veil), lumps * 0.6 + body * 0.6);
 	// The bottom of the mass is in its own shade.
-	ALBEDO = mix(vec3(0.72, 0.78, 0.8), vec3(0.95), smoothstep(1.0, -0.5, corner.y));
+	ALBEDO = working(mix(vec3(0.72, 0.78, 0.8), vec3(0.95), smoothstep(1.0, -0.5, corner.y)));
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.0;
 	// Fades out where it nears what is behind it, the rock it bursts from or the sea, so that its

@@ -6,6 +6,7 @@ shader_type spatial;
 render_mode cull_back;
 
 #include "res://sky_depth.gdshaderinc"
+#include "res://working_colour.gdshaderinc"
 
 // How much snow each place can have, a texel for each snow_cell metres, in the game's coordinates.
 uniform sampler2D snow_cover : filter_linear, repeat_disable, hint_default_black;
@@ -46,7 +47,7 @@ void fragment()
 	vec3 tilt = vec3(texture(snow_noise, world.xz / 0.21).r - 0.5, 0.0,
 			texture(snow_noise, world.zx / 0.19).r - 0.5);
 	float grain = texture(snow_noise, world.xz / 0.9).r;
-	ALBEDO = vec3(0.86, 0.88, 0.92) * (0.96 + 0.04 * grain);
+	ALBEDO = working(vec3(0.86, 0.88, 0.92)) * (0.96 + 0.04 * grain);
 	ROUGHNESS = 0.8;
 	SPECULAR = 0.4;
 	NORMAL = normalize((VIEW_MATRIX * vec4(facing + tilt * 0.25, 0.0)).xyz);

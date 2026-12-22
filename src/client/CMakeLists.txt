@@ -2,8 +2,12 @@
 add_library(neweden SHARED
     dds_image.cpp
     dds_image.h
+    display_transform.h
+    display_transform_effect.cpp
+    display_transform_effect.h
     fly_camera.cpp
     fly_camera.h
+    godot_colour.h
     ground_tiles.cpp
     ground_tiles.h
     liquid_surface.cpp

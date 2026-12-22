@@ -11,6 +11,8 @@
 shader_type spatial;
 render_mode cull_disabled, world_vertex_coords, depth_draw_never, shadows_disabled;
 
+#include "res://working_colour.gdshaderinc"
+
 uniform float storm : hint_range(0.0, 1.0) = 0.0;
 uniform vec3 wind = vec3(17.0, 0.4, 6.0); // metres a second; the same way that the clouds drift
 uniform vec3 billow_colour : source_color = vec3(0.74, 0.54, 0.36);
@@ -66,10 +68,10 @@ void fragment()
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.0;
 	if (is_grain > 0.5) {
-		ALBEDO = grain_colour;
+		ALBEDO = working(grain_colour);
 		ALPHA = density * 0.55 * (1.0 - abs(corner.x)) * (1.0 - corner.y * corner.y);
 	} else {
-		ALBEDO = billow_colour;
+		ALBEDO = working(billow_colour);
 		float body = 1.0 - smoothstep(0.2, 1.0, length(corner));
 		float lumps = texture(noise, UV * vec2(0.22, 0.4) + look - vec2(TIME * 0.02, 0.0)).r * 0.6
 				+ texture(noise, UV * vec2(0.6, 1.1) - look - vec2(TIME * 0.05, 0.0)).r * 0.4;

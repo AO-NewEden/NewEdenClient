@@ -18,6 +18,7 @@ render_mode cull_disabled, depth_draw_always; // or a pool would show through th
 #include "res://ground_depth.gdshaderinc"
 #include "res://swamp.gdshaderinc"
 #include "res://river.gdshaderinc"
+#include "res://working_colour.gdshaderinc"
 
 global uniform float daylight; // 1 by day, and near 0 at night
 uniform bool has_sea = false;
@@ -349,6 +350,9 @@ void fragment()
 	vec3 clear;
 	vec3 behind = see_through(lake ? vec4(COLOR.rgb, 0.0) : COLOR, SCREEN_UV, tilt,
 			INV_PROJECTION_MATRIX, eye_distance, thickness, clear);
+	// Mixed as sRGB with the liquid's own colours, which are written that way; all of it goes into
+	// the working space at the end.
+	behind = from_working(behind);
 
 	if (lake) {
 		// Things in the water, such as reeds, are nearer to the surface than the ground.
@@ -376,6 +380,7 @@ void fragment()
 		SPECULAR = swamp ? 0.3 : mirror_strength; // it even mirrors the sky darkly
 		RADIANCE = mirrored(VERTEX, reflect(-VIEW, NORMAL), PROJECTION_MATRIX,
 				INV_PROJECTION_MATRIX);
+		RADIANCE.rgb = from_working(RADIANCE.rgb);
 		// A desert's big lake keeps its own colour far away, where it would mirror little but the sky.
 		if (look == 0 && own_colour > 0.0)
 			RADIANCE = vec4(mix(lake_middle[0] * 1.5 * daylight * glint, RADIANCE.rgb, RADIANCE.a),
@@ -467,4 +472,8 @@ void fragment()
 	ALPHA = mix(ALPHA, smoothstep(0.0, 0.03, thickness), ice); // ice is solid right up to the shore
 	if (ALPHA < 0.02)
 		discard; // what isn't there can't hide anything
+	ALBEDO = working(ALBEDO);
+	EMISSION = working(EMISSION);
+	if (mirrors)
+		RADIANCE.rgb = working(RADIANCE.rgb);
 }
