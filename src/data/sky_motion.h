@@ -26,7 +26,9 @@ constexpr double SmallSunDay = 7.1 * 3600; // from one rise of the small sun to 
 constexpr double Latitude = 37.45; // degrees north
 constexpr float LargeSunRadius = 2.4f; // degrees, as we see it
 constexpr float SmallSunRadius = 1.1f;
-constexpr std::array<float, 3> MoonRadii{12, 3, 6}; // as far apart as the game's models of them
+// Degrees. The game's models of them, seen from the middle of its sky, would be half as large again
+// as the game shows them (Joe).
+constexpr std::array<float, 3> MoonRadii{8, 2, 4};
 } // namespace SkyMotion
 
 // Time is what the player's own clock shows, in seconds since the start of 1970. The large sun rises
