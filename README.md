@@ -95,6 +95,7 @@ it can at once, and 0 keeps it from falling. Where snow lies, no sand storms blo
 | E, Q | Up, down |
 | Shift | Faster |
 | Right mouse button, held | Look around |
+| F3 | Hide or show the frame rate, at the top right |
 | F12 | Save a screenshot in `NewEdenClient` in your pictures folder |
 
 A screenshot's file also holds the playfield, coordinates, elevation and direction, and the options

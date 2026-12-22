@@ -95,6 +95,15 @@ mesh = SubResource("screen")
 offset_left = 16.0
 offset_top = 16.0
 
+[node name="FrameRate" type="FrameRateLabel" parent="Interface"]
+anchors_preset = 1
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -216.0
+offset_top = 16.0
+offset_right = -16.0
+horizontal_alignment = 2
+
 [node name="Message" type="Label" parent="Interface"]
 offset_left = 16.0
 offset_top = 48.0

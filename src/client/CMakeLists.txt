@@ -7,6 +7,8 @@ add_library(neweden SHARED
     display_transform_effect.h
     fly_camera.cpp
     fly_camera.h
+    frame_rate_label.cpp
+    frame_rate_label.h
     godot_colour.h
     ground_tiles.cpp
     ground_tiles.h
