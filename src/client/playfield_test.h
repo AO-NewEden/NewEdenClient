@@ -62,6 +62,8 @@ private:
     PlayfieldObjects *m_shownObjects = nullptr; // once it's loaded
     godot::PackedFloat64Array m_view;
     bool m_whiteChristmas = false; // snow lies outdoors, except where white_christmas.txt says
+    // Particles of simulated water on the fall nearest the view, which then draws no fall sheets.
+    std::uint32_t m_fallWater = 0;
     std::uint64_t m_startTime = 0;
     std::shared_ptr<const ResourceDatabase> m_database;
     std::optional<TextureCache> m_textureCache;

@@ -89,6 +89,9 @@ rivers freeze over, cracked, with snow drifting in from their shores; falls keep
 falls in spells, the same for everyone at the same moment; `--snowfall=1` makes it fall as hard as
 it can at once, and 0 keeps it from falling. Where snow lies, no sand storms blow.
 
+`--fall-water=16384` tries out simulated water: that many particles run down the fall nearest the
+view, drawn as dots for now, and no fall is drawn the old way.
+
 | Control | Action |
 | --- | --- |
 | W, A, S, D | Fly |

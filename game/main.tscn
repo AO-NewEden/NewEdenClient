@@ -89,6 +89,8 @@ mesh = SubResource("screen")
 [node name="Objects" type="PlayfieldObjects" parent="."]
 
 [node name="SkyDepth" type="SkyDepth" parent="."]
+
+[node name="FallWater" type="FallWater" parent="."]
 [node name="Interface" type="CanvasLayer" parent="."]
 
 [node name="StartupLabel" type="StartupLabel" parent="Interface"]

@@ -3,6 +3,7 @@
 
 #include "biome.h"
 #include "display_transform_effect.h"
+#include "fall_water.h"
 #include "fly_camera.h"
 #include "liquid_surface.h"
 #include "misplaced.h"
@@ -222,6 +223,9 @@ godot::String PlayfieldTest::start()
             m_sky->cycleAurorae();
         } else if (argument == godot::String("--snow=1") || argument == godot::String("--snow=0")) {
             m_whiteChristmas = value == godot::String("1");
+        } else if (argument.begins_with("--fall-water=") && value.is_valid_int()
+                   && value.to_int() >= 0 && value.to_int() <= 1 << 22) {
+            m_fallWater = std::uint32_t(value.to_int());
         } else if (argument.begins_with("--snowfall=") && value.is_valid_float()) {
             m_sky->setSnowfall(godot::Math::clamp(float(value.to_float()), 0.0f, 1.0f));
         } else {
@@ -295,8 +299,19 @@ godot::String PlayfieldTest::finish()
     markObjectsAtWater(m_objects.objects, m_objects.models, m_water, biome, seaMap);
     const SnowFreeMap snow = hasSnow(id) ? findSnowFree(m_ground, m_water, seaMap)
                                          : SnowFreeMap();
+    auto *fallWater = get_node<FallWater>("FallWater");
+    if (!fallWater)
+        return "The test scene has no FallWater";
+    const std::array<float, 2> near =
+            m_view.is_empty()
+            ? std::array{float(m_ground.gridWidth) * cellSize / 2,
+                         float(m_ground.gridHeight) * cellSize / 2}
+            : std::array{float(m_view[0]), float(m_view[2])};
+    if (!fallWater->load(m_water, m_ground, near, m_fallWater, error))
+        return godot::vformat("Can't simulate the falls' water: %s", text(error));
     if (!textures || !sea->load(seaMap, cellSize, error)
-        || !liquids->load(m_water, m_ground, id, seaMap, sea->map(), hasSnow(id), error)
+        || !liquids->load(m_water, m_ground, id, seaMap, sea->map(), hasSnow(id),
+                           m_fallWater > 0, error)
         || !terrain->load(std::move(m_ground), *textures, error))
         return godot::vformat("Can't draw playfield %d: %s", m_playfield, text(error));
     const godot::Ref<godot::Texture2D> snowCover = createSnowTexture(snow);

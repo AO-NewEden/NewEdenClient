@@ -25,10 +25,11 @@ public:
     // Replaces the liquids, and leaves out what SeaSurface draws: the sea, and SeaSurface::map() of
     // it. The ground tells how deep they are. The playfield's biome decides how clean water looks,
     // unless plainWaterOf() says otherwise. Frozen turns still water to ice, with snow along its
-    // shores (the white Christmas). Returns false and sets error if they can't be drawn.
+    // shores (the white Christmas). With simulated falls, FallWater draws the water on falls.
+    // Returns false and sets error if they can't be drawn.
     bool load(std::span<const WaterTriangle> original, const PlayfieldGround &ground,
               std::uint32_t playfield, const SeaMap &sea, const godot::Ref<godot::Texture2D> &seaMap,
-              bool frozen, std::string &error);
+              bool frozen, bool simulatedFalls, std::string &error);
 
 protected:
     static void _bind_methods();

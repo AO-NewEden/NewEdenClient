@@ -25,6 +25,8 @@ uniform bool has_sea = false;
 // The white Christmas: water that lies flat is ice, with snow along its shores. Falls, and where
 // they land, keep running.
 uniform bool frozen = false;
+// Falls are simulated as particles instead (src/client/fall_water.h), so they aren't drawn here.
+uniform bool simulated_falls = false;
 uniform vec3 ice_colour : source_color = vec3(0.56, 0.76, 0.8);
 uniform vec3 shore_snow : source_color = vec3(0.8, 0.83, 0.88); // as the ground's
 
@@ -279,6 +281,8 @@ float toxic_light(vec2 place)
 
 void fragment()
 {
+	if (simulated_falls && near_fall.z > 0.5)
+		discard;
 	if (has_sea && UV.x > 0.5 && is_sea(world.xz))
 		discard; // sea.gdshader draws it
 

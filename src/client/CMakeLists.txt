@@ -5,6 +5,9 @@ add_library(neweden SHARED
     display_transform.h
     display_transform_effect.cpp
     display_transform_effect.h
+    fall_water.cpp
+    fall_water.h
+    fall_water_kernels.h
     fly_camera.cpp
     fly_camera.h
     frame_rate_label.cpp

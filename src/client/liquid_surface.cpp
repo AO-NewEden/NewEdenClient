@@ -507,7 +507,7 @@ bool LiquidSurface::showQuads(godot::MultiMeshInstance3D *&node,
 bool LiquidSurface::load(std::span<const WaterTriangle> original, const PlayfieldGround &ground,
                          std::uint32_t playfield, const SeaMap &sea,
                          const godot::Ref<godot::Texture2D> &seaMap, bool frozen,
-                         std::string &error)
+                         bool simulatedFalls, std::string &error)
 {
     set_mesh({});
     for (godot::MultiMeshInstance3D *quads : {m_bursts, m_spray}) {
@@ -538,6 +538,7 @@ bool LiquidSurface::load(std::span<const WaterTriangle> original, const Playfiel
         material->set_shader_parameter("has_sea", seaMap.is_valid());
         material->set_shader_parameter("sea_map", seaMap);
         material->set_shader_parameter("frozen", frozen);
+        material->set_shader_parameter("simulated_falls", simulatedFalls);
         setLakeLooks(**material, biome, plainWaterOf(playfield));
         showFlow(**material, findRiverFlow(ground, water, sea, riverEnds(playfield)));
         addSurface(**mesh, others, material);

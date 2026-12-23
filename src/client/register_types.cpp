@@ -2,6 +2,7 @@
 #include "register_types.h"
 
 #include "display_transform_effect.h"
+#include "fall_water.h"
 #include "fly_camera.h"
 #include "frame_rate_label.h"
 #include "liquid_surface.h"
@@ -25,6 +26,7 @@ void initialize_neweden(godot::ModuleInitializationLevel level)
 
     // Runtime classes do nothing while a scene is open in the editor.
     GDREGISTER_RUNTIME_CLASS(neweden::DisplayTransformEffect);
+    GDREGISTER_RUNTIME_CLASS(neweden::FallWater);
     GDREGISTER_RUNTIME_CLASS(neweden::FlyCamera);
     GDREGISTER_RUNTIME_CLASS(neweden::FrameRateLabel);
     GDREGISTER_RUNTIME_CLASS(neweden::LiquidSurface);
