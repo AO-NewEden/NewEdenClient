@@ -59,6 +59,8 @@ add_library(neweden-data STATIC
     resource_database.h
     river_ends.cpp
     river_ends.h
+    river_grid.cpp
+    river_grid.h
     river_mesh.cpp
     river_mesh.h
     river_path.cpp

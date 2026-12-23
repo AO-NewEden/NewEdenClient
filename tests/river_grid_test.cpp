@@ -1,0 +1,296 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "river_grid.h"
+
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <functional>
+#include <optional>
+
+using namespace neweden;
+using Catch::Approx;
+
+namespace {
+
+constexpr float Cell = 2;
+constexpr std::uint32_t Columns = 60;
+constexpr std::uint32_t Rows = 20;
+
+PlayfieldGround groundOf(const std::function<float(int, int)> &height)
+{
+    PlayfieldGround ground;
+    ground.cellsAcross = Columns - 1;
+    ground.cellsDown = Rows - 1;
+    ground.cellSize = Cell;
+    ground.gridWidth = Columns;
+    ground.gridHeight = Rows;
+    for (std::uint32_t row = 0; row < Rows; ++row) {
+        for (std::uint32_t column = 0; column < Columns; ++column)
+            ground.heights.push_back(height(int(column), int(row)));
+    }
+    return ground;
+}
+
+void addPlane(std::vector<WaterTriangle> &water, int column, int row, int lastColumn,
+              int lastRow, float level)
+{
+    const float x0 = float(column) * Cell, z0 = float(row) * Cell;
+    const float x1 = float(lastColumn) * Cell, z1 = float(lastRow) * Cell;
+    water.push_back({StillLiquid::Plain, {{{x0, level, z0}, {x1, level, z0}, {x1, level, z1}}}});
+    water.push_back({StillLiquid::Plain, {{{x0, level, z0}, {x1, level, z1}, {x0, level, z1}}}});
+}
+
+// A lake at 30 from column 0 to 14, wide, with a narrow channel out of it from column 15 to 24,
+// a gully down the ground from column 25 to 34, and a pool below it from column 35 on.
+PlayfieldGround lakeGround(float poolLevel)
+{
+    return groundOf([poolLevel](int column, int row) {
+        if (column <= 14)
+            return row >= 2 && row <= 17 ? 25.0f : 40.0f;
+        if (column <= 24)
+            return row >= 8 && row <= 11 ? 25.0f : 40.0f;
+        if (column <= 34)
+            return row >= 9 && row <= 10 ? 28.0f - float(column - 25) * 0.3f : 40.0f;
+        return row >= 5 && row <= 14 ? poolLevel - 5 : 40.0f;
+    });
+}
+
+// The lake and its channel under one plane, which makes them one body, or under a plane each,
+// which makes them two.
+std::vector<WaterTriangle> lakeWater(float poolLevel, bool onePlane)
+{
+    std::vector<WaterTriangle> water;
+    if (onePlane) {
+        addPlane(water, 1, 3, 23, 16, 30);
+    } else {
+        addPlane(water, 1, 3, 14, 16, 30);
+        addPlane(water, 14, 8, 23, 11, 30);
+    }
+    addPlane(water, 36, 6, 58, 13, poolLevel);
+    return water;
+}
+
+constexpr float Widest = 12;
+
+struct Scene
+{
+    PlayfieldGround ground;
+    std::vector<WaterBody> bodies;
+    RiverNetwork network;
+    std::vector<RiverGrid> grids;
+};
+
+Scene sceneOf(float poolLevel, float cellSize = 1, bool onePlane = true)
+{
+    Scene scene;
+    scene.ground = lakeGround(poolLevel);
+    scene.bodies = findWaterBodies(lakeWater(poolLevel, onePlane), scene.ground);
+    scene.network = findRiverNetwork(scene.bodies, scene.ground, Widest);
+    scene.grids = findRiverGrids(scene.network, scene.bodies, scene.ground, cellSize);
+    return scene;
+}
+
+// The grid's cell over a place; nothing if the place is outside the grid.
+std::optional<std::size_t> cellAt(const RiverGrid &grid, float x, float z)
+{
+    const float column = std::floor((x - grid.x) / grid.cellSize);
+    const float row = std::floor((z - grid.z) / grid.cellSize);
+    if (column < 0 || row < 0 || column >= float(grid.columns) || row >= float(grid.rows))
+        return std::nullopt;
+    return grid.index(std::uint32_t(column), std::uint32_t(row));
+}
+
+// The middle of a ground point's own cells of the grid, a quarter of a cell off the point so that
+// it's on no edge between two of them.
+std::array<float, 2> placeOf(const PlayfieldGround &ground, std::uint32_t point, float cellSize)
+{
+    return {float(point % ground.gridWidth) * ground.cellSize + 0.25f * cellSize,
+            float(point / ground.gridWidth) * ground.cellSize + 0.25f * cellSize};
+}
+
+} // namespace
+
+TEST_CASE("A river's grid holds its waterways from bank to bank, with the ground in each cell")
+{
+    const Scene scene = sceneOf(10);
+    REQUIRE(scene.grids.size() == 1);
+    const RiverGrid &grid = scene.grids[0];
+    REQUIRE(grid.ground.size() == std::size_t(grid.columns) * grid.rows);
+    REQUIRE(grid.levels.size() == grid.ground.size());
+    REQUIRE(grid.held.size() == grid.ground.size());
+    for (const RiverPath &reach : scene.network.reaches) {
+        CHECK(reach.body == grid.body);
+        for (const RiverPath::Point &point : reach.points) {
+            CHECK(cellAt(grid, point.x - point.way[1] * point.left, point.z + point.way[0] * point.left));
+            CHECK(cellAt(grid, point.x + point.way[1] * point.right,
+                         point.z - point.way[0] * point.right));
+        }
+    }
+    for (std::uint32_t row = 0; row < grid.rows; ++row) {
+        for (std::uint32_t column = 0; column < grid.columns; ++column) {
+            const float x = grid.x + (float(column) + 0.5f) * grid.cellSize;
+            const float z = grid.z + (float(row) + 0.5f) * grid.cellSize;
+            CHECK(grid.ground[grid.index(column, row)] == groundHeightAt(scene.ground, x, z));
+        }
+    }
+}
+
+TEST_CASE("A river's grid starts with the channel full to the planes' level, and running free")
+{
+    const Scene scene = sceneOf(10);
+    REQUIRE(scene.grids.size() == 1);
+    const RiverGrid &grid = scene.grids[0];
+    REQUIRE(scene.network.reaches.size() == 1);
+    const std::vector<RiverPath::Point> &points = scene.network.reaches[0].points;
+    REQUIRE(points.size() > 4);
+    // Along its middle, away from its two ends.
+    for (std::size_t i = 2; i + 2 < points.size(); ++i) {
+        const auto cell = cellAt(grid, points[i].x, points[i].z);
+        REQUIRE(cell);
+        CHECK(grid.levels[*cell] == Approx(points[i].level));
+        CHECK(std::isnan(grid.held[*cell]));
+    }
+    // No cell starts with water below its ground.
+    for (std::size_t cell = 0; cell < grid.ground.size(); ++cell) {
+        if (!std::isnan(grid.levels[cell]))
+            CHECK(grid.levels[cell] > grid.ground[cell]);
+    }
+}
+
+TEST_CASE("A lake in a river's grid is kept at its plane's level")
+{
+    const Scene scene = sceneOf(10);
+    REQUIRE(scene.grids.size() == 1);
+    const RiverGrid &grid = scene.grids[0];
+    const WaterBody &body = scene.bodies[grid.body];
+    std::size_t kept = 0;
+    for (std::size_t i = 0; i < body.points.size(); ++i) {
+        const auto place = placeOf(scene.ground, body.points[i], grid.cellSize);
+        if (place[0] > 13.5f * Cell) // the lake ends at column 14, where the channel begins
+            continue;
+        const auto cell = cellAt(grid, place[0], place[1]);
+        if (!cell)
+            continue;
+        CHECK(grid.held[*cell] == Approx(body.levels[i]));
+        CHECK(grid.levels[*cell] == Approx(body.levels[i]));
+        ++kept;
+    }
+    CHECK(kept > 0);
+}
+
+TEST_CASE("Another body's water in a river's grid is kept at its level")
+{
+    const Scene scene = sceneOf(10, 1, false);
+    REQUIRE(scene.grids.size() == 1);
+    const RiverGrid &grid = scene.grids[0];
+    std::size_t kept = 0;
+    for (std::size_t b = 0; b < scene.bodies.size(); ++b) {
+        if (b == grid.body)
+            continue;
+        const WaterBody &body = scene.bodies[b];
+        for (std::size_t i = 0; i < body.points.size(); ++i) {
+            const auto place = placeOf(scene.ground, body.points[i], grid.cellSize);
+            const auto cell = cellAt(grid, place[0], place[1]);
+            if (!cell || body.levels[i] <= grid.ground[*cell])
+                continue;
+            CHECK(grid.held[*cell] == Approx(body.levels[i]));
+            CHECK(grid.levels[*cell] == Approx(body.levels[i]));
+            ++kept;
+        }
+    }
+    CHECK(kept > 0);
+}
+
+TEST_CASE("A river that nothing runs into is kept full at its head")
+{
+    const Scene scene = sceneOf(10);
+    REQUIRE(scene.grids.size() == 1);
+    const RiverGrid &grid = scene.grids[0];
+    const RiverPath::Point &head = scene.network.reaches[0].points.front();
+    const auto cell = cellAt(grid, head.x, head.z);
+    REQUIRE(cell);
+    CHECK(grid.held[*cell] == Approx(head.level));
+}
+
+TEST_CASE("Where a river ends at a drop its water leaves the grid: the cells there are kept empty")
+{
+    const Scene scene = sceneOf(10);
+    REQUIRE(scene.grids.size() == 1);
+    const RiverGrid &grid = scene.grids[0];
+    const RiverPath &reach = scene.network.reaches[0];
+    REQUIRE(reach.end == RiverPath::End::Drop);
+    REQUIRE(reach.spill);
+    const WaterBody &body = scene.bodies[grid.body];
+    REQUIRE(!body.spills[*reach.spill].empty());
+    for (const std::uint32_t point : body.spills[*reach.spill]) {
+        const auto place = placeOf(scene.ground, point, grid.cellSize);
+        const auto cell = cellAt(grid, place[0], place[1]);
+        REQUIRE(cell);
+        CHECK(grid.held[*cell] == grid.ground[*cell]);
+        CHECK(std::isnan(grid.levels[*cell]));
+    }
+}
+
+TEST_CASE("Where a river ends on water a little below, the cells there are kept at that level")
+{
+    const float poolLevel = 28.5f;
+    const Scene scene = sceneOf(poolLevel);
+    REQUIRE(!scene.grids.empty());
+    const RiverGrid &grid = scene.grids[0];
+    const RiverPath &reach = scene.network.reaches[0];
+    REQUIRE(reach.end == RiverPath::End::Level);
+    REQUIRE(reach.spill);
+    REQUIRE(reach.into);
+    const float below = scene.bodies[*reach.into].level;
+    const WaterBody &body = scene.bodies[grid.body];
+    for (const std::uint32_t point : body.spills[*reach.spill]) {
+        const auto place = placeOf(scene.ground, point, grid.cellSize);
+        const auto cell = cellAt(grid, place[0], place[1]);
+        REQUIRE(cell);
+        CHECK(grid.held[*cell] == std::max(below, grid.ground[*cell]));
+    }
+}
+
+TEST_CASE("Run on, a river's water stays full at the lake and runs towards its drop")
+{
+    const Scene scene = sceneOf(10, 2);
+    REQUIRE(scene.grids.size() == 1);
+    const RiverGrid &grid = scene.grids[0];
+    ShallowWater water = startWater(grid);
+    REQUIRE(water.columns() == grid.columns);
+    REQUIRE(water.rows() == grid.rows);
+    for (std::uint32_t row = 0; row < grid.rows; ++row) {
+        for (std::uint32_t column = 0; column < grid.columns; ++column) {
+            const std::size_t cell = grid.index(column, row);
+            if (!std::isnan(grid.levels[cell]))
+                CHECK(water.levelAt(column, row) == Approx(grid.levels[cell]));
+            else
+                CHECK(water.cell(column, row).depth == 0);
+        }
+    }
+
+    water.run(20);
+    const std::vector<RiverPath::Point> &points = scene.network.reaches[0].points;
+    for (std::uint32_t row = 0; row < grid.rows; ++row) {
+        for (std::uint32_t column = 0; column < grid.columns; ++column) {
+            const std::size_t cell = grid.index(column, row);
+            const ShallowWater::Cell &now = water.cell(column, row);
+            REQUIRE(std::isfinite(now.depth));
+            REQUIRE(std::isfinite(now.speed[0]));
+            REQUIRE(std::isfinite(now.speed[1]));
+            // What is kept stays as it was.
+            if (!std::isnan(grid.held[cell]))
+                CHECK(water.levelAt(column, row) == Approx(grid.held[cell]));
+        }
+    }
+    // In the channel the water runs the reach's way, and there still is water.
+    const RiverPath::Point &middle = points[points.size() / 2];
+    const auto cell = cellAt(grid, middle.x, middle.z);
+    REQUIRE(cell);
+    const ShallowWater::Cell &there =
+            water.cell(std::uint32_t(*cell % grid.columns), std::uint32_t(*cell / grid.columns));
+    CHECK(there.depth > 0.1f);
+    CHECK(there.speed[0] * middle.way[0] + there.speed[1] * middle.way[1] > 0.05f);
+}
