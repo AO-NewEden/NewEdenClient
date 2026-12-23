@@ -31,6 +31,7 @@ add_executable(neweden-data-tests
     png_text_test.cpp
     pool_shores_test.cpp
     resource_database_test.cpp
+    river_path_test.cpp
     sea_map_test.cpp
     sky_dome_test.cpp
     sky_motion_test.cpp
