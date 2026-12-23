@@ -83,6 +83,8 @@ void PlayfieldTest::_process(double)
 {
     if (!m_loading) {
         m_shownObjects->setLamps(m_sky->lampLight());
+        if (m_shownWater)
+            m_shownWater->setDaylight(m_sky->daylight());
         return;
     }
     if (!m_tiles->isFinished()) {
@@ -309,6 +311,14 @@ godot::String PlayfieldTest::finish()
             : std::array{float(m_view[0]), float(m_view[2])};
     if (!fallWater->load(m_water, m_ground, near, m_fallWater, error))
         return godot::vformat("Can't simulate the falls' water: %s", text(error));
+    m_shownWater = fallWater;
+    if (fallWater->surface().is_valid()) {
+        // Drawn into the lit scene, before the display transform.
+        godot::TypedArray<godot::CompositorEffect> withWater;
+        withWater.push_back(fallWater->surface());
+        withWater.push_back(effects[0]);
+        compositor->set_compositor_effects(withWater);
+    }
     if (!textures || !sea->load(seaMap, cellSize, error)
         || !liquids->load(m_water, m_ground, id, seaMap, sea->map(), hasSnow(id),
                            m_fallWater > 0, error)

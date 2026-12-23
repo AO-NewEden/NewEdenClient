@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
+#include "fluid_surface_effect.h"
 #include "playfield_ground.h"
 #include "playfield_water.h"
 
@@ -19,8 +20,8 @@ class RenderingDevice;
 
 namespace neweden {
 
-// Water that runs down a fall, simulated as particles on the GPU (see fall_water_kernels.h) and,
-// for now, drawn as dots. Only the fall nearest to a place, for measuring.
+// Water that runs down a fall, simulated as particles on the GPU (see fall_water_kernels.h) and
+// drawn by surface(). Only the fall nearest to a place, for measuring.
 class FallWater : public godot::Node3D
 {
     GDCLASS(FallWater, godot::Node3D)
@@ -28,10 +29,16 @@ class FallWater : public godot::Node3D
 public:
     ~FallWater() override;
 
+    // Draws the water, on the camera that shows it; null if there's none.
+    godot::Ref<FluidSurfaceEffect> surface() const { return m_surface; }
+
     // Count is rounded up to a power of two; 0 shows none. Near is x and z in the game's
     // coordinates. Returns false and sets error if it can't run.
     bool load(std::span<const WaterTriangle> water, const PlayfieldGround &ground,
               std::array<float, 2> near, std::uint32_t count, std::string &error);
+
+    // The water mirrors the sky, which is as bright as RubiKaSky::daylight().
+    void setDaylight(float daylight);
 
     void _process(double seconds) override;
 
@@ -46,12 +53,11 @@ private:
 
     godot::RenderingDevice *m_device = nullptr;
     std::vector<godot::RID> m_buffers;
-    godot::RID m_shown; // the texture the dots are read from
     std::vector<godot::RID> m_shaders; // the pipelines and uniform sets go with them
     std::vector<godot::RID> m_pipelines;
     std::vector<godot::RID> m_sets;
+    godot::Ref<FluidSurfaceEffect> m_surface;
     std::uint32_t m_count = 0;
-    std::uint32_t m_side = 0; // of the texture
     std::uint32_t m_frame = 0;
     std::uint32_t m_profileCount = 0;
     std::uint32_t m_widthCount = 0;

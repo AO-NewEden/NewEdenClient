@@ -27,6 +27,7 @@ void initialize_neweden(godot::ModuleInitializationLevel level)
     // Runtime classes do nothing while a scene is open in the editor.
     GDREGISTER_RUNTIME_CLASS(neweden::DisplayTransformEffect);
     GDREGISTER_RUNTIME_CLASS(neweden::FallWater);
+    GDREGISTER_RUNTIME_CLASS(neweden::FluidSurfaceEffect);
     GDREGISTER_RUNTIME_CLASS(neweden::FlyCamera);
     GDREGISTER_RUNTIME_CLASS(neweden::FrameRateLabel);
     GDREGISTER_RUNTIME_CLASS(neweden::LiquidSurface);

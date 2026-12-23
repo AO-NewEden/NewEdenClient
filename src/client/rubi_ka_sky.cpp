@@ -456,8 +456,8 @@ void RubiKaSky::update(double time)
     m_environment->set_ambient_light_sky_contribution(day);
     m_lampLight = 1 - rise(0.35f, 0.75f, day * std::lerp(1.0f, 0.4f, storm));
     // For shaders that add light of their own.
-    godot::RenderingServer::get_singleton()->global_shader_parameter_set(
-            "daylight", std::lerp(NightLight, 1.0f, day * std::lerp(1.0f, 0.5f, storm)));
+    m_daylight = std::lerp(NightLight, 1.0f, day * std::lerp(1.0f, 0.5f, storm));
+    godot::RenderingServer::get_singleton()->global_shader_parameter_set("daylight", m_daylight);
 }
 
 } // namespace neweden

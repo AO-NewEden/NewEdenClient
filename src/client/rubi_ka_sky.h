@@ -71,6 +71,8 @@ public:
 
     // From 0 to 1: how bright lamps are, which go on when it gets dark.
     float lampLight() const { return m_lampLight; }
+    // How bright what lights itself should be: 1 by day, and near 0 at night.
+    float daylight() const { return m_daylight; }
 
     // Starts to prepare the stars in the background. What can't be read is left out, with a warning.
     void prepare(const ResourceDatabase &database);
@@ -107,6 +109,7 @@ private:
     double m_speed = 1;
     double m_shown = 0; // the time of the last update
     float m_lampLight = 0;
+    float m_daylight = 1;
     std::optional<float> m_cirrus; // instead of the weather's own
     std::optional<CirrusKind> m_cirrusKind;
     std::optional<float> m_storm;

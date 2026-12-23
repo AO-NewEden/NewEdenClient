@@ -32,7 +32,7 @@ layout(push_constant, std430) uniform Settings
 	uint grid_width;
 	uint grid_height;
 	uint frame;
-	uint texture_side;
+	uint unused_0;
 	float beyond; // metres along the way past which a particle starts again
 	uint release; // how many waiting particles flow over the lip this step
 	uint unused_1;
@@ -53,10 +53,8 @@ layout(set = 0, binding = 6, std430) restrict readonly buffer Profile { vec2 pro
 // Along the way, and how far across its sides are.
 layout(set = 0, binding = 7, std430) restrict readonly buffer Widths { vec4 widths[]; };
 layout(set = 0, binding = 8, std430) restrict readonly buffer Heights { float heights[]; };
-// Where each particle is, in Godot's coordinates, for drawing.
-layout(set = 0, binding = 9, rgba32f) uniform restrict writeonly image2D shown;
 // How many particles were released this step.
-layout(set = 0, binding = 10, std430) restrict buffer Released { uint released; };
+layout(set = 0, binding = 9, std430) restrict buffer Released { uint released; };
 
 const float PI = 3.1415926;
 // Waiting particles sort after all others, so that no neighbour search meets them.
@@ -387,8 +385,7 @@ void main()
 }
 )glsl";
 
-// Moves each particle, keeps it between the fall's sides, on its face and above the ground, and
-// shows where it is.
+// Moves each particle, and keeps it between the fall's sides, on its face and above the ground.
 inline constexpr const char *FallWaterUpdate = R"glsl(
 void main()
 {
@@ -397,11 +394,8 @@ void main()
 		return;
 	if (i == 0u)
 		released = 0u; // every Move has counted by now
-	ivec2 texel = ivec2(int(i % s.texture_side), int(i / s.texture_side));
-	if (!flows(i)) {
-		imageStore(shown, texel, vec4(0.0, -100000.0, 0.0, 0.0)); // nowhere to be seen
+	if (!flows(i))
 		return;
-	}
 	vec3 velocity = velocities[i].xyz;
 	vec3 place = positions[i].xyz + velocity * s.dt;
 
@@ -451,7 +445,6 @@ void main()
 
 	positions[i] = vec4(place, 1.0);
 	velocities[i] = vec4(velocity, 0.0);
-	imageStore(shown, texel, vec4(place.x, place.y, -place.z, 1.0));
 }
 )glsl";
 

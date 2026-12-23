@@ -8,6 +8,9 @@ add_library(neweden SHARED
     fall_water.cpp
     fall_water.h
     fall_water_kernels.h
+    fluid_surface_effect.cpp
+    fluid_surface_effect.h
+    fluid_surface_kernels.h
     fly_camera.cpp
     fly_camera.h
     frame_rate_label.cpp

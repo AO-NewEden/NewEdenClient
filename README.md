@@ -90,7 +90,8 @@ falls in spells, the same for everyone at the same moment; `--snowfall=1` makes 
 it can at once, and 0 keeps it from falling. Where snow lies, no sand storms blow.
 
 `--fall-water=16384` tries out simulated water: that many particles run down the fall nearest the
-view, drawn as dots for now, and no fall is drawn the old way.
+view, drawn as a surface of water that the scene shows through, with drops that fly off on their
+own breaking up into fine white mist; no fall is drawn the old way.
 
 | Control | Action |
 | --- | --- |

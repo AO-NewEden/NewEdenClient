@@ -4,19 +4,11 @@
 #include "fall_water_kernels.h"
 #include "liquid_shape.h"
 
-#include <godot_cpp/classes/array_mesh.hpp>
-#include <godot_cpp/classes/mesh_instance3d.hpp>
 #include <godot_cpp/classes/rd_shader_source.hpp>
 #include <godot_cpp/classes/rd_shader_spirv.hpp>
-#include <godot_cpp/classes/rd_texture_format.hpp>
-#include <godot_cpp/classes/rd_texture_view.hpp>
 #include <godot_cpp/classes/rd_uniform.hpp>
 #include <godot_cpp/classes/rendering_device.hpp>
 #include <godot_cpp/classes/rendering_server.hpp>
-#include <godot_cpp/classes/resource_loader.hpp>
-#include <godot_cpp/classes/shader.hpp>
-#include <godot_cpp/classes/shader_material.hpp>
-#include <godot_cpp/classes/texture2drd.hpp>
 #include <godot_cpp/variant/callable_method_pointer.hpp>
 #include <godot_cpp/variant/typed_array.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
@@ -137,7 +129,7 @@ struct FallWater::Settings
     std::uint32_t gridWidth;
     std::uint32_t gridHeight;
     std::uint32_t frame;
-    std::uint32_t textureSide;
+    std::uint32_t unused0;
     float beyond;
     std::uint32_t release;
     std::uint32_t unused[3];
@@ -154,6 +146,8 @@ FallWater::~FallWater()
 
 void FallWater::freeAll()
 {
+    if (m_surface.is_valid())
+        m_surface->showParticles({}, 0);
     if (!m_device)
         return;
     // Pipelines and uniform sets go with what they were made from.
@@ -161,13 +155,10 @@ void FallWater::freeAll()
         m_device->free_rid(shader);
     for (const godot::RID &buffer : m_buffers)
         m_device->free_rid(buffer);
-    if (m_shown.is_valid())
-        m_device->free_rid(m_shown);
     m_shaders.clear();
     m_pipelines.clear();
     m_sets.clear();
     m_buffers.clear();
-    m_shown = {};
 }
 
 bool FallWater::load(std::span<const WaterTriangle> water, const PlayfieldGround &ground,
@@ -190,9 +181,6 @@ bool FallWater::load(std::span<const WaterTriangle> water, const PlayfieldGround
         return false;
     }
     m_count = std::max<std::uint32_t>(std::bit_ceil(count), GroupSize * 2);
-    m_side = 1;
-    while (std::uint64_t(m_side) * m_side < m_count)
-        m_side *= 2;
     m_way = fall.way;
     m_profileCount = std::uint32_t(fall.profile.size());
     m_widthCount = std::uint32_t(fall.widths.size());
@@ -232,17 +220,6 @@ bool FallWater::load(std::span<const WaterTriangle> water, const PlayfieldGround
     const godot::RID releasedBuffer =
             buffer(bytesOf(std::span<const std::array<float, 4>>(zeros).first(1)));
 
-    godot::Ref<godot::RDTextureFormat> format;
-    format.instantiate();
-    format->set_format(RD::DATA_FORMAT_R32G32B32A32_SFLOAT);
-    format->set_width(m_side);
-    format->set_height(m_side);
-    format->set_usage_bits(RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT
-                           | RD::TEXTURE_USAGE_CAN_UPDATE_BIT);
-    godot::Ref<godot::RDTextureView> view;
-    view.instantiate();
-    m_shown = m_device->texture_create(format, view);
-
     const std::array<godot::RID, 9> storage{positionBuffer, predictedBuffer, velocityBuffer,
                                             densityBuffer, entryBuffer,   offsetBuffer,
                                             profileBuffer,  widthBuffer,  heightBuffer};
@@ -274,16 +251,10 @@ bool FallWater::load(std::span<const WaterTriangle> water, const PlayfieldGround
             uniform->add_id(storage[binding]);
             uniforms.push_back(uniform);
         }
-        godot::Ref<godot::RDUniform> image;
-        image.instantiate();
-        image->set_uniform_type(RD::UNIFORM_TYPE_IMAGE);
-        image->set_binding(std::int32_t(storage.size()));
-        image->add_id(m_shown);
-        uniforms.push_back(image);
         godot::Ref<godot::RDUniform> released;
         released.instantiate();
         released->set_uniform_type(RD::UNIFORM_TYPE_STORAGE_BUFFER);
-        released->set_binding(std::int32_t(storage.size()) + 1);
+        released->set_binding(std::int32_t(storage.size()));
         released->add_id(releasedBuffer);
         uniforms.push_back(released);
         m_sets.push_back(m_device->uniform_set_create(uniforms, shader, 0));
@@ -294,37 +265,9 @@ bool FallWater::load(std::span<const WaterTriangle> water, const PlayfieldGround
         }
     }
 
-    // The dots: one point for each particle, which the shader moves to where it is.
-    godot::Ref<godot::Texture2DRD> shown;
-    shown.instantiate();
-    shown->set_texture_rd_rid(m_shown);
-    const godot::Ref<godot::Shader> dots =
-            godot::ResourceLoader::get_singleton()->load("res://fall_water_dots.gdshader");
-    if (dots.is_null()) {
-        error = "fall_water_dots.gdshader is missing";
-        freeAll();
-        return false;
-    }
-    godot::Ref<godot::ShaderMaterial> material;
-    material.instantiate();
-    material->set_shader(dots);
-    material->set_shader_parameter("positions", shown);
-    material->set_shader_parameter("side", std::int32_t(m_side));
-    godot::PackedVector3Array points;
-    points.resize(m_count);
-    godot::Array arrays;
-    arrays.resize(godot::Mesh::ARRAY_MAX);
-    arrays[godot::Mesh::ARRAY_VERTEX] = points;
-    godot::Ref<godot::ArrayMesh> mesh;
-    mesh.instantiate();
-    mesh->add_surface_from_arrays(godot::Mesh::PRIMITIVE_POINTS, arrays);
-    mesh->surface_set_material(0, material);
-    auto *instance = memnew(godot::MeshInstance3D);
-    instance->set_mesh(mesh);
-    constexpr float Far = 100000;
-    instance->set_custom_aabb(godot::AABB({-Far, -Far, -Far}, {2 * Far, 2 * Far, 2 * Far}));
-    instance->set_cast_shadows_setting(godot::GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
-    add_child(instance);
+    // Drawn by FluidSurfaceEffect, from where the particles are.
+    m_surface.instantiate();
+    m_surface->showParticles(positionBuffer, m_count);
 
     const std::array<float, 2> lipMiddle = lipOf(fall);
     godot::UtilityFunctions::print(godot::vformat(
@@ -342,6 +285,12 @@ void FallWater::_process(double seconds)
             callable_mp(this, &FallWater::step).bind(seconds));
 }
 
+void FallWater::setDaylight(float daylight)
+{
+    if (m_surface.is_valid())
+        m_surface->setSky({0.55f, 0.65f, 0.8f}, daylight);
+}
+
 void FallWater::step(double seconds)
 {
     const int steps = std::clamp(int(std::lround(seconds / StepSeconds)), 1, MostSteps);
@@ -350,7 +299,7 @@ void FallWater::step(double seconds)
                       Damping,     0,                  0,            0,
                       {m_way[0], m_way[1]},             m_drainLevel, LipSpeed,
                       m_profileCount, m_widthCount,   m_cellSize,   m_gridWidth,
-                      m_gridHeight, m_frame,          m_side,       m_beyond,
+                      m_gridHeight, m_frame,          0,            m_beyond,
                       0,           {0, 0, 0}};
     godot::PackedByteArray constants;
     constants.resize(sizeof(Settings));
