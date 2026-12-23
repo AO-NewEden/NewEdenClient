@@ -164,6 +164,17 @@ public:
         return {m_way[0] * along - m_way[1] * across, top(), m_way[1] * along + m_way[0] * across};
     }
 
+    // What its particles follow. The pool level is filled in by the caller.
+    FallGuide guide() const
+    {
+        FallGuide guide{m_way, {}, {}, std::nullopt};
+        for (const auto &[along, height] : m_profile)
+            guide.profile.push_back({along, height});
+        for (const Side &side : m_sides)
+            guide.widths.push_back({side.along, side.left, side.right});
+        return guide;
+    }
+
     float beside(float along, float across) const
     {
         const auto next = std::ranges::upper_bound(m_sides, along, {}, &Side::along);
@@ -785,6 +796,24 @@ std::vector<FallFoot> findFallFeet(std::span<const WaterTriangle> water, std::ui
             feet.push_back({foot[0], foot[1], fall.way(), fall.top() - fall.foot(), *level});
     }
     return feet;
+}
+
+std::vector<FallGuide> findFallGuides(std::span<const WaterTriangle> water, std::uint32_t still,
+                                      const PlayfieldGround *ground)
+{
+    std::vector<WaterTriangle> pools;
+    std::ranges::copy_if(water, std::back_inserter(pools), [still](const WaterTriangle &triangle) {
+        return triangle.type == still;
+    });
+    std::vector<FallGuide> guides;
+    for (const auto &[number, fall] : fallsOf(water, still, fallNumbers(water, ground), ground)) {
+        FallGuide &guide = guides.emplace_back(fall.guide());
+        const Point beyond = beyondFoot(fall);
+        const std::optional<float> level = stillLevelAt(pools, beyond[0], beyond[2]);
+        if (level && std::abs(*level - fall.foot()) < LevelReach)
+            guide.poolLevel = *level;
+    }
+    return guides;
 }
 
 } // namespace neweden

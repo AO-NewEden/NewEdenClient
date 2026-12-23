@@ -6,6 +6,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -51,6 +52,28 @@ struct FallFoot
 // Only those of falls that end in a pool of this kind.
 std::vector<FallFoot> findFallFeet(std::span<const WaterTriangle> water, std::uint32_t still,
                                    const PlayfieldGround *ground = nullptr);
+
+// What the particles of a falling liquid follow: the way it runs, the shape it runs down and where
+// it lands. Along and across are metres in the way's directions from the map's corner, so a place is
+// way * along + (-way[1], way[0]) * across, in x and z.
+struct FallGuide
+{
+    struct Width
+    {
+        float along = 0;
+        float left = 0; // across
+        float right = 0;
+    };
+
+    std::array<float, 2> way{};
+    std::vector<std::array<float, 2>> profile; // along, and the height there, from its lip down
+    std::vector<Width> widths; // from its lip down
+    std::optional<float> poolLevel; // of the pool it runs into, if it runs into one
+};
+
+// Every fall that runs into or out of a pool of this kind.
+std::vector<FallGuide> findFallGuides(std::span<const WaterTriangle> water, std::uint32_t still,
+                                      const PlayfieldGround *ground = nullptr);
 
 // Some streams down a slope are marked as water that lies still. Returns the same water with those
 // marked as falling. Lava is left as it is.

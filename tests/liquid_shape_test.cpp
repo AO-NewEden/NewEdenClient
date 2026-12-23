@@ -87,6 +87,38 @@ TEST_CASE("A fall's look fades out in the pools it joins")
     }
 }
 
+TEST_CASE("A fall's guide runs downhill from its lip, over its width, into its pool")
+{
+    const std::vector<FallGuide> guides = findFallGuides(Lava, Still);
+    REQUIRE(guides.size() == 1);
+    const FallGuide &guide = guides[0];
+    CHECK(guide.way == std::array<float, 2>{1, 0});
+    REQUIRE(guide.profile.size() >= 2);
+    for (std::size_t i = 1; i < guide.profile.size(); ++i) {
+        CHECK(guide.profile[i][0] > guide.profile[i - 1][0]);
+        CHECK(guide.profile[i][1] <= guide.profile[i - 1][1]);
+    }
+    CHECK(guide.profile.front()[0] == Approx(100).margin(0.5));
+    CHECK(guide.profile.front()[1] == Approx(30));
+    CHECK(guide.profile.back()[0] == Approx(120).margin(0.5));
+    CHECK(guide.profile.back()[1] == Approx(10));
+    REQUIRE_FALSE(guide.widths.empty());
+    for (const FallGuide::Width &width : guide.widths) {
+        CHECK(width.left == Approx(45).margin(0.5));
+        CHECK(width.right == Approx(55).margin(0.5));
+    }
+    REQUIRE(guide.poolLevel);
+    CHECK(*guide.poolLevel == Approx(10));
+}
+
+TEST_CASE("A fall that runs into no pool has no pool level")
+{
+    const std::vector<WaterTriangle> lip(Lava.begin(), Lava.begin() + 4);
+    const std::vector<FallGuide> guides = findFallGuides(lip, Still);
+    REQUIRE(guides.size() == 1);
+    CHECK_FALSE(guides[0].poolLevel);
+}
+
 TEST_CASE("A fall churns up the pool that it lands in, not the one it leaves")
 {
     float most = 0;
