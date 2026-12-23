@@ -6,7 +6,8 @@
 
 namespace neweden {
 
-// Shows how many frames a second are drawn, and how long each takes. F3 hides and shows it.
+// Shows how many frames a second are drawn, how long each takes, and how long the GPU takes to
+// draw the view; it also prints that every few seconds. F3 hides and shows it.
 class FrameRateLabel : public godot::Label
 {
     GDCLASS(FrameRateLabel, godot::Label)
@@ -20,6 +21,12 @@ protected:
 
 private:
     double m_sinceShown = 1; // shows a number in the first frame
+    double m_sinceLogged = 0;
+    bool m_measuring = false;
+    double m_gpuTotal = 0; // milliseconds, since it was last shown
+    int m_gpuFrames = 0;
+    double m_logTotal = 0; // milliseconds, since it was last printed
+    int m_logFrames = 0;
 };
 
 } // namespace neweden

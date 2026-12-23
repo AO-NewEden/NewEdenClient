@@ -99,7 +99,7 @@ own breaking up into fine white mist; no fall is drawn the old way.
 | E, Q | Up, down |
 | Shift | Faster |
 | Right mouse button, held | Look around |
-| F3 | Hide or show the frame rate, at the top right |
+| F3 | Hide or show the frame rate and the GPU's time for each frame, at the top right |
 | F12 | Save a screenshot in `NewEdenClient` in your pictures folder |
 
 A screenshot's file also holds the playfield, coordinates, elevation and direction, and the options
