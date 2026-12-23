@@ -4,7 +4,9 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <queue>
+#include <set>
 #include <unordered_map>
 #include <utility>
 
@@ -15,14 +17,18 @@ namespace {
 constexpr float Infinite = std::numeric_limits<float>::infinity();
 constexpr int SmoothPasses = 4; // times the line through the ground's points is evened out
 constexpr float BankSteps = 8; // looks for the bank this many times in a ground cell
+constexpr float AlongNetwork = 0.01f; // of a step's cost, where the network already runs
+constexpr int NoIsland = -1;
 
-// The body's wet points, for finding the way through them.
+// The body's wet points, for finding the ways through them.
 struct Water
 {
     const WaterBody &body;
     const PlayfieldGround &ground;
     std::unordered_map<std::uint32_t, std::size_t> indexOf; // of each wet point, into the body's
     std::vector<float> shore; // metres from each wet point to the nearest dry ground
+    // Which island that nearest dry ground is part of; NoIsland if it's the land around the body.
+    std::vector<int> island;
 
     bool isWet(std::int64_t column, std::int64_t row) const
     {
@@ -58,45 +64,152 @@ std::vector<Neighbour> neighboursOf(const Water &water, std::size_t index)
 }
 
 using Reached = std::pair<float, std::size_t>; // how far, and the point's index
+using Open = std::priority_queue<Reached, std::vector<Reached>, std::greater<>>;
 
-// How far each wet point is from dry ground, through the water.
-std::vector<float> shoreDistances(const Water &water)
+// How far each wet point is from dry ground, through the water, and whether that ground is an
+// island: dry ground with the body's water all around it.
+void findShores(Water &water)
 {
-    std::vector<float> shore(water.body.points.size(), Infinite);
-    std::priority_queue<Reached, std::vector<Reached>, std::greater<>> open;
+    // The dry points in a box around the body, in groups of neighbours. A group that reaches the
+    // box's edge is the land around the body; the others are islands.
+    std::int64_t firstColumn = water.ground.gridWidth, lastColumn = 0;
+    std::int64_t firstRow = water.ground.gridHeight, lastRow = 0;
+    for (const std::uint32_t point : water.body.points) {
+        firstColumn = std::min<std::int64_t>(firstColumn, point % water.ground.gridWidth);
+        lastColumn = std::max<std::int64_t>(lastColumn, point % water.ground.gridWidth);
+        firstRow = std::min<std::int64_t>(firstRow, point / water.ground.gridWidth);
+        lastRow = std::max<std::int64_t>(lastRow, point / water.ground.gridWidth);
+    }
+    --firstColumn, --firstRow, ++lastColumn, ++lastRow;
+    const std::int64_t across = lastColumn - firstColumn + 1, down = lastRow - firstRow + 1;
+    constexpr int Unseen = -2;
+    std::vector<int> group(std::size_t(across * down), Unseen);
+    const auto groupAt = [&](std::int64_t column, std::int64_t row) -> int & {
+        return group[std::size_t((row - firstRow) * across + (column - firstColumn))];
+    };
+    int islands = 0;
+    for (std::int64_t row = firstRow; row <= lastRow; ++row) {
+        for (std::int64_t column = firstColumn; column <= lastColumn; ++column) {
+            if (water.isWet(column, row) || groupAt(column, row) != Unseen)
+                continue;
+            std::vector<std::pair<std::int64_t, std::int64_t>> found{{column, row}};
+            bool reachesEdge = false;
+            groupAt(column, row) = islands;
+            for (std::size_t i = 0; i < found.size(); ++i) {
+                const auto [c, r] = found[i];
+                reachesEdge = reachesEdge || c == firstColumn || c == lastColumn || r == firstRow
+                        || r == lastRow;
+                for (const auto &[dc, dr] : {std::pair(1, 0), std::pair(-1, 0), std::pair(0, 1),
+                                             std::pair(0, -1)}) {
+                    const std::int64_t nc = c + dc, nr = r + dr;
+                    if (nc < firstColumn || nc > lastColumn || nr < firstRow || nr > lastRow
+                        || water.isWet(nc, nr) || groupAt(nc, nr) != Unseen)
+                        continue;
+                    groupAt(nc, nr) = islands;
+                    found.emplace_back(nc, nr);
+                }
+            }
+            if (reachesEdge) {
+                for (const auto &[c, r] : found)
+                    groupAt(c, r) = NoIsland;
+            } else {
+                ++islands;
+            }
+        }
+    }
+
+    water.shore.assign(water.body.points.size(), Infinite);
+    water.island.assign(water.body.points.size(), NoIsland);
+    Open open;
     for (std::size_t i = 0; i < water.body.points.size(); ++i) {
         const std::uint32_t point = water.body.points[i];
         const auto column = std::int64_t(point % water.ground.gridWidth);
         const auto row = std::int64_t(point / water.ground.gridWidth);
-        if (water.isWet(column - 1, row) && water.isWet(column + 1, row)
-            && water.isWet(column, row - 1) && water.isWet(column, row + 1))
-            continue;
-        shore[i] = water.ground.cellSize / 2;
-        open.emplace(shore[i], i);
+        bool isShore = false;
+        for (const auto &[dc, dr] : {std::pair(1, 0), std::pair(-1, 0), std::pair(0, 1),
+                                     std::pair(0, -1)}) {
+            if (water.isWet(column + dc, row + dr))
+                continue;
+            isShore = true;
+            water.island[i] = std::max(water.island[i], groupAt(column + dc, row + dr));
+        }
+        if (isShore) {
+            water.shore[i] = water.ground.cellSize / 2;
+            open.emplace(water.shore[i], i);
+        }
     }
     while (!open.empty()) {
         const auto [distance, index] = open.top();
         open.pop();
-        if (distance > shore[index])
+        if (distance > water.shore[index])
             continue;
         for (const Neighbour &next : neighboursOf(water, index)) {
-            if (distance + next.length < shore[next.index]) {
-                shore[next.index] = distance + next.length;
-                open.emplace(shore[next.index], next.index);
+            if (distance + next.length < water.shore[next.index]) {
+                water.shore[next.index] = distance + next.length;
+                water.island[next.index] = water.island[index];
+                open.emplace(water.shore[next.index], next.index);
             }
         }
     }
-    return shore;
 }
 
-// The wet points from the one farthest up the water down to the end, along the middle of the
-// water: the way through it that keeps farthest from its shores.
-std::vector<std::size_t> middleLine(const Water &water, std::size_t end)
+// What a step through the water costs: dearer near the shore, by the square, so that the cheapest
+// way runs down the middle; and next to nothing where the network already runs, so that a new way
+// joins it and stays on it.
+float stepCost(const Water &water, std::size_t from, const Neighbour &to,
+               const std::vector<char> &onNetwork)
+{
+    const float clear = (water.shore[from] + water.shore[to.index]) / 2;
+    const float cost = to.length / (clear * clear);
+    return onNetwork[from] && onNetwork[to.index] ? cost * AlongNetwork : cost;
+}
+
+// The wet points from one to another along the middle of the water, not through the blocked
+// ones. Empty if there is no way.
+std::vector<std::size_t> route(const Water &water, std::size_t from, std::size_t to,
+                               const std::vector<char> &onNetwork,
+                               const std::vector<char> &blocked)
 {
     std::vector<float> cost(water.body.points.size(), Infinite);
+    std::vector<std::size_t> cameFrom(water.body.points.size(), from);
+    Open open;
+    cost[from] = 0;
+    open.emplace(0.0f, from);
+    while (!open.empty()) {
+        const auto [reached, index] = open.top();
+        open.pop();
+        if (reached > cost[index])
+            continue;
+        if (index == to)
+            break;
+        for (const Neighbour &next : neighboursOf(water, index)) {
+            if (blocked[next.index])
+                continue;
+            const float step = reached + stepCost(water, index, next, onNetwork);
+            if (step < cost[next.index]) {
+                cost[next.index] = step;
+                cameFrom[next.index] = index;
+                open.emplace(step, next.index);
+            }
+        }
+    }
+    if (cost[to] == Infinite)
+        return {};
+    std::vector<std::size_t> way{to};
+    while (way.back() != from)
+        way.push_back(cameFrom[way.back()]);
+    std::ranges::reverse(way);
+    return way;
+}
+
+// The wet point from which the way down the middle of the water to a point is longest: the
+// body's far end.
+std::size_t farEndFrom(const Water &water, std::size_t end)
+{
+    const std::vector<char> none(water.body.points.size(), 0);
+    std::vector<float> cost(water.body.points.size(), Infinite);
     std::vector<float> length(water.body.points.size(), 0);
-    std::vector<std::size_t> towardsEnd(water.body.points.size(), end);
-    std::priority_queue<Reached, std::vector<Reached>, std::greater<>> open;
+    Open open;
     cost[end] = 0;
     open.emplace(0.0f, end);
     while (!open.empty()) {
@@ -105,14 +218,11 @@ std::vector<std::size_t> middleLine(const Water &water, std::size_t end)
         if (reached > cost[index])
             continue;
         for (const Neighbour &next : neighboursOf(water, index)) {
-            // Dearer near the shore, by the square: the cheapest way runs down the middle.
-            const float clear = (water.shore[index] + water.shore[next.index]) / 2;
-            const float step = next.length / (clear * clear);
-            if (reached + step < cost[next.index]) {
-                cost[next.index] = reached + step;
+            const float step = reached + stepCost(water, index, next, none);
+            if (step < cost[next.index]) {
+                cost[next.index] = step;
                 length[next.index] = length[index] + next.length;
-                towardsEnd[next.index] = index;
-                open.emplace(cost[next.index], next.index);
+                open.emplace(step, next.index);
             }
         }
     }
@@ -121,10 +231,7 @@ std::vector<std::size_t> middleLine(const Water &water, std::size_t end)
         if (cost[i] < Infinite && length[i] > length[farthest])
             farthest = i;
     }
-    std::vector<std::size_t> line{farthest};
-    while (line.back() != end)
-        line.push_back(towardsEnd[line.back()]);
-    return line;
+    return farthest;
 }
 
 using Place = std::array<float, 2>; // x and z
@@ -155,11 +262,12 @@ std::vector<Place> evenedOut(std::vector<Place> line, float step)
         }
         left -= piece - at;
     }
-    if (std::hypot(spaced.back()[0] - line.back()[0], spaced.back()[1] - line.back()[1])
-        > step / 2)
-        spaced.push_back(line.back());
-    else
+    if (spaced.size() > 1
+        && std::hypot(spaced.back()[0] - line.back()[0], spaced.back()[1] - line.back()[1])
+                   <= step / 2)
         spaced.back() = line.back();
+    else
+        spaced.push_back(line.back());
     return spaced;
 }
 
@@ -179,92 +287,208 @@ float bankFrom(const PlayfieldGround &ground, const Place &from, const Place &di
     return reached;
 }
 
+Place placeOf(const PlayfieldGround &ground, std::uint32_t point)
+{
+    return {float(point % ground.gridWidth) * ground.cellSize,
+            float(point / ground.gridWidth) * ground.cellSize};
+}
+
+// The body's wet point nearest to the middle of some of the ground's points.
+std::size_t nearestTo(const Water &water, std::span<const std::uint32_t> points)
+{
+    Place middle{0, 0};
+    for (const std::uint32_t point : points) {
+        middle[0] += placeOf(water.ground, point)[0] / float(points.size());
+        middle[1] += placeOf(water.ground, point)[1] / float(points.size());
+    }
+    std::size_t found = 0;
+    float nearest = Infinite;
+    for (std::size_t i = 0; i < water.body.points.size(); ++i) {
+        const Place place = placeOf(water.ground, water.body.points[i]);
+        const float distance = std::hypot(place[0] - middle[0], place[1] - middle[1]);
+        if (distance < nearest) {
+            nearest = distance;
+            found = i;
+        }
+    }
+    return found;
+}
+
 } // namespace
 
-std::vector<RiverPath> findRiverPaths(std::span<const WaterBody> bodies,
-                                      const PlayfieldGround &ground, float widest, float largeDrop)
+RiverNetwork findRiverNetwork(std::span<const WaterBody> bodies, const PlayfieldGround &ground,
+                              float widest, float largeDrop)
 {
-    std::vector<RiverPath> paths;
+    RiverNetwork network;
     for (std::size_t b = 0; b < bodies.size(); ++b) {
         const WaterBody &body = bodies[b];
-        if (body.spills.empty() || body.points.empty())
+        if (body.points.empty())
             continue;
-        Water water{body, ground, {}, {}};
+        Water water{body, ground, {}, {}, {}};
         for (std::size_t i = 0; i < body.points.size(); ++i)
             water.indexOf.emplace(body.points[i], i);
-        water.shore = shoreDistances(water);
-        const auto placeOf = [&ground](std::uint32_t point) {
-            return Place{float(point % ground.gridWidth) * ground.cellSize,
-                         float(point / ground.gridWidth) * ground.cellSize};
-        };
+
+        // Where its water leaves it: at each spill.
+        std::vector<std::size_t> ends, endSpills;
         for (std::size_t s = 0; s < body.spills.size(); ++s) {
             if (body.spills[s].empty())
                 continue;
-            // It ends at its wet point nearest to the middle of the spill.
-            Place middle{0, 0};
-            for (const std::uint32_t point : body.spills[s]) {
-                middle[0] += placeOf(point)[0] / float(body.spills[s].size());
-                middle[1] += placeOf(point)[1] / float(body.spills[s].size());
+            ends.push_back(nearestTo(water, body.spills[s]));
+            endSpills.push_back(s);
+        }
+        if (ends.empty())
+            continue;
+        findShores(water);
+        // Where it comes in: where a body above spills into it. With none, it comes from the
+        // body's far end, and from the lake there if the body is one.
+        std::vector<std::size_t> starts;
+        for (const WaterBody &other : bodies) {
+            for (std::size_t s = 0; s < other.spills.size(); ++s) {
+                if (&other != &body && other.spillsInto[s] == b && !other.spills[s].empty())
+                    starts.push_back(nearestTo(water, other.spills[s]));
             }
-            std::size_t end = 0;
-            float nearest = Infinite;
-            for (std::size_t i = 0; i < body.points.size(); ++i) {
-                const Place place = placeOf(body.points[i]);
-                const float distance = std::hypot(place[0] - middle[0], place[1] - middle[1]);
-                if (distance < nearest) {
-                    nearest = distance;
-                    end = i;
+        }
+        const bool fromFarEnd = starts.empty();
+        if (fromFarEnd)
+            starts.push_back(farEndFrom(water, ends.front()));
+
+        // The ways from each start to each end, as steps from one wet point to the next. A way
+        // that comes upon one already found runs on along it: that is where reaches meet.
+        std::vector<char> onNetwork(body.points.size(), 0);
+        std::vector<std::vector<std::size_t>> nextOf(body.points.size());
+        std::vector<std::size_t> comingIn(body.points.size(), 0);
+        std::set<std::pair<std::size_t, std::size_t>> steps;
+        const auto add = [&](const std::vector<std::size_t> &way) {
+            for (std::size_t i = 0; i + 1 < way.size(); ++i) {
+                if (steps.contains({way[i], way[i + 1]}) || steps.contains({way[i + 1], way[i]}))
+                    continue;
+                steps.emplace(way[i], way[i + 1]);
+                nextOf[way[i]].push_back(way[i + 1]);
+                ++comingIn[way[i + 1]];
+            }
+            for (const std::size_t index : way)
+                onNetwork[index] = 1;
+        };
+        const std::vector<char> nothingBlocked(body.points.size(), 0);
+        for (const std::size_t start : starts) {
+            for (const std::size_t end : ends) {
+                if (start != end)
+                    add(route(water, start, end, onNetwork, nothingBlocked));
+            }
+        }
+        // Around an island the water runs on both sides. For each island the network passes, the
+        // way that it would take if its own side of the island were closed is the other side.
+        std::set<int> islands;
+        for (std::size_t i = 0; i < body.points.size(); ++i) {
+            if (onNetwork[i] && water.island[i] != NoIsland)
+                islands.insert(water.island[i]);
+        }
+        for (const int island : islands) {
+            std::vector<char> blocked(body.points.size(), 0);
+            for (std::size_t i = 0; i < body.points.size(); ++i)
+                blocked[i] = onNetwork[i] && water.island[i] == island;
+            for (const std::size_t index : starts)
+                blocked[index] = 0;
+            for (const std::size_t index : ends)
+                blocked[index] = 0;
+            bool isFound = false;
+            for (std::size_t s = 0; s < starts.size() && !isFound; ++s) {
+                for (std::size_t e = 0; e < ends.size() && !isFound; ++e) {
+                    const std::vector<std::size_t> way =
+                            route(water, starts[s], ends[e], onNetwork, blocked);
+                    if (!way.empty()) {
+                        add(way);
+                        isFound = true;
+                    }
                 }
             }
-            const std::vector<std::size_t> line = middleLine(water, end);
-            std::vector<Place> places;
-            for (const std::size_t index : line)
-                places.push_back(placeOf(body.points[index]));
-            places = evenedOut(std::move(places), ground.cellSize);
-            if (places.size() < 2)
-                continue;
+        }
 
-            RiverPath path;
-            path.body = b;
-            path.spill = s;
-            path.into = body.spillsInto[s];
-            for (std::size_t i = 0; i < places.size(); ++i) {
-                const Place &before = places[i > 0 ? i - 1 : 0];
-                const Place &after = places[std::min(i + 1, places.size() - 1)];
-                const float length = std::hypot(after[0] - before[0], after[1] - before[1]);
-                RiverPath::Point point;
-                point.x = places[i][0];
-                point.z = places[i][1];
-                point.way = {(after[0] - before[0]) / length, (after[1] - before[1]) / length};
-                // The water's level there is that of the nearest wet point of the ground.
-                const auto column = std::uint32_t(std::lround(point.x / ground.cellSize));
-                const auto row = std::uint32_t(std::lround(point.z / ground.cellSize));
-                const auto found = water.indexOf.find(row * ground.gridWidth + column);
-                point.level = found != water.indexOf.end() ? body.levels[found->second]
-                                                           : body.levels[end];
-                const Place across{-point.way[1], point.way[0]};
-                point.left = bankFrom(ground, places[i], across, point.level, widest);
-                point.right = bankFrom(ground, places[i], {-across[0], -across[1]}, point.level,
-                                       widest);
-                path.points.push_back(point);
-            }
-            // Only its channel is the waterway: from its end upstream to where it's wider than a
-            // river.
-            std::size_t first = path.points.size() - 1;
-            while (first > 0
-                   && path.points[first - 1].left + path.points[first - 1].right <= widest)
-                --first;
-            path.points.erase(path.points.begin(), path.points.begin() + std::ptrdiff_t(first));
-            if (path.points.size() < 2)
+        // A node is where a way begins or ends, forks or is joined. Between two nodes the steps
+        // make one reach.
+        const auto isNode = [&](std::size_t index) {
+            return nextOf[index].size() != 1 || comingIn[index] != 1
+                    || std::ranges::find(starts, index) != starts.end()
+                    || std::ranges::find(ends, index) != ends.end();
+        };
+        std::map<std::size_t, std::size_t> nodeOf; // of a wet point's index, into the network's
+        const auto node = [&](std::size_t index) {
+            const auto found = nodeOf.find(index);
+            if (found != nodeOf.end())
+                return found->second;
+            const Place place = placeOf(ground, body.points[index]);
+            network.nodes.push_back({place[0], place[1]});
+            return nodeOf.emplace(index, network.nodes.size() - 1).first->second;
+        };
+        for (std::size_t first = 0; first < body.points.size(); ++first) {
+            if (!onNetwork[first] || !isNode(first))
                 continue;
-            if (path.into) {
-                path.drop = std::max(body.spillLevels[s] - bodies[*path.into].level, 0.0f);
-                path.end = path.drop >= largeDrop ? RiverPath::End::Drop : RiverPath::End::Level;
+            for (const std::size_t second : nextOf[first]) {
+                std::vector<std::size_t> line{first, second};
+                while (!isNode(line.back()))
+                    line.push_back(nextOf[line.back()].front());
+                std::vector<Place> places;
+                for (const std::size_t index : line)
+                    places.push_back(placeOf(ground, body.points[index]));
+                places = evenedOut(std::move(places), ground.cellSize);
+
+                RiverPath reach;
+                reach.body = b;
+                for (std::size_t i = 0; i < places.size(); ++i) {
+                    const Place &before = places[i > 0 ? i - 1 : 0];
+                    const Place &after = places[std::min(i + 1, places.size() - 1)];
+                    const float length = std::hypot(after[0] - before[0], after[1] - before[1]);
+                    RiverPath::Point point;
+                    point.x = places[i][0];
+                    point.z = places[i][1];
+                    point.way = {(after[0] - before[0]) / length, (after[1] - before[1]) / length};
+                    // The water's level there is that of the nearest wet point of the ground.
+                    const auto column = std::uint32_t(std::lround(point.x / ground.cellSize));
+                    const auto row = std::uint32_t(std::lround(point.z / ground.cellSize));
+                    const auto found = water.indexOf.find(row * ground.gridWidth + column);
+                    point.level = found != water.indexOf.end() ? body.levels[found->second]
+                                                               : body.levels[line.back()];
+                    const Place across{-point.way[1], point.way[0]};
+                    point.left = bankFrom(ground, places[i], across, point.level, widest);
+                    point.right = bankFrom(ground, places[i], {-across[0], -across[1]},
+                                           point.level, widest);
+                    reach.points.push_back(point);
+                }
+                // Only its channel is the waterway: a reach that comes from the body's far end
+                // begins where the body is no wider than a river.
+                const bool leavesLake = fromFarEnd && first == starts.front();
+                if (leavesLake) {
+                    std::size_t begin = reach.points.size() - 1;
+                    while (begin > 0
+                           && reach.points[begin - 1].left + reach.points[begin - 1].right <= widest)
+                        --begin;
+                    reach.points.erase(reach.points.begin(),
+                                       reach.points.begin() + std::ptrdiff_t(begin));
+                }
+                if (reach.points.size() < 2)
+                    continue;
+                reach.from = node(first);
+                reach.to = node(line.back());
+                if (leavesLake)
+                    network.nodes[reach.from] = {reach.points.front().x, reach.points.front().z};
+                const auto end = std::ranges::find(ends, line.back());
+                if (end != ends.end()) {
+                    const std::size_t spill = endSpills[std::size_t(end - ends.begin())];
+                    reach.spill = spill;
+                    reach.into = body.spillsInto[spill];
+                    reach.end = RiverPath::End::Level;
+                    if (reach.into) {
+                        reach.drop = std::max(body.spillLevels[spill] - bodies[*reach.into].level,
+                                              0.0f);
+                        if (reach.drop >= largeDrop)
+                            reach.end = RiverPath::End::Drop;
+                    }
+                }
+                network.reaches.push_back(std::move(reach));
             }
-            paths.push_back(std::move(path));
         }
     }
-    return paths;
+    return network;
 }
 
 } // namespace neweden

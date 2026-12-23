@@ -12,7 +12,7 @@
 
 namespace neweden {
 
-// A waterway: the course that a body's moving water takes to where it leaves the body, as a line
+// A reach of a waterway: the course that moving water takes from one place to the next, as a line
 // down its middle with the distance to each bank. It is what Waterways (Kasper Arnklit Frandsen,
 // MIT) has drawn by hand as a curve with widths; here the game's planes and the ground tell it.
 //
@@ -32,23 +32,41 @@ struct RiverPath
         float right = 0;
     };
 
-    // How it ends: on the water of a body at about its own level, or at a large drop, where its
-    // water falls.
-    enum class End { Level, Drop };
+    // How it ends: where the river forks or another reach joins it; on the water of a body at
+    // about its own level; or at a large drop, where its water falls.
+    enum class End { Junction, Level, Drop };
 
     std::size_t body = 0; // whose water it is, of those given
-    std::size_t spill = 0; // which of that body's spills it runs to
     std::vector<Point> points; // from upstream down, a ground cell apart
-    End end = End::Level;
+    std::size_t from = 0; // the network's node it begins at
+    std::size_t to = 0; // and the one it ends at
+    End end = End::Junction;
+    std::optional<std::size_t> spill; // which of the body's spills it runs to, if it ends at one
     float drop = 0; // metres down to the water it runs into; 0 if it runs into none
     std::optional<std::size_t> into; // the body it runs into
 };
 
-// The waterways of the bodies: one for each place that a body's water leaves it. Widest is how
-// many metres from bank to bank a river may be; what is wider upstream of that is lake. LargeDrop
-// is how many metres down the water below must lie for the waterway to end in a fall.
-std::vector<RiverPath> findRiverPaths(std::span<const WaterBody> bodies,
-                                      const PlayfieldGround &ground, float widest = 40,
-                                      float largeDrop = 3);
+// Where reaches begin, end and meet.
+struct RiverNode
+{
+    float x = 0;
+    float z = 0;
+};
+
+// All the waterways of some bodies. A river may fork and its branches come together again:
+// around an island, or over two falls into the same water below. Each stretch between two such
+// places is a reach, and reaches that meet share a node.
+struct RiverNetwork
+{
+    std::vector<RiverNode> nodes;
+    std::vector<RiverPath> reaches;
+};
+
+// A body's water runs from where it comes in (where a body above spills into it, or else from its
+// far end) to every place it leaves. Widest is how many metres from bank to bank a river may be;
+// what is wider at its head is lake. LargeDrop is how many metres down the water below must lie
+// for a reach to end in a fall.
+RiverNetwork findRiverNetwork(std::span<const WaterBody> bodies, const PlayfieldGround &ground,
+                              float widest = 40, float largeDrop = 3);
 
 } // namespace neweden
