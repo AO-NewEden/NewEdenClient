@@ -34,6 +34,7 @@ add_executable(neweden-data-tests
     river_mesh_test.cpp
     river_path_test.cpp
     sea_map_test.cpp
+    shallow_water_test.cpp
     sky_dome_test.cpp
     sky_motion_test.cpp
     snow_cover_test.cpp

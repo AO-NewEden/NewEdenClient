@@ -1,0 +1,194 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "shallow_water.h"
+
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include <cmath>
+#include <functional>
+
+using namespace neweden;
+using Catch::Approx;
+
+namespace {
+
+ShallowWater waterOver(std::uint32_t columns, std::uint32_t rows,
+                       const std::function<float(int, int)> &ground)
+{
+    std::vector<float> heights;
+    for (std::uint32_t row = 0; row < rows; ++row) {
+        for (std::uint32_t column = 0; column < columns; ++column)
+            heights.push_back(ground(int(column), int(row)));
+    }
+    return ShallowWater(columns, rows, 1, std::move(heights));
+}
+
+void fillTo(ShallowWater &water, float level)
+{
+    for (std::uint32_t row = 0; row < water.rows(); ++row) {
+        for (std::uint32_t column = 0; column < water.columns(); ++column)
+            water.fill(column, row, level);
+    }
+}
+
+// What holds for any water, whatever it does: no cell has less than no water, none runs faster
+// than the fastest, and every value is a number.
+void checkSound(ShallowWater &water)
+{
+    for (std::uint32_t row = 0; row < water.rows(); ++row) {
+        for (std::uint32_t column = 0; column < water.columns(); ++column) {
+            const ShallowWater::Cell &cell = water.cell(column, row);
+            REQUIRE(std::isfinite(cell.depth));
+            REQUIRE(std::isfinite(cell.speed[0]));
+            REQUIRE(std::isfinite(cell.speed[1]));
+            REQUIRE(std::isfinite(cell.foam));
+            CHECK(cell.depth >= 0);
+            CHECK(cell.foam >= 0);
+            CHECK(std::hypot(cell.speed[0], cell.speed[1]) <= water.settings().fastest * 1.001f);
+        }
+    }
+}
+
+// A bed with bumps, between 0 and 2 high.
+float bumpyBed(int column, int row)
+{
+    return 1 + 0.6f * std::sin(float(column) * 0.7f) + 0.4f * std::cos(float(row) * 0.9f);
+}
+
+} // namespace
+
+TEST_CASE("A lake at rest stays at rest, whatever its bed is like")
+{
+    ShallowWater water = waterOver(24, 24, bumpyBed);
+    fillTo(water, 3);
+    water.run(5);
+    checkSound(water);
+    for (std::uint32_t row = 0; row < water.rows(); ++row) {
+        for (std::uint32_t column = 0; column < water.columns(); ++column) {
+            CHECK(water.levelAt(column, row) == Approx(3).margin(1e-3));
+            CHECK(std::hypot(water.cell(column, row).speed[0], water.cell(column, row).speed[1])
+                  < 1e-3f);
+            CHECK(water.cell(column, row).foam < 1e-3f);
+        }
+    }
+}
+
+TEST_CASE("An island in a lake at rest stays dry, and the lake around it at rest")
+{
+    // A hill in the middle that rises to 5, in a lake at 3.
+    ShallowWater water = waterOver(24, 24, [](int column, int row) {
+        const float away = std::hypot(float(column) - 11.5f, float(row) - 11.5f);
+        return bumpyBed(column, row) + std::max(4 - away, 0.0f);
+    });
+    fillTo(water, 3);
+    const double before = water.volume();
+    water.run(5);
+    checkSound(water);
+    CHECK(water.volume() == Approx(before).epsilon(1e-3));
+    for (std::uint32_t row = 0; row < water.rows(); ++row) {
+        for (std::uint32_t column = 0; column < water.columns(); ++column) {
+            if (water.groundAt(column, row) > 3.05f)
+                CHECK(ShallowWater::isDry(water.cell(column, row).depth));
+            else if (water.groundAt(column, row) < 2.9f)
+                CHECK(water.levelAt(column, row) == Approx(3).margin(0.02));
+        }
+    }
+}
+
+TEST_CASE("Water that runs is neither made nor lost")
+{
+    // A dam breaks in a closed box: deep water on one side, shallow on the other.
+    ShallowWater water = waterOver(40, 12, [](int, int) { return 0.0f; });
+    for (std::uint32_t row = 0; row < water.rows(); ++row) {
+        for (std::uint32_t column = 0; column < water.columns(); ++column)
+            water.fill(column, row, column < 20 ? 2.0f : 0.5f);
+    }
+    const double before = water.volume();
+    for (int i = 0; i < 20; ++i) {
+        water.run(0.25f);
+        checkSound(water);
+        CHECK(water.volume() == Approx(before).epsilon(1e-3));
+    }
+    // It has run over to the shallow side: the far end is deeper than it was.
+    CHECK(water.cell(38, 6).depth > 0.6f);
+    CHECK(water.cell(1, 6).depth < 1.9f);
+}
+
+TEST_CASE("Water runs downhill from a lake that is held at its level, and the lake stays full")
+{
+    // A slope that falls along the columns, with a lake held at its top and a way out at its foot.
+    const auto bed = [](int column, int) { return 10 - 0.2f * float(column); };
+    ShallowWater water = waterOver(40, 8, bed);
+    for (std::uint32_t row = 0; row < water.rows(); ++row) {
+        water.hold(0, row, bed(0, 0) + 1);
+        water.hold(39, row, bed(39, 0));
+    }
+    water.run(30);
+    checkSound(water);
+    for (std::uint32_t row = 0; row < water.rows(); ++row) {
+        CHECK(water.cell(0, row).depth == Approx(1));
+        CHECK(water.cell(39, row).depth == Approx(0).margin(1e-6));
+        for (std::uint32_t column = 2; column < 38; ++column) {
+            CHECK_FALSE(ShallowWater::isDry(water.cell(column, row).depth));
+            CHECK(water.cell(column, row).speed[0] > 0.1f);
+        }
+    }
+}
+
+TEST_CASE("Water goes around what stands in its way, and comes together again behind it")
+{
+    // The same slope with a rock in the middle of it, from row 5 to 10 of 16.
+    const auto bed = [](int column, int row) {
+        const bool isRock = column >= 14 && column <= 19 && row >= 5 && row <= 10;
+        return 10 - 0.2f * float(column) + (isRock ? 6.0f : 0.0f);
+    };
+    ShallowWater water = waterOver(40, 16, bed);
+    for (std::uint32_t row = 0; row < water.rows(); ++row) {
+        water.hold(0, row, bed(0, 0) + 1);
+        water.hold(39, row, bed(39, 0));
+    }
+    water.run(40);
+    checkSound(water);
+    // The rock stays dry; the water runs past it on both sides...
+    CHECK(ShallowWater::isDry(water.cell(16, 7).depth));
+    CHECK(water.cell(16, 2).speed[0] > 0.1f);
+    CHECK(water.cell(16, 13).speed[0] > 0.1f);
+    // ...and behind it the two meet: there is water again in the rock's lee, running on.
+    for (std::uint32_t row = 5; row <= 10; ++row) {
+        CHECK_FALSE(ShallowWater::isDry(water.cell(30, row).depth));
+        CHECK(water.cell(30, row).speed[0] > 0.1f);
+    }
+}
+
+TEST_CASE("Foam comes where running water is thrown about, not where it runs evenly")
+{
+    // A slope with a step down in it at column 20.
+    const auto bed = [](int column, int) {
+        return 10 - 0.05f * float(column) - (column >= 20 ? 2.0f : 0.0f);
+    };
+    ShallowWater water = waterOver(40, 8, bed);
+    for (std::uint32_t row = 0; row < water.rows(); ++row) {
+        water.hold(0, row, bed(0, 0) + 1);
+        water.hold(39, row, bed(39, 0));
+    }
+    water.run(30);
+    checkSound(water);
+    float atStep = 0, upstream = 0;
+    for (std::uint32_t column = 19; column <= 24; ++column)
+        atStep = std::max(atStep, water.cell(column, 4).foam);
+    for (std::uint32_t column = 5; column <= 12; ++column)
+        upstream = std::max(upstream, water.cell(column, 4).foam);
+    CHECK(atStep > 0.05f);
+    CHECK(atStep > 2 * upstream);
+}
+
+TEST_CASE("A step is no longer than the water can take")
+{
+    ShallowWater water = waterOver(16, 16, [](int, int) { return 0.0f; });
+    CHECK(std::isinf(water.longestStep())); // dry: nothing moves
+    fillTo(water, 1);
+    const float shallow = water.longestStep();
+    fillTo(water, 4);
+    CHECK(water.longestStep() < shallow); // deeper water's waves are faster
+    CHECK(water.longestStep() > 0);
+}

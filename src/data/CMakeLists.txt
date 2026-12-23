@@ -65,6 +65,8 @@ add_library(neweden-data STATIC
     river_path.h
     sea_map.cpp
     sea_map.h
+    shallow_water.cpp
+    shallow_water.h
     sky_dome.cpp
     sky_dome.h
     sky_motion.cpp

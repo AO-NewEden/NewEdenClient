@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+namespace neweden {
+
+// Water that runs over the ground: a grid of cells, each with the depth of the water standing on
+// it and the speed that water runs at. It finds its own banks, goes around what stands in its way,
+// forks and comes together again, as the ground has it.
+//
+// The scheme is that of ComplexWaterSimulator.compute in unity-realtime-water-simulation (Jonas
+// Wischeropp, MIT), cell for cell. That is mostly based on: A. Buttinger-Kreuzhuber, Z. Horváth,
+// S. Noelle, G. Blöschl, J. Waser, "A fast second-order shallow water scheme on two-dimensional
+// structured grids over abrupt topography", Advances in Water Resources 127 (CC BY),
+// https://doi.org/10.1016/j.advwatres.2019.03.010. One thing differs: water faster than the
+// fastest allowed is only slowed, where the original takes some of it away as well.
+class ShallowWater
+{
+public:
+    struct Cell
+    {
+        float depth = 0; // metres of water on the ground
+        std::array<float, 2> speed{}; // metres a second, along the grid's columns and its rows
+        float foam = 0; // 0 for none; it's carried along, and fades
+    };
+
+    struct Settings
+    {
+        float gravity = 9.81f;
+        float roughness = 0.13f; // Manning's, of the bed: it holds back shallow, fast water most
+        float fastest = 10; // metres a second
+        float foamSpreads = 0.1f; // of the difference to its neighbours, a step
+        float foamFromPressing = 0.03f; // where the water is pressed together or pulled apart
+        float foamFromSteepness = 0.03f; // where its surface is steep
+        float foamFades = 1; // of it, a second
+    };
+
+    // A grid of columns by rows cells, each cellSize metres wide, with the ground's height in each,
+    // row by row. It starts dry.
+    ShallowWater(std::uint32_t columns, std::uint32_t rows, float cellSize,
+                 std::vector<float> ground);
+
+    std::uint32_t columns() const { return m_columns; }
+    std::uint32_t rows() const { return m_rows; }
+    float cellSize() const { return m_cellSize; }
+    Settings &settings() { return m_settings; }
+
+    const Cell &cell(std::uint32_t column, std::uint32_t row) const
+    {
+        return m_cells[index(column, row)];
+    }
+    float groundAt(std::uint32_t column, std::uint32_t row) const
+    {
+        return m_ground[index(column, row)];
+    }
+    // The height of the water's surface there; the ground's where it's dry.
+    float levelAt(std::uint32_t column, std::uint32_t row) const
+    {
+        return m_ground[index(column, row)] + m_cells[index(column, row)].depth;
+    }
+    static bool isDry(float depth) { return depth < DryDepth; }
+
+    // Puts still water on a cell, up to a level; none if the ground is higher.
+    void fill(std::uint32_t column, std::uint32_t row, float level);
+    // Keeps a cell's water at a level from now on, still: a lake that feeds a river, which doesn't
+    // run dry, or where a river leaves the grid, if the level is the ground's or lower.
+    void hold(std::uint32_t column, std::uint32_t row, float level);
+    // Lets a held cell run free again.
+    void release(std::uint32_t column, std::uint32_t row);
+
+    // Runs the water on by one step of some seconds. A step must not be longer than longestStep().
+    void step(float seconds);
+    // The longest step, in seconds, that the water as it is now can take without breaking up: the
+    // less the smaller the cells and the deeper and faster the water.
+    float longestStep() const;
+    // Runs the water on by some seconds, in as many steps as that takes.
+    void run(float seconds);
+
+    double volume() const; // cubic metres of water on the grid
+
+private:
+    static constexpr float DryDepth = 0.001f; // metres below which a cell counts as dry
+
+    // What a cell's water is taken to be at each of its four sides: left, right, down and up,
+    // which are the lower column, the higher one, the lower row and the higher one.
+    struct Sides
+    {
+        std::array<std::array<float, 2>, 4> speed{};
+        std::array<float, 4> depth{};
+        std::array<float, 4> level{};
+        std::array<float, 4> bed{};
+    };
+
+    std::size_t index(std::uint32_t column, std::uint32_t row) const
+    {
+        return std::size_t(row) * m_columns + column;
+    }
+    void findSides(std::uint32_t column, std::uint32_t row, float seconds);
+    std::array<float, 3> change(std::uint32_t column, std::uint32_t row) const;
+
+    std::uint32_t m_columns;
+    std::uint32_t m_rows;
+    float m_cellSize;
+    Settings m_settings;
+    std::vector<float> m_ground;
+    std::vector<Cell> m_cells;
+    std::vector<Cell> m_next;
+    std::vector<Sides> m_sides;
+    std::vector<float> m_held; // the level each cell is held at; NaN where it runs free
+};
+
+} // namespace neweden
