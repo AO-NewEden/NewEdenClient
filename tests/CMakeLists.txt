@@ -11,6 +11,7 @@ add_executable(neweden-data-tests
     cirrus_map_test.cpp
     colour_test.cpp
     dds_file_test.cpp
+    fall_sheet_test.cpp
     fall_stream_test.cpp
     image_file_test.cpp
     lamp_test.cpp
@@ -39,6 +40,7 @@ add_executable(neweden-data-tests
     texture_cache_test.cpp
     texture_compressor_test.cpp
     toxic_glow_test.cpp
+    water_bodies_test.cpp
     weather_test.cpp
 )
 target_compile_options(neweden-data-tests PRIVATE -Wall -Wextra)

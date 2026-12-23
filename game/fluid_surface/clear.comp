@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Empties the mist and the coverage, and keeps what's behind the water.
+void main()
+{
+	uint i = gl_GlobalInvocationID.x;
+	if (!on_screen(i))
+		return;
+	ivec2 pixel = pixel_of(i);
+	imageStore(mist, pixel, uvec4(0u));
+	imageStore(coverage, pixel, uvec4(0u));
+	imageStore(behind, pixel, imageLoad(picture, pixel));
+}

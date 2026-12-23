@@ -10,7 +10,6 @@ add_library(neweden SHARED
     fall_water_kernels.h
     fluid_surface_effect.cpp
     fluid_surface_effect.h
-    fluid_surface_kernels.h
     fly_camera.cpp
     fly_camera.h
     frame_rate_label.cpp
@@ -42,6 +41,8 @@ add_library(neweden SHARED
     snow_fall.h
     startup_label.cpp
     startup_label.h
+    underwater_view.cpp
+    underwater_view.h
 )
 
 target_compile_features(neweden PRIVATE cxx_std_20)

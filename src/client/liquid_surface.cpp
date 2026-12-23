@@ -117,7 +117,7 @@ LakeLook lakeLook(Biome biome, Water water)
         return {{0.20f, 0.185f, 0.125f}, {0.125f, 0.115f, 0.075f}, {0.085f, 0.08f, 0.05f},
                 {0.055f, 0.053f, 0.033f}, 0.5f};
     return {{0.085f, 0.085f, 0.05f}, {0.045f, 0.06f, 0.045f}, {0.025f, 0.045f, 0.045f},
-            {0.015f, 0.035f, 0.04f}, 0.35f}; // a forest lake: almost black, from the bank on
+            {0.015f, 0.035f, 0.04f}, 3.0f}; // a forest lake: dark, and clear for some metres
 }
 
 // A river full of mud: brown, and greenish where it's deep.
@@ -131,15 +131,18 @@ const LakeLook BlueLake{{0.19f, 0.22f, 0.14f}, {0.14f, 0.25f, 0.30f}, {0.11f, 0.
                         {0.09f, 0.21f, 0.30f}, 0.16f};
 const godot::Vector4 BlueDepths(0.1f, 0.7f, 2.5f, 8.0f); // metres; it's blue close to the bank
 
+LakeLook lookOf(Water water, Biome biome, PlainWater plain)
+{
+    if (water == Water::Clean && plain == PlainWater::Muddy)
+        return MuddyRiver;
+    if (water == Water::Clean && plain == PlainWater::Blue)
+        return BlueLake;
+    return lakeLook(biome, water);
+}
+
 void setLakeLooks(godot::ShaderMaterial &material, Biome biome, PlainWater plain)
 {
-    const auto lookOf = [&](Water water) {
-        if (water == Water::Clean && plain == PlainWater::Muddy)
-            return MuddyRiver;
-        if (water == Water::Clean && plain == PlainWater::Blue)
-            return BlueLake;
-        return lakeLook(biome, water);
-    };
+    const auto lookOf = [&](Water water) { return neweden::lookOf(water, biome, plain); };
     godot::PackedColorArray shallow, middle, deep, deepest;
     godot::PackedFloat32Array clear;
     for (const Water water : {Water::Clean, Water::Oasis, Water::Brown, Water::Scum, Water::Swamp}) {
@@ -204,13 +207,16 @@ struct Surface
     godot::PackedFloat32Array falls; // CUSTOM0, only for liquid.gdshader
 };
 
-// Adds all of the liquid of a kind. Describe gets each corner, and adds what its shader wants to
-// know about it.
+// Adds all of the liquid of a kind, cut around the falls' sheets. Describe gets each corner, and
+// adds what its shader wants to know about it.
 template<typename Describe>
 void addLiquid(Surface &surface, std::span<const WaterTriangle> water, std::uint32_t still,
-               const PlayfieldGround *ground, const Describe &describe)
+               const PlayfieldGround *ground, const Describe &describe,
+               std::span<const FallSheetFrame> sheets = {})
 {
-    const std::vector<LiquidCorner> corners = buildLiquidShape(water, still, ground);
+    std::vector<LiquidCorner> corners = buildLiquidShape(water, still, ground);
+    for (const FallSheetFrame &sheet : sheets)
+        corners = cutAroundSheet(corners, sheet);
     const std::int64_t before = surface.positions.size();
     surface.positions.resize(before + std::int64_t(corners.size()));
     surface.normals.resize(surface.positions.size());
@@ -248,7 +254,7 @@ Surface createLava(std::span<const WaterTriangle> water)
 
 // Everything else, as liquid.gdshader wants it.
 Surface createWater(std::span<const WaterTriangle> water, const PlayfieldGround &ground,
-                    Biome biome)
+                    Biome biome, std::span<const FallSheetFrame> sheets)
 {
     std::set<std::uint32_t> kinds; // the types that lie still
     for (const WaterTriangle &triangle : water)
@@ -268,7 +274,8 @@ Surface createWater(std::span<const WaterTriangle> water, const PlayfieldGround 
                       for (const float value : {corner.way[0], -corner.way[1], corner.fall,
                                                 corner.splash})
                           surface.falls.push_back(value);
-                  });
+                  },
+                  sheets);
     }
     return surface;
 }
@@ -507,7 +514,8 @@ bool LiquidSurface::showQuads(godot::MultiMeshInstance3D *&node,
 bool LiquidSurface::load(std::span<const WaterTriangle> original, const PlayfieldGround &ground,
                          std::uint32_t playfield, const SeaMap &sea,
                          const godot::Ref<godot::Texture2D> &seaMap, bool frozen,
-                         bool simulatedFalls, std::string &error)
+                         bool simulatedFalls, std::span<const FallSheetFrame> sheets,
+                         std::string &error)
 {
     set_mesh({});
     for (godot::MultiMeshInstance3D *quads : {m_bursts, m_spray}) {
@@ -524,7 +532,16 @@ bool LiquidSurface::load(std::span<const WaterTriangle> original, const Playfiel
     const std::vector<WaterTriangle> water = markSteepWater(original);
     const Surface lava = createLava(water);
     const Biome biome = biomeOf(playfield);
-    const Surface others = createWater(water, ground, biome);
+    // FallWater simulates the water falls. Without their falls, the planes of the lakes and rivers
+    // they run from and into are drawn as the game has them, level up to their own edges, where
+    // the falling water begins and ends; nothing bends them towards a fall.
+    std::vector<WaterTriangle> notFalling;
+    if (simulatedFalls) {
+        std::ranges::copy_if(water, std::back_inserter(notFalling), [](const WaterTriangle &one) {
+            return (one.type & 1u) == 0 || (one.type & ~1u) == StillLiquid::Lava;
+        });
+    }
+    const Surface others = createWater(simulatedFalls ? notFalling : water, ground, biome, sheets);
     if (lava.positions.is_empty() && others.positions.is_empty())
         return true;
 
@@ -538,10 +555,10 @@ bool LiquidSurface::load(std::span<const WaterTriangle> original, const Playfiel
         material->set_shader_parameter("has_sea", seaMap.is_valid());
         material->set_shader_parameter("sea_map", seaMap);
         material->set_shader_parameter("frozen", frozen);
-        material->set_shader_parameter("simulated_falls", simulatedFalls);
         setLakeLooks(**material, biome, plainWaterOf(playfield));
         showFlow(**material, findRiverFlow(ground, water, sea, riverEnds(playfield)));
         addSurface(**mesh, others, material);
+        m_waterMaterial = material;
         if (!showQuads(m_spray, createSpray(water, ground), "res://fall_spray.tres", HighestSpray,
                        error))
             return false;
@@ -564,6 +581,21 @@ bool LiquidSurface::load(std::span<const WaterTriangle> original, const Playfiel
     }
     set_mesh(mesh);
     return true;
+}
+
+WaterLook waterLookOf(std::uint32_t still, std::uint32_t playfield)
+{
+    const Biome biome = biomeOf(playfield);
+    const LakeLook look = lookOf(waterKind(still, biome), biome, plainWaterOf(playfield));
+    return {look.middle, look.clear};
+}
+
+WaterVertexLook waterVertexLookOf(std::uint32_t still, std::uint32_t playfield)
+{
+    const Biome biome = biomeOf(playfield);
+    const std::uint32_t type = still & ~1u;
+    return {liquidColour(type).value_or(godot::Color(1, 1, 1)),
+            godot::Vector2(float(waterKind(type, biome)), mirrorsLand(biome, type) ? 2 : 1)};
 }
 
 } // namespace neweden

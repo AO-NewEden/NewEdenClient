@@ -25,8 +25,6 @@ uniform bool has_sea = false;
 // The white Christmas: water that lies flat is ice, with snow along its shores. Falls, and where
 // they land, keep running.
 uniform bool frozen = false;
-// Falls are simulated as particles instead (src/client/fall_water.h), so they aren't drawn here.
-uniform bool simulated_falls = false;
 uniform vec3 ice_colour : source_color = vec3(0.56, 0.76, 0.8);
 uniform vec3 shore_snow : source_color = vec3(0.8, 0.83, 0.88); // as the ground's
 
@@ -281,8 +279,6 @@ float toxic_light(vec2 place)
 
 void fragment()
 {
-	if (simulated_falls && near_fall.z > 0.5)
-		discard;
 	if (has_sea && UV.x > 0.5 && is_sea(world.xz))
 		discard; // sea.gdshader draws it
 
@@ -297,37 +293,44 @@ void fragment()
 			? smoothstep(0.88, 0.97, surface.y) * (1.0 - smoothstep(0.0, 0.2, near_fall.z))
 					* (1.0 - smoothstep(0.02, 0.3, near_fall.w))
 			: 0.0;
-	vec2 tilt = ripple_tilt(world.xz, eye_distance);
+	// Where on the water's own pattern it is. A fall's sheet (FallWater) carries in UV.y how far it
+	// has fallen below the river's level: going down its face moves on along the way it runs, as
+	// going along the river does, so that it looks the same from the side as from above. Where it
+	// hasn't fallen, that is the place across the map, as the river's planes have it.
+	vec2 fall_way = dot(near_fall.xy, near_fall.xy) > 0.01 ? normalize(near_fall.xy) : vec2(0.0);
+	float fallen_by = max(UV.y, 0.0);
+	vec2 place = world.xz + fall_way * fallen_by;
+	vec2 tilt = ripple_tilt(place, eye_distance);
 	if (lake)
 		tilt *= mirrors ? mirror_ripples : lake_ripples;
 	float wind = look == 0 ? max(mirror_wind, lake_wind) : mirror_wind;
 	if (mirrors && wind > 0.0) {
 		// Short waves with long crests, stronger where a gust touches the water.
-		vec2 waves = ripple(world.xz / vec2(9.0, 3.6) + TIME * vec2(0.01, 0.07))
-				+ ripple(world.xz / vec2(4.1, 1.9) + TIME * vec2(-0.02, 0.11)) * 0.7;
-		float gust = 0.7 + 0.6 * ripple(world.xz / 160.0 + TIME * 0.003).x;
+		vec2 waves = ripple(place / vec2(9.0, 3.6) + TIME * vec2(0.01, 0.07))
+				+ ripple(place / vec2(4.1, 1.9) + TIME * vec2(-0.02, 0.11)) * 0.7;
+		float gust = 0.7 + 0.6 * ripple(place / 160.0 + TIME * 0.003).x;
 		tilt += waves * vec2(0.5, 1.0) * wind * max(gust, 0.2)
 				/ (1.0 + eye_distance / 90.0);
 	}
-	River river = River(vec2(0.0), 0.0);
+	River river = River(vec2(0.0));
 	float runs = 0.0; // from 0 in a lake to 1 where a river is fast
 	// A fall pushes the water on where it lands, and that turns into the pool's own current.
 	vec2 current = river_speed_at(world.xz);
 	if (dot(near_fall.xy, near_fall.xy) > 0.01)
 		current += normalize(near_fall.xy) * 1.4 * near_fall.w;
+	// Down a fall's face it runs as fast as water falls from the river's level.
+	current += fall_way * sqrt(2.0 * 9.81 * fallen_by);
 	if (lake && look == 0) {
 		runs = smoothstep(0.05, 0.9, length(current));
 		if (runs > 0.0) {
-			river = river_at(world.xz, current);
+			river = river_at(place, current);
 			// The falls have their own look, so the waves are small there.
 			float steep = mix(river_waves, 0.22, smoothstep(0.1, 0.5, near_fall.z));
-			tilt += river.tilt * steep * runs * mix(1.3, 0.35, river.streaks)
-					/ (1.0 + eye_distance / 150.0);
+			tilt += river.tilt * steep * runs / (1.0 + eye_distance / 150.0);
 		}
 	}
 	// Its waves also show by the light on their sides, where the water mirrors little.
-	float glint = 1.0 + clamp((river.tilt.x + river.tilt.y) * 0.9 * wave_light + (river.streaks - 0.4) * 0.7,
-			-0.75, 1.8) * runs;
+	float glint = 1.0 + clamp((river.tilt.x + river.tilt.y) * 0.9 * wave_light, -0.75, 1.8) * runs;
 	vec4 weed = vec4(0.0);
 	if (swamp) {
 		float pixel = max(length(dFdx(world.xz)), length(dFdy(world.xz)));
@@ -340,7 +343,21 @@ void fragment()
 		tilt = tilt * (1.0 - weed.a) + bubble_rings(world.xz, below) * mix(1.0, 0.3, weed.a);
 	}
 	tilt *= 1.0 - ice;
-	vec3 normal = normalize(surface + vec3(tilt.x, 0.0, tilt.y));
+	// The tilt is along the surface, which way its pattern runs on it (a cotangent frame, from how
+	// both change across the screen): across the map on level water, down the face on a fall.
+	vec3 normal;
+	{
+		vec3 dp1 = dFdx(world);
+		vec3 dp2 = dFdy(world);
+		vec2 duv1 = dFdx(place);
+		vec2 duv2 = dFdy(place);
+		vec3 dp2perp = cross(dp2, surface);
+		vec3 dp1perp = cross(surface, dp1);
+		vec3 along_u = dp2perp * duv1.x + dp1perp * duv2.x;
+		vec3 along_v = dp2perp * duv1.y + dp1perp * duv2.y;
+		float scale = inversesqrt(max(max(dot(along_u, along_u), dot(along_v, along_v)), 1e-12));
+		normal = normalize(surface + (along_u * tilt.x + along_v * tilt.y) * scale);
+	}
 	if (near_fall.z > 0.0) {
 		// Falls are seen from the front also where they are higher than the camera.
 		vec3 turned = (VIEW_MATRIX * vec4(normal, 0.0)).xyz;
@@ -350,6 +367,9 @@ void fragment()
 		NORMAL = facing_normal(normal, VIEW, VIEW_MATRIX, look == 0 ? least_facing : 0.08);
 	}
 
+	// The water is a volume, from its surface to the ground below or behind it: how far the eye
+	// looks through it is the way from the surface to what lies behind it there, on a lake as on
+	// a fall's face.
 	float thickness = max(thickness_at(SCREEN_UV, INV_PROJECTION_MATRIX, eye_distance), 0.0);
 	vec3 clear;
 	vec3 behind = see_through(lake ? vec4(COLOR.rgb, 0.0) : COLOR, SCREEN_UV, tilt,
@@ -361,11 +381,15 @@ void fragment()
 	if (lake) {
 		// Things in the water, such as reeds, are nearer to the surface than the ground.
 		float below = depth_below(world);
-		float seen = min(below, thickness * abs(dot(VIEW, VIEW_MATRIX[1].xyz)));
+		// A fall's face is as deep as the water the eye looks through there, not as the ground
+		// lies below it.
+		below = mix(below, thickness, smoothstep(0.0, 1.5, fallen_by));
+		// How much water the eye looks through: all of its way through the volume.
+		float seen = thickness;
 		float through = exp(-seen / lake_clear[look]);
 		vec3 deep = lake_at(look, below);
-		// The current stirs up lighter water, most of all in its streaks.
-		deep = mix(deep, river_colour, runs * (0.12 + 0.3 * river.streaks));
+		// The current stirs up lighter water.
+		deep = mix(deep, river_colour, runs * 0.12);
 		ALBEDO = deep * glint * (1.0 - through);
 		EMISSION = behind * mix(lake_shallow[look], vec3(1.0), 0.6) * through;
 	} else {
@@ -389,6 +413,12 @@ void fragment()
 		if (look == 0 && own_colour > 0.0)
 			RADIANCE = vec4(mix(lake_middle[0] * 1.5 * daylight * glint, RADIANCE.rgb, RADIANCE.a),
 					mix(clamp(own_colour * (1.45 - 0.45 * glint), 0.2, 0.95) * daylight, 1.0, RADIANCE.a)); // at night only the sky is left to see
+		// Falling water is no still mirror: down a fall's face it stops mirroring what lies around
+		// it, sharp, and mirrors the sky all over it as a rough surface does, which is the blue
+		// the river has seen from above.
+		float falling = smoothstep(0.0, 1.5, fallen_by);
+		RADIANCE.a *= 1.0 - falling;
+		ROUGHNESS = mix(ROUGHNESS, 0.4, falling);
 	}
 	if (lake && look == 3) {
 		float sunken;

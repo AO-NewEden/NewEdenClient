@@ -73,6 +73,8 @@ public:
     float lampLight() const { return m_lampLight; }
     // How bright what lights itself should be: 1 by day, and near 0 at night.
     float daylight() const { return m_daylight; }
+    // The large sun's light, as it's turned and lit now; null before the sky is shown.
+    const godot::Light3D *sunLight() const { return m_sun.node; }
 
     // Starts to prepare the stars in the background. What can't be read is left out, with a warning.
     void prepare(const ResourceDatabase &database);

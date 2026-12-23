@@ -61,7 +61,7 @@ private:
     std::int64_t m_playfield = 0;
     RubiKaSky *m_sky = nullptr;
     PlayfieldObjects *m_shownObjects = nullptr; // once it's loaded
-    FallWater *m_shownWater = nullptr; // once it's loaded
+    std::vector<FallWater *> m_shownWaters; // each fall's, once it's loaded
     godot::PackedFloat64Array m_view;
     bool m_whiteChristmas = false; // snow lies outdoors, except where white_christmas.txt says
     // Particles of simulated water on the fall nearest the view, which then draws no fall sheets.

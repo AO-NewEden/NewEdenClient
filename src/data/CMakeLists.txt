@@ -14,6 +14,8 @@ add_library(neweden-data STATIC
     colour.h
     dds_file.cpp
     dds_file.h
+    fall_sheet.cpp
+    fall_sheet.h
     fall_stream.cpp
     fall_stream.h
     image_file.cpp
@@ -75,6 +77,8 @@ add_library(neweden-data STATIC
     texture_compressor.h
     toxic_glow.cpp
     toxic_glow.h
+    water_bodies.cpp
+    water_bodies.h
     weather.cpp
     weather.h
     working_colour.h

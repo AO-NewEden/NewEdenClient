@@ -1,0 +1,371 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The water: each pixel's view ray marched through the grid's box, as a heterogeneous volume is
+// drawn, and its surface lit as water, from the references in .claude/notes/water-references.md:
+// - the surface point refined between the last two steps of the march (Lague's Raymarching);
+// - Fresnel from water's index of refraction, the sun's specular light on a rough surface and the
+//   sky's (Lague; Waterways' river.shader for its specular and roughness);
+// - what's behind bent through it, unless what's there is in front of the water (Waterways), and
+//   tinted by Beer's law, each colour taken up at its own rate (Green 2010);
+// - small waves from a flow-mapped normal map in two phases, so that they run with the water
+//   without stretching, at two scales (Waterways);
+// - foam where the falling sheet lands or breaks up, from noise made sharp at its edges and soft
+//   inside (Waterways). Never from how fast it runs: a fall runs faster all the way down, so speed
+//   would make all of it white.
+const int STEPS = 160; // at most along a ray
+const float STEP = 0.75; // of a cell
+const int REFINE = 5; // halvings of the last step, to find the surface
+// Of the metres the ray passes through, the share that's water for its colour: the grid draws a
+// falling sheet far thicker than the water in it.
+const float THIN = 0.2;
+const float HIDDEN = 8.0; // metres of water past which the march stops; nothing shows through
+
+const float WATER_IOR = 1.333;
+const float ROUGHNESS = 0.2; // as Waterways' river
+const float BENDS = 0.04; // of the screen, what's behind is bent by the surface's tilt
+
+const float WAVES = 3.0; // metres across the larger small waves
+const float FINE_WAVES = 1.1; // metres across the finer ones
+const float FINE_REACH = 40.0; // metres from the eye that the finer ones show
+const float WAVE_TILT = 0.45; // how much they tilt it
+const float CYCLE = 1.5; // seconds a phase of the flowing waves lasts
+
+const float LANDING = 3.5; // metres above the pool in which the falling water churns as it lands
+// Metres the ray passes through the drawn water, below which a thin sheet breaks up.
+const vec2 BREAKING = vec2(1.0, 3.0);
+const float FOAM_AMOUNT = 2.0; // as Waterways' foam_amount
+const float FOAM_SMOOTHNESS = 0.3; // as its foam_smoothness
+const vec3 FOAM = vec3(1.0, 0.98, 0.94); // as liquid.gdshader's foam_colour
+// How steep its surface is, from level (0) to upright (1), where the streaks of the falling face
+// start to show, and where they show fully: the level water at the top and in the pool has none.
+const vec2 FACE = vec2(0.3, 0.7);
+const vec2 ROPE_SIZE = vec2(0.9, 16.0); // metres across and down the broadest streaks
+const vec2 MID_STREAK = vec2(0.3, 6.0); // the middle ones
+const vec2 FINE_STREAK = vec2(0.07, 1.8); // the finest, seen only nearby
+const vec2 FINE_SEEN = vec2(12.0, 35.0); // metres from the eye where the finest fade out
+const float ROPE_WANDER = 1.2; // how far the streaks wander across, in the broadest's widths
+const float STREAK_BUMP = 0.12; // how much the streaks' grooves tilt the surface
+const float GROOVE_SHADE = 0.45; // of the white's light, deep in the grooves between streaks
+const float ROPE_SPEED = 9.0; // metres a second the streaks run down at
+const vec2 EDGE = vec2(0.2, 1.6); // metres the ray passes through the drawn water, from clear to solid
+// The lake's blue as a share of the sky's light, matched in the client: the lake beside the fall
+// in playfield 610 shows sRGB (4, 27, 52) at 13:34, and the fall's body the same with this.
+const vec3 LAKE_BLUE = vec3(0.006, 0.02, 0.0288);
+
+// The water's density at a place in the game's coordinates, less the surface's level, as
+// Lague's SampleDensity: above nothing inside the water, below it outside. Under the pool's
+// surface there's none: the pool's own surface shows there.
+float water_at(vec3 game)
+{
+	if (game.y < c.floor)
+		return -c.level;
+	return texture(water, (game - c.corner) / c.water_size).r - c.level;
+}
+
+float speed_at(vec3 game)
+{
+	return texture(water, (game - c.corner) / c.water_size).g;
+}
+
+// How far a place in view space lies behind what the screen shows there; below zero in front of
+// it. Pixel is where it is on the screen.
+float behind_screen(vec3 place, out vec2 pixel)
+{
+	vec4 there = c.projection * vec4(place, 1.0);
+	pixel = (there.xy / there.w * 0.5 + 0.5) * c.size;
+	ivec2 at = clamp(ivec2(pixel), ivec2(0), ivec2(c.size) - 1);
+	return -place.z - scene_distance(at);
+}
+
+// What the water mirrors, as far as the screen shows it, as liquid.gdshader's mirrored(). Its alpha
+// is 0 where that's only sky, and fades out towards the edges of the screen.
+vec4 mirrored(vec3 from, vec3 towards)
+{
+	const int Steps = 48;
+	const float Growth = 1.15;
+	float near = 0.0;
+	float far = 0.3;
+	vec2 pixel;
+	for (int i = 0; i < Steps; i++) {
+		vec3 place = from + towards * far;
+		if (place.z > -0.1)
+			break; // behind the camera
+		float hidden = behind_screen(place, pixel);
+		if (any(lessThan(pixel, vec2(0.0))) || any(greaterThan(pixel, c.size)))
+			break;
+		if (hidden > 0.0 && hidden < 0.5 + (far - near) * 2.0) {
+			for (int j = 0; j < 5; j++) {
+				float middle = (near + far) * 0.5;
+				if (behind_screen(from + towards * middle, pixel) > 0.0)
+					far = middle;
+				else
+					near = middle;
+			}
+			behind_screen(from + towards * far, pixel);
+			vec2 uv = pixel / c.size;
+			vec2 inside = smoothstep(vec2(0.0), vec2(0.08), uv) * smoothstep(vec2(0.0), vec2(0.08), 1.0 - uv);
+			ivec2 at = clamp(ivec2(pixel), ivec2(0), ivec2(c.size) - 1);
+			return vec4(imageLoad(behind, at).rgb, inside.x * inside.y);
+		}
+		near = far;
+		far *= Growth;
+	}
+	return vec4(0.0);
+}
+
+float hash(vec2 p)
+{
+	p = fract(p * vec2(123.34, 456.21));
+	p += dot(p, p + 45.32);
+	return fract(p.x * p.y);
+}
+
+// Smooth value noise, from 0 to 1.
+float value_noise(vec2 p)
+{
+	vec2 cell = floor(p);
+	vec2 f = fract(p);
+	// Quintic, so that its slope is smooth across the grid's rows too: stretched down the fall, a
+	// cubic leaves lines along them.
+	vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+	return mix(mix(hash(cell), hash(cell + vec2(1.0, 0.0)), u.x),
+			mix(hash(cell + vec2(0.0, 1.0)), hash(cell + vec2(1.0, 1.0)), u.x), u.y);
+}
+
+// Fractal noise of four octaves, from about 0 to 1, with its middle near 0.5. The octaves are
+// shifted by odd amounts, so that the grids they're made on don't line up; they aren't turned,
+// which would undo the stretch down the fall.
+float fbm(vec2 p)
+{
+	float sum = 0.0;
+	float weight = 0.5;
+	for (int k = 0; k < 4; k++) {
+		sum += value_noise(p) * weight;
+		p = p * 2.03 + vec2(17.13, 9.47);
+		weight *= 0.5;
+	}
+	return sum / 0.9375;
+}
+
+// The height of the streaks of churned water on a falling sheet at a place, about 0 to 1: noise
+// at three sizes stretched down the fall, laid over each other so that streaks of every width
+// run side by side, all bent by more noise so that they wander and merge. The finest fade out
+// with distance, where they would only flicker.
+float streaks_at(vec2 down, float fallen, float distance)
+{
+	float y = down.y - fallen;
+	float wander = (fbm(vec2(down.x / ROPE_SIZE.x, y / ROPE_SIZE.y) * 0.5 + vec2(3.1, 1.7)) - 0.5)
+			* ROPE_WANDER * ROPE_SIZE.x;
+	float x = down.x + wander;
+	float fine = 1.0 - smoothstep(FINE_SEEN.x, FINE_SEEN.y, distance);
+	return fbm(vec2(x / ROPE_SIZE.x, y / ROPE_SIZE.y)) * 0.5
+			+ fbm(vec2(x / MID_STREAK.x, y / MID_STREAK.y) + vec2(5.3, 2.9)) * 0.3
+			+ mix(0.5, fbm(vec2(x / FINE_STREAK.x, y / FINE_STREAK.y) + vec2(11.7, 7.1)), fine) * 0.2;
+}
+
+// The sky's light along a way in view space: more of it from above than from the horizon.
+vec3 sky_along(vec3 way)
+{
+	float skyward = dot(way, normalize((c.view * vec4(0.0, 1.0, 0.0, 0.0)).xyz));
+	return c.sky * (0.6 + 0.5 * max(skyward, 0.0));
+}
+
+// Waterways' FlowUVW: where a texture is read in one of two phases of a pattern that runs along
+// flow, and in z how much that phase counts.
+vec3 flow_uvw(vec2 uv, vec2 flow, vec2 jump, float time, bool second)
+{
+	float offset = second ? 0.5 : 0.0;
+	float progress = fract(time + offset);
+	vec3 uvw;
+	uvw.xy = uv - flow * (progress - 0.5) + offset + (time - progress) * jump;
+	uvw.z = 1.0 - abs(1.0 - 2.0 * progress);
+	return uvw;
+}
+
+// A flowing texture's value at uv, both phases together.
+vec4 flowing(sampler2D picture, vec2 uv, vec2 flow, vec2 jump, float time)
+{
+	vec3 a = flow_uvw(uv, flow, jump, time, false);
+	vec3 b = flow_uvw(uv, flow, jump, time, true);
+	return texture(picture, a.xy) * a.z + texture(picture, b.xy) * b.z;
+}
+
+// The same, read from a blurrier mipmap, for broad shapes rather than grain.
+vec4 flowing_blurred(sampler2D picture, vec2 uv, vec2 flow, vec2 jump, float time, float blur)
+{
+	vec3 a = flow_uvw(uv, flow, jump, time, false);
+	vec3 b = flow_uvw(uv, flow, jump, time, true);
+	return textureLod(picture, a.xy, blur) * a.z + textureLod(picture, b.xy, blur) * b.z;
+}
+
+void main()
+{
+	uint i = gl_GlobalInvocationID.x;
+	if (!on_screen(i))
+		return;
+	ivec2 pixel = pixel_of(i);
+
+	// The ray, in the game's coordinates.
+	vec2 ndc = (vec2(pixel) + 0.5) / c.size * 2.0 - 1.0;
+	vec4 far = c.inverse_projection * vec4(ndc, 0.5, 1.0);
+	vec3 ray = normalize(far.xyz / far.w);
+	vec3 eye = c.inverse_view[3].xyz;
+	vec3 towards = normalize((c.inverse_view * vec4(ray, 0.0)).xyz);
+	vec3 from = vec3(eye.x, eye.y, -eye.z);
+	vec3 way = vec3(towards.x, towards.y, -towards.z);
+
+	// Where it passes through the box, up to the scene; the water runs down the rock, so a cell
+	// beyond it too.
+	vec3 inverse = 1.0 / (way + vec3(equal(way, vec3(0.0))) * 1e-6);
+	vec3 a = (c.corner - from) * inverse;
+	vec3 b = (c.corner + c.water_size - from) * inverse;
+	vec3 nearer = min(a, b);
+	vec3 farther = max(a, b);
+	float enter = max(max(nearer.x, nearer.y), max(nearer.z, 0.0));
+	float leave = min(min(farther.x, farther.y), farther.z);
+	leave = min(leave, scene_distance(pixel) / max(-ray.z, 1e-4) + c.cell);
+	if (leave <= enter)
+		return;
+
+	float step = c.cell * STEP;
+	// Each ray starts a little further in than its neighbours, so that the steps don't show as
+	// lines across the water.
+	uint seed = uint(pixel.x) * 1973u + uint(pixel.y) * 9277u;
+	seed ^= seed >> 13;
+	seed *= 0x5bd1e995u;
+	seed ^= seed >> 15;
+	float t = enter + step * float(seed & 1023u) / 1024.0;
+	float hit = -1.0;
+	float deep = 0.0; // metres of water, for its colour
+	for (int k = 0; k < STEPS && t < leave; k++) {
+		if (water_at(from + way * t) > 0.0) {
+			if (hit < 0.0)
+				hit = t;
+			deep += step * THIN;
+			if (deep > HIDDEN)
+				break;
+		}
+		t += step;
+	}
+	if (hit < 0.0)
+		return;
+	// The surface lies between the step before and the one that found water.
+	float outside = hit - step;
+	for (int k = 0; k < REFINE; k++) {
+		float middle = (outside + hit) * 0.5;
+		if (water_at(from + way * middle) > 0.0)
+			hit = middle;
+		else
+			outside = middle;
+	}
+
+	// Water behind what the scene shows there is hidden by it.
+	if (hit > scene_distance(pixel) / max(-ray.z, 1e-4))
+		return;
+
+	// Its normal points down the water's slope, out of it.
+	vec3 at = from + way * hit;
+	float e = c.cell * 0.5;
+	vec3 slope = vec3(water_at(at + vec3(e, 0.0, 0.0)) - water_at(at - vec3(e, 0.0, 0.0)),
+			water_at(at + vec3(0.0, e, 0.0)) - water_at(at - vec3(0.0, e, 0.0)),
+			water_at(at + vec3(0.0, 0.0, e)) - water_at(at - vec3(0.0, 0.0, e)));
+	vec3 out_game = -normalize(slope + vec3(0.0, 1e-6, 0.0));
+	vec3 normal = normalize((c.view * vec4(out_game.x, out_game.y, -out_game.z, 0.0)).xyz);
+	if (dot(normal, -ray) < 0.0)
+		normal = -normal;
+	vec3 here = (c.view * vec4(at.x, at.y, -at.z, 1.0)).xyz;
+	float distance = length(here);
+
+	// Where it is on the fall, across it and down it, and how fast it runs there.
+	vec2 side = vec2(-c.way.y, c.way.x);
+	vec2 down = vec2(dot(at.xz, side), dot(at.xz, c.way) - at.y);
+	float speed = speed_at(at);
+	float time = c.time / CYCLE;
+	// Small waves that run down with it, in two phases so that they don't stretch, and finer ones
+	// nearby.
+	vec2 flow = vec2(0.0, speed * CYCLE);
+	vec2 tilt = flowing(ripples, down / WAVES, flow / WAVES, vec2(0.24, 0.21), time).xy * 2.0 - 1.0;
+	if (distance < FINE_REACH) {
+		vec2 fine = flowing(ripples, down / FINE_WAVES, flow / FINE_WAVES, vec2(0.2, 0.25), time).xy * 2.0 - 1.0;
+		tilt = mix(tilt, tilt * 0.65 + fine * 0.35, 1.0 - smoothstep(FINE_REACH * 0.5, FINE_REACH, distance));
+	}
+	vec3 sideways = normalize((c.view * vec4(side.x, 0.0, -side.y, 0.0)).xyz);
+	vec3 downwards = normalize((c.view * vec4(c.way.x, -1.0, -c.way.y, 0.0)).xyz);
+	normal = normalize(normal + (sideways * tilt.x + downwards * tilt.y) * WAVE_TILT);
+
+	// Foam, as Ihmsen et al. find it: where air is trapped as it lands on the pool, and where the
+	// falling sheet breaks up because it's thin. Noise that runs with it makes the foam sharp at
+	// its edges and soft inside.
+	float landing = 1.0 - smoothstep(0.0, LANDING, at.y - c.floor);
+	// Only a falling sheet breaks up: level water seen through a thin layer, as where the river
+	// meets its plane, is still whole.
+	float face = smoothstep(FACE.x, FACE.y, 1.0 - abs(out_game.y));
+	float breaking = (1.0 - smoothstep(BREAKING.x, BREAKING.y, deep / THIN)) * face;
+	float mask = clamp(max(landing, breaking * 0.8), 0.0, 1.0);
+	float noise_fbm = flowing(noise, down / 7.0, flow / 7.0, vec2(0.22, 0.27), time).r * 0.65
+			+ flowing(noise, down / 2.5 + 0.3, flow / 2.5, vec2(0.2, 0.25), time).r * 0.35;
+	float fbm = clamp(noise_fbm * FOAM_AMOUNT - 0.5 / FOAM_AMOUNT, 0.0, 1.0);
+	float foam_smooth = clamp(fbm * mask, 0.0, 1.0);
+	float foam_sharp = clamp(fbm - (1.0 - mask), 0.0, 1.0);
+	float foam = mix(foam_sharp, foam_smooth, FOAM_SMOOTHNESS);
+
+	// The light. View is towards the eye, sun towards the sun, both in view space.
+	vec3 view_way = normalize(-here);
+	vec3 sun = normalize((c.view * vec4(c.sun.xyz, 0.0)).xyz);
+	float r0 = pow((WATER_IOR - 1.0) / (WATER_IOR + 1.0), 2.0);
+	float facing = max(dot(normal, view_way), 0.0);
+	float fresnel = r0 + (1.0 - r0) * pow(1.0 - facing, 5.0);
+	// The sun's light off a rough surface (GGX).
+	vec3 half_way = normalize(sun + view_way);
+	float lit = max(dot(normal, sun), 0.0);
+	float alpha = ROUGHNESS * ROUGHNESS;
+	float nh = max(dot(normal, half_way), 0.0);
+	float spread = nh * nh * (alpha * alpha - 1.0) + 1.0;
+	float ggx = alpha * alpha / (3.1415926 * spread * spread);
+	float visibility = 0.5 / max(lit * (facing * (1.0 - alpha) + alpha) + facing * (lit * (1.0 - alpha) + alpha), 1e-4);
+	vec3 sun_shine = c.sun_light.rgb * ggx * visibility * lit * fresnel;
+
+	// What's behind, bent by its surface, unless what's there is in front of the water; tinted by
+	// what the water takes up on its way through, and lit where it scatters.
+	vec2 bent_pixel = vec2(pixel) + normal.xy * BENDS * c.size.y * min(deep, 1.0);
+	ivec2 bent = clamp(ivec2(bent_pixel), ivec2(0), ivec2(c.size) - 1);
+	if (scene_distance(bent) < -here.z)
+		bent = pixel;
+	// Nothing behind shows through: the game's landscape behind its falls wasn't made to be seen.
+	// The water's own colour, lit by the sky and the sun, as the lakes' is.
+	// The lakes beside it are blue from the sky they mirror, so its body is the sky's light tinted
+	// to their blue (LAKE_BLUE, measured from a lake in the client), lit by the sun as well.
+	vec3 below = (c.sky * LAKE_BLUE) * (1.0 + dot(c.sun_light.rgb, vec3(0.2126, 0.7152, 0.0722)) * lit);
+
+	// And what it mirrors: what's around it where the screen shows that, the sky where not.
+	vec3 mirrored_way = reflect(-view_way, normal);
+	vec4 around = mirrored(here, mirrored_way);
+	vec3 reflected = mix(sky_along(mirrored_way), around.rgb, around.a);
+	vec3 colour = mix(below, reflected, fresnel) + sun_shine;
+
+	// White water scatters all light alike, so the sky lights it nearly grey, not blue.
+	vec3 ambient = mix(vec3(dot(c.sky, vec3(0.2126, 0.7152, 0.0722))), c.sky, 0.35);
+	vec3 lit_foam = FOAM * (ambient + c.sun_light.rgb * (0.3 + 0.7 * lit) * 0.5);
+	// The streaks are ridges with grooves between them: their slope across the fall tilts the
+	// surface, so that the sun lights one side of each and the other lies in shade, and the
+	// grooves are greyer still.
+	float fallen = ROPE_SPEED * c.time;
+	float ridge = streaks_at(down, fallen, distance);
+	const float ACROSS = 0.03; // metres between the two heights its slope is taken from
+	float slope_across = (streaks_at(down + vec2(ACROSS, 0.0), fallen, distance) - ridge) / ACROSS;
+	vec3 grooved = normalize(normal - sideways * slope_across * STREAK_BUMP);
+	float facing_sun = max(dot(grooved, sun), 0.0);
+	vec3 white_light = FOAM * (ambient + c.sun_light.rgb * facing_sun * 0.8);
+	// Between the white streaks the water is clear, as in Joe's reference pictures: its own colour,
+	// lit and mirrored as at the top, with only a little white in it.
+	float white = smoothstep(0.45, 0.72, ridge);
+	vec3 gap = mix(colour, white_light, GROOVE_SHADE * 0.35);
+	vec3 white_body = mix(gap, white_light, white);
+	colour = mix(colour, white_body, face);
+	// And where it lands, foam all over.
+	colour = mix(colour, lit_foam, foam);
+
+	// Solid all over; only its outermost edge is softened.
+	float shown = smoothstep(0.0, EDGE.x, deep / THIN);
+	vec4 scene = imageLoad(picture, pixel);
+	imageStore(picture, pixel, vec4(mix(scene.rgb, colour, shown), scene.a));
+}

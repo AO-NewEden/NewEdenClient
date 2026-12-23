@@ -15,6 +15,7 @@
 #include "snow_fall.h"
 #include "sea_surface.h"
 #include "startup_label.h"
+#include "underwater_view.h"
 
 #include <gdextension_interface.h>
 #include <godot_cpp/godot.hpp>
@@ -40,6 +41,7 @@ void initialize_neweden(godot::ModuleInitializationLevel level)
     GDREGISTER_RUNTIME_CLASS(neweden::SkyDepth);
     GDREGISTER_RUNTIME_CLASS(neweden::SeaSurface);
     GDREGISTER_RUNTIME_CLASS(neweden::StartupLabel);
+    GDREGISTER_RUNTIME_CLASS(neweden::UnderwaterView);
 }
 
 void uninitialize_neweden(godot::ModuleInitializationLevel)

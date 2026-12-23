@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The particles that flew off on their own, as mist: each breaks up into fine droplets. The water
+// itself is drawn from the grid.
+const uint DROPLETS = 12u; // that a stray particle breaks up into
+const float DROPLET = 0.03; // metres, each
+const float SPREAD = 1.5; // how far around it they are, in its radius
+
+float random_unit(uint x)
+{
+	x ^= x >> 16;
+	x *= 0x7feb352du;
+	x ^= x >> 15;
+	x *= 0x846ca68bu;
+	x ^= x >> 16;
+	return float(x & 0xffffffu) / 16777216.0;
+}
+
+void main()
+{
+	uint i = gl_GlobalInvocationID.x;
+	vec2 middle;
+	float distance;
+	float scale;
+	// Only what the simulation found has broken away from the water (its w is 2) can be mist.
+	if (i >= s.count || positions[i].w < 1.5 || !on_screen_at(i, middle, distance, scale))
+		return;
+	// Stray: no other ball covers its middle at all. It breaks up into fine droplets around it,
+	// each a pixel or two, which move with it. Joe settled this mist (2026-12-23): keep it as is.
+	ivec2 centre = clamp(ivec2(middle), ivec2(0), ivec2(c.size) - 1);
+	if (imageLoad(coverage, centre).r <= 1u) {
+		float drop = max(DROPLET * scale, 0.7);
+		int reach = int(ceil(drop));
+		for (uint d = 0u; d < DROPLETS; d++) {
+			uint seed = i * 7919u + d * 104729u;
+			vec2 around = vec2(random_unit(seed), random_unit(seed + 1u)) * 2.0 - 1.0;
+			vec2 at = middle + around * c.radius * SPREAD * scale;
+			for (int y = -reach; y <= reach; y++) {
+				for (int x = -reach; x <= reach; x++) {
+					ivec2 pixel = ivec2(at) + ivec2(x, y);
+					if (!inside(pixel) || scene_distance(pixel) < distance)
+						continue;
+					vec2 offset = (vec2(pixel) + 0.5 - at) / drop;
+					float weight = max(1.0 - dot(offset, offset), 0.0);
+					if (weight > 0.0)
+						imageAtomicAdd(mist, pixel, uint(weight * 1000.0));
+				}
+			}
+		}
+		return;
+	}
+}

@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Counts the balls that cover each pixel.
+void main()
+{
+	uint i = gl_GlobalInvocationID.x;
+	vec2 middle;
+	float distance;
+	float scale;
+	if (i >= s.count || positions[i].w < 0.5 || !on_screen_at(i, middle, distance, scale))
+		return;
+	float pixels = min(c.radius * scale, c.most_pixels);
+	int reach = int(ceil(pixels));
+	for (int y = -reach; y <= reach; y++) {
+		for (int x = -reach; x <= reach; x++) {
+			ivec2 pixel = ivec2(middle) + ivec2(x, y);
+			vec2 offset = (vec2(pixel) + 0.5 - middle) / max(pixels, 1e-3);
+			if (inside(pixel) && dot(offset, offset) <= 1.0)
+				imageAtomicAdd(coverage, pixel, 1u);
+		}
+	}
+}

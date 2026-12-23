@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The droplets of what flew off on its own, white as the sky's light, over everything behind them.
+void main()
+{
+	uint i = gl_GlobalInvocationID.x;
+	if (!on_screen(i))
+		return;
+	ivec2 pixel = pixel_of(i);
+	float amount = float(imageLoad(mist, pixel).r) / 1000.0;
+	if (amount <= 0.0)
+		return;
+	float cover = min(amount, 1.0) * 0.9;
+	vec4 scene = imageLoad(picture, pixel);
+	imageStore(picture, pixel, vec4(mix(scene.rgb, c.sky * 1.5, cover), scene.a));
+}

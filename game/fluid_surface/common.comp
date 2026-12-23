@@ -1,0 +1,104 @@
+#version 450
+// SPDX-License-Identifier: GPL-3.0-only
+// What every compute shader of FluidSurfaceEffect (src/client/fluid_surface_effect.h) shares: the
+// water drawn on the screen by ray marching its grid, and its mist. Each kernel is this file and
+// its own after it. The client reloads them while it runs when they change.
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, std140) uniform Camera
+{
+	mat4 view; // from Godot's world
+	mat4 projection; // with Godot's depth correction, so its depth is the depth buffer's
+	mat4 inverse_projection;
+	vec2 size; // in pixels
+	float radius; // of a particle, metres
+	float most_pixels; // a particle covers across at most
+	vec3 sky; // what the water mirrors, in the working space
+	float floor; // the level of the pool it falls into: none of it is drawn below
+
+	mat4 inverse_view; // to Godot's world
+	vec3 corner; // the water's grid's least corner, in the game's coordinates
+	float cell; // metres a cell of it is wide
+	vec3 water_size; // metres the grid reaches along x, y and z
+	float level; // of its water, where its surface is
+	vec3 water_colour; // its own colour, as the playfield's lakes have it, in the working space
+	float clear; // metres of it that let about a third of the light through
+	vec2 way; // the fall runs in, x and z in the game's coordinates
+	float speed; // metres a second it falls at, for its ripples and streaks
+	float time; // seconds
+	vec4 sun; // xyz: the way towards it, in Godot's world
+	vec4 sun_light; // rgb: its light, in the working space
+} c;
+
+// Where each particle is in the game's coordinates, and in w whether it flows.
+layout(set = 0, binding = 1, std430) restrict readonly buffer Positions { vec4 positions[]; };
+layout(set = 0, binding = 6, rgba16f) uniform restrict image2D picture;
+layout(set = 0, binding = 7, rgba16f) uniform restrict image2D behind;
+layout(set = 0, binding = 8) uniform sampler2D scene_depth;
+// How many particles' balls cover each pixel: one alone has flown off as spray.
+layout(set = 0, binding = 9, r32ui) uniform restrict uimage2D coverage;
+// How much mist lies in front of the scene at each pixel, in thousandths.
+layout(set = 0, binding = 10, r32ui) uniform restrict uimage2D mist;
+// The grid's water, from FallWater: 1 inside it.
+layout(set = 0, binding = 11) uniform sampler3D water;
+// The liquid shader's own: its small waves, as a normal map, and its noise.
+layout(set = 0, binding = 12) uniform sampler2D ripples;
+layout(set = 0, binding = 13) uniform sampler2D noise;
+
+// Where a particle is on the screen, how far, and how many pixels its ball reaches; false if
+// it isn't in front of the camera.
+bool on_screen_at(uint i, out vec2 middle, out float distance, out float pixels_a_metre)
+{
+	vec3 game = positions[i].xyz;
+	vec3 view = (c.view * vec4(game.x, game.y, -game.z, 1.0)).xyz;
+	distance = -view.z;
+	if (distance < c.radius)
+		return false;
+	vec4 clip = c.projection * vec4(view, 1.0);
+	middle = (clip.xy / clip.w * 0.5 + 0.5) * c.size;
+	pixels_a_metre = abs(c.projection[1][1]) * 0.5 * c.size.y / distance;
+	return true;
+}
+
+bool inside(ivec2 pixel)
+{
+	return all(greaterThanEqual(pixel, ivec2(0))) && all(lessThan(pixel, ivec2(c.size)));
+}
+
+layout(push_constant, std430) uniform Settings
+{
+	uint count; // of particles
+	uint unused_0;
+	uint unused_1;
+	uint unused_2;
+} s;
+
+const float FAR = 1.0e9;
+
+ivec2 pixel_of(uint i)
+{
+	return ivec2(int(i % uint(c.size.x)), int(i / uint(c.size.x)));
+}
+
+bool on_screen(uint i)
+{
+	return i < uint(c.size.x) * uint(c.size.y);
+}
+
+// How far the scene is at a pixel, in metres.
+float scene_distance(ivec2 pixel)
+{
+	float depth = texelFetch(scene_depth, pixel, 0).r;
+	vec2 ndc = (vec2(pixel) + 0.5) / c.size * 2.0 - 1.0;
+	vec4 place = c.inverse_projection * vec4(ndc, depth, 1.0);
+	return -place.z / place.w;
+}
+
+// The place in view space at a pixel, at a distance.
+vec3 view_place(vec2 pixel, float distance)
+{
+	vec2 ndc = (pixel + 0.5) / c.size * 2.0 - 1.0;
+	vec4 far = c.inverse_projection * vec4(ndc, 0.5, 1.0);
+	vec3 ray = far.xyz / far.w;
+	return ray * (distance / -ray.z);
+}
