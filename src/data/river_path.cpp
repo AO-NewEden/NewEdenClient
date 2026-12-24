@@ -14,11 +14,12 @@ namespace neweden {
 
 namespace {
 
-constexpr float Infinite = std::numeric_limits<float>::infinity();
-constexpr int SmoothPasses = 4; // times the line through the ground's points is evened out
+constexpr float Infinite = std::numeric_limits<float>::infinity();constexpr int SmoothPasses = 4; // times the line through the ground's points is evened out
 constexpr float BankSteps = 8; // looks for the bank this many times in a ground cell
 constexpr float AlongNetwork = 0.01f; // of a step's cost, where the network already runs
 constexpr int NoIsland = -1;
+constexpr float Fallen = 0.03f; // metres below the body's highest level, from which its water runs
+constexpr float BankReach = 4; // times the widest a river may be, that a bank is looked for
 
 // The body's wet points, for finding the ways through them.
 struct Water
@@ -420,6 +421,7 @@ RiverNetwork findRiverNetwork(std::span<const WaterBody> bodies, const Playfield
             network.nodes.push_back({place[0], place[1]});
             return nodeOf.emplace(index, network.nodes.size() - 1).first->second;
         };
+        std::vector<RiverPath> found; // the body's channels, of which some are still water
         for (std::size_t first = 0; first < body.points.size(); ++first) {
             if (!onNetwork[first] || !isNode(first))
                 continue;
@@ -449,45 +451,121 @@ RiverNetwork findRiverNetwork(std::span<const WaterBody> bodies, const Playfield
                     point.level = found != water.indexOf.end() ? body.levels[found->second]
                                                                : body.levels[line.back()];
                     const Place across{-point.way[1], point.way[0]};
-                    point.left = bankFrom(ground, places[i], across, point.level, widest);
+                    point.left = bankFrom(ground, places[i], across, point.level,
+                                          BankReach * widest);
                     point.right = bankFrom(ground, places[i], {-across[0], -across[1]},
-                                           point.level, widest);
+                                           point.level, BankReach * widest);
                     reach.points.push_back(point);
                 }
-                // Only its channel is the waterway: a reach that comes from the body's far end
-                // begins where the body is no wider than a river.
-                const bool leavesLake = fromFarEnd && first == starts.front();
-                if (leavesLake) {
-                    std::size_t begin = reach.points.size() - 1;
-                    while (begin > 0
-                           && reach.points[begin - 1].left + reach.points[begin - 1].right <= widest)
-                        --begin;
-                    reach.points.erase(reach.points.begin(),
-                                       reach.points.begin() + std::ptrdiff_t(begin));
-                }
-                if (reach.points.size() < 2)
-                    continue;
-                reach.from = node(first);
-                reach.to = node(line.back());
-                if (leavesLake)
-                    network.nodes[reach.from] = {reach.points.front().x, reach.points.front().z};
-                const auto end = std::ranges::find(ends, line.back());
-                if (end != ends.end()) {
-                    const std::size_t spill = endSpills[std::size_t(end - ends.begin())];
-                    reach.spill = spill;
-                    reach.into = body.spillsInto[spill];
-                    reach.end = RiverPath::End::Level;
-                    if (reach.into) {
-                        reach.drop = std::max(body.spillLevels[spill] - bodies[*reach.into].level,
-                                              0.0f);
-                        if (reach.drop >= largeDrop)
-                            reach.end = RiverPath::End::Drop;
+                // Only a channel is a waterway: where the water is wider than a river it's lake,
+                // and the reach is cut there. Each stretch of channel is a reach of its own, which
+                // begins or ends at a node of its own where it was cut.
+                const std::vector<RiverPath::Point> all = std::move(reach.points);
+                // The water's width is the least from bank to bank through the point, whichever
+                // way: where the way turns, as around an island's end, its banks aren't across it.
+                // And however wide, the water runs where the planes' level has begun to fall
+                // below the lake's.
+                const auto isChannel = [&](std::size_t i) {
+                    if (all[i].left + all[i].right <= widest
+                        || all[i].level < body.highest - Fallen)
+                        return true;
+                    const Place place{all[i].x, all[i].z};
+                    const float diagonal = std::sqrt(0.5f);
+                    const Place ways[] = {{all[i].way[0], all[i].way[1]},
+                                          {diagonal * (all[i].way[0] - all[i].way[1]),
+                                           diagonal * (all[i].way[0] + all[i].way[1])},
+                                          {diagonal * (all[i].way[0] + all[i].way[1]),
+                                           diagonal * (all[i].way[1] - all[i].way[0])}};
+                    for (const Place &way : ways) {
+                        if (bankFrom(ground, place, way, all[i].level, widest)
+                                    + bankFrom(ground, place, {-way[0], -way[1]}, all[i].level,
+                                               widest)
+                            <= widest)
+                            return true;
                     }
+                    return false;
+                };
+                for (std::size_t begin = 0; begin < all.size();) {
+                    if (!isChannel(begin)) {
+                        ++begin;
+                        continue;
+                    }
+                    std::size_t last = begin;
+                    while (last + 1 < all.size() && isChannel(last + 1))
+                        ++last;
+                    if (last > begin) {
+                        RiverPath piece;
+                        piece.body = b;
+                        piece.points.assign(all.begin() + std::ptrdiff_t(begin),
+                                            all.begin() + std::ptrdiff_t(last) + 1);
+                        const auto cut = [&network](const RiverPath::Point &point) {
+                            network.nodes.push_back({point.x, point.z});
+                            return network.nodes.size() - 1;
+                        };
+                        piece.from = begin == 0 ? node(first) : cut(piece.points.front());
+                        piece.to = last + 1 == all.size() ? node(line.back())
+                                                           : cut(piece.points.back());
+                        const auto end = std::ranges::find(ends, line.back());
+                        if (last + 1 == all.size() && end != ends.end()) {
+                            const std::size_t spill = endSpills[std::size_t(end - ends.begin())];
+                            piece.spill = spill;
+                            piece.into = body.spillsInto[spill];
+                            piece.end = RiverPath::End::Level;
+                            if (piece.into) {
+                                piece.drop = std::max(
+                                        body.spillLevels[spill] - bodies[*piece.into].level, 0.0f);
+                                if (piece.drop >= largeDrop)
+                                    piece.end = RiverPath::End::Drop;
+                            }
+                        }
+                        found.push_back(std::move(piece));
+                    }
+                    begin = last + 1;
                 }
-                network.reaches.push_back(std::move(reach));
             }
         }
+
+        // A waterway is where water runs: a reach that leads to where the water leaves the body,
+        // by itself or through others. Channels that lead into wide water, such as those between
+        // a lake's islands, are part of the lake.
+        std::vector<char> runs(found.size(), 0);
+        for (std::size_t i = 0; i < found.size(); ++i)
+            runs[i] = found[i].spill.has_value();
+        for (bool changed = true; changed;) {
+            changed = false;
+            for (std::size_t i = 0; i < found.size(); ++i) {
+                if (runs[i])
+                    continue;
+                for (std::size_t other = 0; other < found.size(); ++other) {
+                    if (runs[other] && found[other].from == found[i].to) {
+                        runs[i] = 1;
+                        changed = true;
+                        break;
+                    }
+                }
+            }
+        }
+        for (std::size_t i = 0; i < found.size(); ++i) {
+            if (runs[i])
+                network.reaches.push_back(std::move(found[i]));
+        }
     }
+
+    // Only the nodes that a reach begins or ends at.
+    std::vector<std::size_t> newIndex(network.nodes.size(), network.nodes.size());
+    std::vector<RiverNode> used;
+    const auto keep = [&](std::size_t &index) {
+        if (newIndex[index] == network.nodes.size()) {
+            newIndex[index] = used.size();
+            used.push_back(network.nodes[index]);
+        }
+        index = newIndex[index];
+    };
+    for (RiverPath &reach : network.reaches) {
+        keep(reach.from);
+        keep(reach.to);
+    }
+    network.nodes = std::move(used);
     return network;
 }
 

@@ -63,9 +63,12 @@ struct RiverNetwork
 };
 
 // A body's water runs from where it comes in (where a body above spills into it, or else from its
-// far end) to every place it leaves. Widest is how many metres from bank to bank a river may be;
-// what is wider at its head is lake. LargeDrop is how many metres down the water below must lie
-// for a reach to end in a fall.
+// far end) to every place it leaves. Widest is how many metres from bank to bank a river may be:
+// wider water is lake, unless its planes' level has begun to fall below the body's highest, which
+// is running water however wide. A reach is cut where it comes into lake, and only reaches that
+// lead to a place where the water leaves, by themselves or through others, are waterways: the
+// water between a lake's islands is none. A bank is looked for up to four times widest away.
+// LargeDrop is how many metres down the water below must lie for a reach to end in a fall.
 RiverNetwork findRiverNetwork(std::span<const WaterBody> bodies, const PlayfieldGround &ground,
                               float widest = 40, float largeDrop = 3);
 

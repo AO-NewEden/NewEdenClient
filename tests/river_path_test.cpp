@@ -117,13 +117,13 @@ void checkNetwork(const RiverNetwork &network, const PlayfieldGround &ground, fl
             CHECK(groundHeightAt(ground, point.x, point.z) < point.level);
             CHECK(std::hypot(point.way[0], point.way[1]) == Approx(1).margin(1e-4));
             // Just past each bank the ground is no longer under the water, unless the water goes
-            // on farther than a river is wide, as it does where reaches meet.
+            // on farther than a bank is looked for: four times as far as a river may be wide.
             const float past = Cell / 8;
-            if (point.left < widest)
+            if (point.left < 4 * widest)
                 CHECK(groundHeightAt(ground, point.x - point.way[1] * (point.left + past),
                                      point.z + point.way[0] * (point.left + past))
                       >= point.level);
-            if (point.right < widest)
+            if (point.right < 4 * widest)
                 CHECK(groundHeightAt(ground, point.x + point.way[1] * (point.right + past),
                                      point.z - point.way[0] * (point.right + past))
                       >= point.level);
@@ -208,13 +208,76 @@ TEST_CASE("Only the channel is a waterway: the lake it runs out of is not")
     const RiverNetwork network = findRiverNetwork(bodies, ground, widest);
     checkNetwork(network, ground, widest);
     REQUIRE(network.reaches.size() == 1);
-    // All of it lies in the channel, past the lake's end at column 14, and is no wider than a
-    // river.
+    // All of it lies in the channel: past the lake's end at column 14, in rows 8 to 11.
     for (const RiverPath::Point &point : network.reaches[0].points) {
         CHECK(point.x > 13 * Cell);
-        CHECK(point.left + point.right <= widest);
+        CHECK(point.z > 7 * Cell);
+        CHECK(point.z < 12 * Cell);
     }
     CHECK(network.reaches[0].points.back().x > 22 * Cell);
+}
+
+TEST_CASE("Water wider than a river is a waterway where its level falls, and lake where it's level")
+{
+    const PlayfieldGround ground = riverGround(10);
+    const float widest = 12; // the basin is wider
+    // Level at 30: all lake.
+    {
+        const std::vector<WaterBody> bodies = findWaterBodies(riverWater(10), ground);
+        CHECK(findRiverNetwork(bodies, ground, widest).reaches.empty());
+    }
+    // The same water with its plane falling from 31 at column 1 to 30 at column 23: it runs.
+    std::vector<WaterTriangle> water;
+    const float x0 = 1 * Cell, x1 = 23 * Cell, z0 = 6 * Cell, z1 = 13 * Cell;
+    water.push_back({StillLiquid::Plain, {{{x0, 31, z0}, {x1, 30, z0}, {x1, 30, z1}}}});
+    water.push_back({StillLiquid::Plain, {{{x0, 31, z0}, {x1, 30, z1}, {x0, 31, z1}}}});
+    addPlane(water, 36, 6, 58, 13, 10);
+    const std::vector<WaterBody> bodies = findWaterBodies(water, ground);
+    const RiverNetwork network = findRiverNetwork(bodies, ground, widest);
+    checkNetwork(network, ground, widest);
+    REQUIRE(network.reaches.size() == 1);
+    const RiverPath &reach = network.reaches[0];
+    CHECK(reach.end == RiverPath::End::Drop);
+    CHECK(reach.points.front().level > reach.points.back().level + 0.5f);
+    for (const RiverPath::Point &point : reach.points) {
+        if (point.x < 23 * Cell) // in the basin, before the gully
+            CHECK(point.left + point.right > widest);
+    }
+}
+
+TEST_CASE("A lake with islands has no waterways in it, however narrow the water between them")
+{
+    // The lake and its channel are one body, under one plane. In the lake stand two islands: one
+    // in its middle, and one close to its shore, with a narrow strip of water behind it.
+    const PlayfieldGround ground = groundOf([](int column, int row) {
+        const bool isIsland = column >= 5 && column <= 8
+                && ((row >= 9 && row <= 10) || (row >= 4 && row <= 5));
+        if (column <= 14)
+            return row >= 2 && row <= 17 && !isIsland ? 25.0f : 40.0f;
+        if (column <= 24)
+            return row >= 8 && row <= 11 ? 25.0f : 40.0f;
+        if (column <= 34)
+            return gullyGround(column, row >= 9 && row <= 10);
+        return row >= 5 && row <= 14 ? 5.0f : 40.0f;
+    });
+    std::vector<WaterTriangle> water;
+    addPlane(water, 1, 3, 23, 16, 30);
+    addPlane(water, 36, 6, 58, 13, 10);
+    const std::vector<WaterBody> bodies = findWaterBodies(water, ground);
+    const float widest = 12;
+    const RiverNetwork network = findRiverNetwork(bodies, ground, widest);
+    checkNetwork(network, ground, widest);
+    REQUIRE(!network.reaches.empty());
+    for (const RiverPath &reach : network.reaches) {
+        for (const RiverPath::Point &point : reach.points)
+            CHECK(point.x > 13 * Cell);
+    }
+    // Every reach leads to where the water leaves, and every node is one that a reach uses.
+    CHECK(std::ranges::count_if(network.reaches, [](const RiverPath &reach) {
+        return reach.end == RiverPath::End::Drop;
+    }) == 1);
+    for (std::size_t n = 0; n < network.nodes.size(); ++n)
+        CHECK(beginningAt(network, n) + endingAt(network, n) > 0);
 }
 
 TEST_CASE("A river that leaves over two falls forks: one reach to the fork, one to each fall")
