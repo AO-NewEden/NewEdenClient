@@ -47,9 +47,9 @@ struct RiverGrid
 
 // A grid for each body that has waterways in the network, with cells of cellSize metres.
 //
-// Statics are the playfield's placed objects. Where one stands on the ground, such as a rock, its
-// top is the cell's ground. Water runs under one with a gap below it, such as a bridge, and through
-// leaves.
+// Statics are the playfield's placed objects. Where any of them stands on the ground, such as a
+// rock, its top is the cell's ground. Water runs under one with a gap below it, such as a bridge,
+// and through sheets with holes in them, such as leaves.
 std::vector<RiverGrid> findRiverGrids(const RiverNetwork &network,
                                       std::span<const WaterBody> bodies,
                                       const PlayfieldGround &ground, float cellSize = 1,

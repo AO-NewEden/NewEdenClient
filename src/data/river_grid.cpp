@@ -104,19 +104,27 @@ void addCrossings(const RiverGrid &grid, const Triangle &corners, std::vector<Cr
     }
 }
 
-// The solid stretches of a placed model, from the top down in each cell: a face that points up
-// begins one and a face that points down ends it. A model that is open below goes on into the
-// ground.
-void addSolids(const RiverGrid &grid, const PlacedModel &placed, std::vector<Solid> &solids)
+// Whether a material can have holes in it, by its texture: leaves, but also some ruins and walls.
+bool canHaveHoles(const Model::Material &material)
+{
+    return material.blend != Model::Blend::None || material.cutoff > 0
+            || !material.hidesWhatIsBehind;
+}
+
+// The solid stretches of a placed model's parts, either those that can have holes or the others,
+// from the top down in each cell: a face that points up begins one and a face that points down
+// ends it. What has no underside goes on into the ground, except for what can have holes: that is
+// a sheet, such as leaves.
+void addSolids(const RiverGrid &grid, const PlacedModel &placed, bool withHoles,
+               std::vector<Solid> &solids)
 {
     const float endX = grid.x + float(grid.columns) * grid.cellSize;
     const float endZ = grid.z + float(grid.rows) * grid.cellSize;
     std::vector<Crossing> crossings;
     for (const Model::Part &part : placed.model->parts) {
         const Model::Material &material = placed.model->materials[part.material];
-        if (material.blend != Model::Blend::None || material.cutoff > 0
-            || !material.hidesWhatIsBehind)
-            continue;
+        if (material.blend == Model::Blend::Add || canHaveHoles(material) != withHoles)
+            continue; // what is added is only light
         for (std::size_t i = 0; i + 2 < part.corners.size(); i += 3) {
             Triangle corners;
             for (std::size_t k = 0; k < 3; ++k)
@@ -142,7 +150,7 @@ void addSolids(const RiverGrid &grid, const PlacedModel &placed, std::vector<Sol
             solids.push_back({crossing.cell, crossing.height, top});
         }
         if (i + 1 == crossings.size() || crossings[i + 1].cell != crossing.cell) {
-            if (inside > 0)
+            if (inside > 0 && !withHoles)
                 solids.push_back({crossing.cell, -std::numeric_limits<float>::infinity(), top});
             inside = 0;
         }
@@ -174,8 +182,10 @@ void raiseGround(RiverGrid &grid, std::span<const PlacedModel> statics)
             stretch += std::hypot(axis[0], axis[1], axis[2]);
         const float reach = found->second * stretch;
         const auto &[x, y, z] = placed.placement.origin;
-        if (x + reach >= grid.x && x - reach <= endX && z + reach >= grid.z && z - reach <= endZ)
-            addSolids(grid, placed, solids);
+        if (x + reach < grid.x || x - reach > endX || z + reach < grid.z || z - reach > endZ)
+            continue;
+        addSolids(grid, placed, false, solids);
+        addSolids(grid, placed, true, solids);
     }
     std::ranges::sort(solids, [](const Solid &a, const Solid &b) {
         return std::tuple(a.cell, a.bottom) < std::tuple(b.cell, b.bottom);

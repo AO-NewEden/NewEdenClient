@@ -343,14 +343,36 @@ TEST_CASE("A rock resting on another is part of a river's bed too")
     CHECK(grids[0].ground[*middle] == Approx(31));
 }
 
+TEST_CASE("Any static that is solid is part of a river's bed, whatever its material")
+{
+    const Scene scene = sceneOf(10);
+    // Some ruins and walls are drawn like leaves.
+    Model ruin = makeBox({-2, -1, -2}, {2, 7, 2});
+    const auto check = [&] {
+        const auto grids = gridsWith(scene, {place(ruin, ChannelX, 25, ChannelZ)});
+        REQUIRE(grids.size() == 1);
+        const auto middle = cellAt(grids[0], ChannelX, ChannelZ);
+        REQUIRE(middle);
+        CHECK(grids[0].ground[*middle] == Approx(32));
+    };
+    ruin.materials[0].blend = Model::Blend::Alpha;
+    check();
+    ruin.materials[0].twoSided = true;
+    check();
+    ruin.materials[0].blend = Model::Blend::None;
+    ruin.materials[0].cutoff = 128;
+    check();
+}
+
 TEST_CASE("A river runs on under a bridge and through leaves")
 {
     const Scene scene = sceneOf(10);
     REQUIRE(scene.grids.size() == 1);
     const Model deck = makeBox({-2, 6, -8}, {2, 6.5f, 8});
-    Model cutOut = makeBox({-2, -1, -2}, {2, 4, 2});
+    // Leaves have no underside.
+    Model cutOut = makeBox({-2, -1, -2}, {2, 4, 2}, false);
     cutOut.materials[0].cutoff = 128;
-    Model blended = makeBox({-2, -1, -2}, {2, 4, 2});
+    Model blended = makeBox({-2, -1, -2}, {2, 4, 2}, false);
     blended.materials[0].blend = Model::Blend::Alpha;
     for (const Model *model : std::array<const Model *, 3>{&deck, &cutOut, &blended}) {
         const auto grids = gridsWith(scene, {place(*model, ChannelX, 25, ChannelZ)});
