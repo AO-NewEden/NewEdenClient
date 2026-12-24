@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "river_grid.h"
 
+#include "model.h"
+
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
+#include <tuple>
 #include <unordered_map>
+#include <utility>
 
 namespace neweden {
 
@@ -26,11 +31,168 @@ std::uint32_t nearestPoint(const PlayfieldGround &ground, float x, float z)
     return row * ground.gridWidth + column;
 }
 
+using Triangle = std::array<std::array<float, 3>, 3>;
+
+// Where a triangle passes over or under the middle of a cell.
+struct Crossing
+{
+    std::size_t cell = 0;
+    float height = 0;
+    bool facesUp = false;
+};
+
+// A stretch of something solid over the middle of a cell.
+struct Solid
+{
+    std::size_t cell = 0;
+    float bottom = 0;
+    float top = 0;
+};
+
+// Whether the place is under the triangle. One on an edge that two triangles share is under
+// exactly one of them.
+bool isUnder(const Triangle &corners, float x, float z)
+{
+    bool inside = false;
+    for (std::size_t k = 0; k < 3; ++k) {
+        const std::array<float, 3> *from = &corners[k];
+        const std::array<float, 3> *to = &corners[(k + 1) % 3];
+        if (*to < *from) // the same sum for both triangles
+            std::swap(from, to);
+        const auto &a = *from;
+        const auto &b = *to;
+        if ((a[2] > z) != (b[2] > z)
+            && x < a[0] + (double(z) - a[2]) / (double(b[2]) - a[2]) * (double(b[0]) - a[0]))
+            inside = !inside;
+    }
+    return inside;
+}
+
+void addCrossings(const RiverGrid &grid, const Triangle &corners, std::vector<Crossing> &crossings)
+{
+    const auto &[a, b, c] = corners;
+    // Positive where it faces up.
+    const double area = (double(b[2]) - a[2]) * (double(c[0]) - a[0])
+            - (double(b[0]) - a[0]) * (double(c[2]) - a[2]);
+    if (area == 0)
+        return;
+    const auto [left, right] = std::minmax({a[0], b[0], c[0]});
+    const auto [south, north] = std::minmax({a[2], b[2], c[2]});
+    const auto [low, high] = std::minmax({a[1], b[1], c[1]});
+    const auto cellOf = [&grid](float place, float start, std::uint32_t count) {
+        return std::uint32_t(
+                std::clamp(std::floor((place - start) / grid.cellSize), 0.0f, float(count - 1)));
+    };
+    const std::uint32_t lastRow = cellOf(north, grid.z, grid.rows);
+    const std::uint32_t lastColumn = cellOf(right, grid.x, grid.columns);
+    for (std::uint32_t row = cellOf(south, grid.z, grid.rows); row <= lastRow; ++row) {
+        for (std::uint32_t column = cellOf(left, grid.x, grid.columns); column <= lastColumn;
+             ++column) {
+            const float x = grid.x + (float(column) + 0.5f) * grid.cellSize;
+            const float z = grid.z + (float(row) + 0.5f) * grid.cellSize;
+            if (!isUnder(corners, x, z))
+                continue;
+            const double dx = double(x) - a[0];
+            const double dz = double(z) - a[2];
+            const double toB = (dz * (double(c[0]) - a[0]) - dx * (double(c[2]) - a[2])) / area;
+            const double toC = (dx * (double(b[2]) - a[2]) - dz * (double(b[0]) - a[0])) / area;
+            const double height =
+                    a[1] + toB * (double(b[1]) - a[1]) + toC * (double(c[1]) - a[1]);
+            crossings.push_back(
+                    {grid.index(column, row), std::clamp(float(height), low, high), area > 0});
+        }
+    }
+}
+
+// The solid stretches of a placed model, from the top down in each cell: a face that points up
+// begins one and a face that points down ends it. A model that is open below goes on into the
+// ground.
+void addSolids(const RiverGrid &grid, const PlacedModel &placed, std::vector<Solid> &solids)
+{
+    const float endX = grid.x + float(grid.columns) * grid.cellSize;
+    const float endZ = grid.z + float(grid.rows) * grid.cellSize;
+    std::vector<Crossing> crossings;
+    for (const Model::Part &part : placed.model->parts) {
+        const Model::Material &material = placed.model->materials[part.material];
+        if (material.blend != Model::Blend::None || material.cutoff > 0
+            || !material.hidesWhatIsBehind)
+            continue;
+        for (std::size_t i = 0; i + 2 < part.corners.size(); i += 3) {
+            Triangle corners;
+            for (std::size_t k = 0; k < 3; ++k)
+                corners[k] = placed.placement.apply(part.vertices[part.corners[i + k]].position);
+            const auto &[a, b, c] = corners;
+            if (std::max({a[0], b[0], c[0]}) < grid.x || std::min({a[0], b[0], c[0]}) > endX
+                || std::max({a[2], b[2], c[2]}) < grid.z || std::min({a[2], b[2], c[2]}) > endZ)
+                continue;
+            addCrossings(grid, corners, crossings);
+        }
+    }
+    std::ranges::sort(crossings, [](const Crossing &a, const Crossing &b) {
+        return std::tuple(a.cell, -a.height, !a.facesUp) < std::tuple(b.cell, -b.height, !b.facesUp);
+    });
+    int inside = 0; // of how many of the model's shapes
+    float top = 0;
+    for (std::size_t i = 0; i < crossings.size(); ++i) {
+        const Crossing &crossing = crossings[i];
+        if (crossing.facesUp) {
+            if (inside++ == 0)
+                top = crossing.height;
+        } else if (inside > 0 && --inside == 0) {
+            solids.push_back({crossing.cell, crossing.height, top});
+        }
+        if (i + 1 == crossings.size() || crossings[i + 1].cell != crossing.cell) {
+            if (inside > 0)
+                solids.push_back({crossing.cell, -std::numeric_limits<float>::infinity(), top});
+            inside = 0;
+        }
+    }
+}
+
+// Raises the ground to the top of what stands on it, and of what rests on that.
+void raiseGround(RiverGrid &grid, std::span<const PlacedModel> statics)
+{
+    const float endX = grid.x + float(grid.columns) * grid.cellSize;
+    const float endZ = grid.z + float(grid.rows) * grid.cellSize;
+    std::unordered_map<const Model *, float> reaches; // of each model from its origin
+    std::vector<Solid> solids;
+    for (const PlacedModel &placed : statics) {
+        if (!placed.model)
+            continue;
+        const auto [found, isNew] = reaches.try_emplace(placed.model, 0.0f);
+        if (isNew) {
+            for (const Model::Part &part : placed.model->parts) {
+                for (const Model::Vertex &vertex : part.vertices) {
+                    const auto &[x, y, z] = vertex.position;
+                    found->second = std::max(found->second, std::hypot(x, y, z));
+                }
+            }
+        }
+        // No point goes farther than its distance times the lengths of all three axes.
+        float stretch = 0;
+        for (const auto &axis : placed.placement.axes)
+            stretch += std::hypot(axis[0], axis[1], axis[2]);
+        const float reach = found->second * stretch;
+        const auto &[x, y, z] = placed.placement.origin;
+        if (x + reach >= grid.x && x - reach <= endX && z + reach >= grid.z && z - reach <= endZ)
+            addSolids(grid, placed, solids);
+    }
+    std::ranges::sort(solids, [](const Solid &a, const Solid &b) {
+        return std::tuple(a.cell, a.bottom) < std::tuple(b.cell, b.bottom);
+    });
+    for (const Solid &solid : solids) {
+        float &ground = grid.ground[solid.cell];
+        if (solid.bottom <= ground)
+            ground = std::max(ground, solid.top);
+    }
+}
+
 } // namespace
 
 std::vector<RiverGrid> findRiverGrids(const RiverNetwork &network,
                                       std::span<const WaterBody> bodies,
-                                      const PlayfieldGround &ground, float cellSize)
+                                      const PlayfieldGround &ground, float cellSize,
+                                      std::span<const PlacedModel> statics)
 {
     std::vector<RiverGrid> grids;
     const float step = ground.cellSize;
@@ -146,11 +308,18 @@ std::vector<RiverGrid> findRiverGrids(const RiverNetwork &network,
         };
         for (std::uint32_t row = 0; row < grid.rows; ++row) {
             for (std::uint32_t column = 0; column < grid.columns; ++column) {
+                grid.ground[grid.index(column, row)] =
+                        groundHeightAt(ground, grid.x + (float(column) + 0.5f) * cellSize,
+                                       grid.z + (float(row) + 0.5f) * cellSize);
+            }
+        }
+        raiseGround(grid, statics);
+        for (std::uint32_t row = 0; row < grid.rows; ++row) {
+            for (std::uint32_t column = 0; column < grid.columns; ++column) {
                 const float x = grid.x + (float(column) + 0.5f) * cellSize;
                 const float z = grid.z + (float(row) + 0.5f) * cellSize;
                 const std::size_t cell = grid.index(column, row);
-                const float height = groundHeightAt(ground, x, z);
-                grid.ground[cell] = height;
+                const float height = grid.ground[cell];
                 const std::uint32_t point = nearestPoint(ground, x, z);
                 if (const auto left = leaves.find(point); left != leaves.end()) {
                     grid.held[cell] = std::max(left->second, height);

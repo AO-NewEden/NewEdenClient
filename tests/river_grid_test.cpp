@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "river_grid.h"
 
+#include "model.h"
+
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <functional>
 #include <optional>
@@ -108,6 +111,42 @@ std::array<float, 2> placeOf(const PlayfieldGround &ground, std::uint32_t point,
 {
     return {float(point % ground.gridWidth) * ground.cellSize + 0.25f * cellSize,
             float(point / ground.gridWidth) * ground.cellSize + 0.25f * cellSize};
+}
+
+// A closed box, its sides facing out. Without its underside it's open below.
+Model makeBox(const std::array<float, 3> &low, const std::array<float, 3> &high,
+              bool hasUnderside = true)
+{
+    Model model;
+    model.materials.emplace_back();
+    Model::Part &part = model.parts.emplace_back();
+    for (int corner = 0; corner < 8; ++corner) {
+        Model::Vertex vertex;
+        for (std::size_t axis = 0; axis < 3; ++axis)
+            vertex.position[axis] = (corner >> axis) & 1 ? high[axis] : low[axis];
+        part.vertices.push_back(vertex);
+    }
+    part.corners = {2, 6, 7, 2, 7, 3, 0, 4, 6, 0, 6, 2, 1, 3, 7, 1, 7, 5,
+                    0, 2, 3, 0, 3, 1, 4, 5, 7, 4, 7, 6};
+    if (hasUnderside)
+        part.corners.insert(part.corners.end(), {0, 1, 5, 0, 5, 4});
+    return model;
+}
+
+PlacedModel place(const Model &model, float x, float height, float z)
+{
+    PlacedObject object;
+    object.position = {x, height, z};
+    return {&model, placementOf(object)};
+}
+
+// The middle of the scene's channel, whose bed is at 25 and water at 30.
+constexpr float ChannelX = 19.5f * Cell;
+constexpr float ChannelZ = 9.5f * Cell;
+
+std::vector<RiverGrid> gridsWith(const Scene &scene, const std::vector<PlacedModel> &statics)
+{
+    return findRiverGrids(scene.network, scene.bodies, scene.ground, 1, statics);
 }
 
 } // namespace
@@ -250,6 +289,73 @@ TEST_CASE("Where a river ends on water a little below, the cells there are kept 
         const auto cell = cellAt(grid, place[0], place[1]);
         REQUIRE(cell);
         CHECK(grid.held[*cell] == std::max(below, grid.ground[*cell]));
+    }
+}
+
+TEST_CASE("A rock standing on the ground is part of a river's bed")
+{
+    const Scene scene = sceneOf(10);
+    REQUIRE(scene.grids.size() == 1);
+    const RiverGrid &bare = scene.grids[0];
+    // Out of the water, and all under it; closed, sunk into the bed, and open below.
+    for (const float top : {32.0f, 27.0f}) {
+        for (const bool hasUnderside : {true, false}) {
+            const Model rock = makeBox({-2, -1, -2}, {2, top - 25, 2}, hasUnderside);
+            const auto grids = gridsWith(scene, {place(rock, ChannelX, 25, ChannelZ)});
+            REQUIRE(grids.size() == 1);
+            const RiverGrid &grid = grids[0];
+            REQUIRE(grid.ground.size() == bare.ground.size());
+            std::size_t raised = 0;
+            for (std::uint32_t row = 0; row < grid.rows; ++row) {
+                for (std::uint32_t column = 0; column < grid.columns; ++column) {
+                    const std::size_t cell = grid.index(column, row);
+                    const float x = grid.x + (float(column) + 0.5f) * grid.cellSize;
+                    const float z = grid.z + (float(row) + 0.5f) * grid.cellSize;
+                    if (std::abs(x - ChannelX) < 2 && std::abs(z - ChannelZ) < 2) {
+                        ++raised;
+                        CHECK(grid.ground[cell] == Approx(std::max(top, bare.ground[cell])));
+                    } else {
+                        CHECK(grid.ground[cell] == bare.ground[cell]);
+                    }
+                    // Water lies on the rock, never in it.
+                    if (!std::isnan(grid.levels[cell]))
+                        CHECK(grid.levels[cell] > grid.ground[cell]);
+                }
+            }
+            CHECK(raised > 0);
+            const auto middle = cellAt(grid, ChannelX, ChannelZ);
+            REQUIRE(middle);
+            CHECK(std::isnan(grid.levels[*middle]) == (top > 30));
+        }
+    }
+}
+
+TEST_CASE("A rock resting on another is part of a river's bed too")
+{
+    const Scene scene = sceneOf(10);
+    const Model lower = makeBox({-2, -1, -2}, {2, 2, 2});
+    const Model upper = makeBox({-2, 1.5f, -2}, {2, 6, 2});
+    const auto grids = gridsWith(scene, {place(upper, ChannelX, 25, ChannelZ),
+                                         place(lower, ChannelX, 25, ChannelZ)});
+    REQUIRE(grids.size() == 1);
+    const auto middle = cellAt(grids[0], ChannelX, ChannelZ);
+    REQUIRE(middle);
+    CHECK(grids[0].ground[*middle] == Approx(31));
+}
+
+TEST_CASE("A river runs on under a bridge and through leaves")
+{
+    const Scene scene = sceneOf(10);
+    REQUIRE(scene.grids.size() == 1);
+    const Model deck = makeBox({-2, 6, -8}, {2, 6.5f, 8});
+    Model cutOut = makeBox({-2, -1, -2}, {2, 4, 2});
+    cutOut.materials[0].cutoff = 128;
+    Model blended = makeBox({-2, -1, -2}, {2, 4, 2});
+    blended.materials[0].blend = Model::Blend::Alpha;
+    for (const Model *model : std::array<const Model *, 3>{&deck, &cutOut, &blended}) {
+        const auto grids = gridsWith(scene, {place(*model, ChannelX, 25, ChannelZ)});
+        REQUIRE(grids.size() == 1);
+        CHECK(grids[0].ground == scene.grids[0].ground);
     }
 }
 

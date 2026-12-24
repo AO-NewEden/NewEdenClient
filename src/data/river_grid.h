@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
+#include "object_layout.h"
 #include "playfield_ground.h"
 #include "river_path.h"
 #include "shallow_water.h"
@@ -34,7 +35,7 @@ struct RiverGrid
     std::uint32_t columns = 0;
     std::uint32_t rows = 0;
     // These have a value for each cell, row by row.
-    std::vector<float> ground; // its height at the cell's middle
+    std::vector<float> ground; // its height at the cell's middle, or of a rock that stands there
     std::vector<float> levels; // of the water at the start; NaN where the cell starts dry
     std::vector<float> held; // the level the cell is kept at; NaN where its water runs free
 
@@ -45,9 +46,14 @@ struct RiverGrid
 };
 
 // A grid for each body that has waterways in the network, with cells of cellSize metres.
+//
+// Statics are the playfield's placed objects. Where one stands on the ground, such as a rock, its
+// top is the cell's ground. Water runs under one with a gap below it, such as a bridge, and through
+// leaves.
 std::vector<RiverGrid> findRiverGrids(const RiverNetwork &network,
                                       std::span<const WaterBody> bodies,
-                                      const PlayfieldGround &ground, float cellSize = 1);
+                                      const PlayfieldGround &ground, float cellSize = 1,
+                                      std::span<const PlacedModel> statics = {});
 
 // The grid's water as it starts.
 ShallowWater startWater(const RiverGrid &grid);
