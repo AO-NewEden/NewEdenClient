@@ -33,6 +33,7 @@
 #include <godot_cpp/classes/rendering_server.hpp>
 #include <godot_cpp/classes/time.hpp>
 #include <godot_cpp/classes/world_environment.hpp>
+#include <godot_cpp/variant/callable_method_pointer.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 
 #include <algorithm>
@@ -324,6 +325,9 @@ godot::String PlayfieldTest::finish()
             if (!river->load(godot::RenderingServer::get_singleton()->get_rendering_device(), grid,
                              error))
                 return godot::vformat("Can't simulate the rivers' water: %s", text(error));
+            // Before the first frame that shows it: the river has been running all along.
+            godot::RenderingServer::get_singleton()->call_on_render_thread(
+                    callable_mp(river, &RiverWater::settle));
         }
     }
     // Each fall's water, simulated and drawn into the lit scene, before the display transform.

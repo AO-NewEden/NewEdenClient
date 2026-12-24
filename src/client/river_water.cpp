@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cstring>
 #include <span>
+#include <utility>
 
 namespace neweden {
 
@@ -207,6 +208,40 @@ void RiverWater::advance(double seconds)
         m_flip = 1 - m_flip;
     }
     m_device->compute_list_end();
+}
+
+void RiverWater::settle()
+{
+    constexpr double Advance = 1.0 / 60; // seconds: a frame's, as foam depends on the steps' length
+    constexpr int Advances = 600; // between two looks at the water: ten seconds of it
+    constexpr int MostLooks = 30; // a river that never comes to rest is shown as it is by then
+    constexpr float Moved = 0.01f; // metres
+    constexpr std::size_t StillMoving = 1000; // one wet cell in this many may still be moving
+    if (m_pipelines.empty())
+        return;
+    // Reading the water has the device do all that it was given before.
+    const auto look = [this] {
+        const godot::PackedByteArray bytes = m_device->buffer_get_data(cells());
+        std::vector<ShallowWater::Cell> water(std::size_t(bytes.size())
+                                              / sizeof(ShallowWater::Cell));
+        std::memcpy(water.data(), bytes.ptr(), water.size() * sizeof(ShallowWater::Cell));
+        return water;
+    };
+    std::vector<ShallowWater::Cell> before = look();
+    for (int looks = 0; looks < MostLooks; ++looks) {
+        for (int i = 0; i < Advances; ++i)
+            advance(Advance);
+        std::vector<ShallowWater::Cell> now = look();
+        std::size_t wet = 0;
+        std::size_t moving = 0;
+        for (std::size_t i = 0; i < now.size(); ++i) {
+            wet += now[i].depth > 0;
+            moving += std::abs(now[i].depth - before[i].depth) > Moved;
+        }
+        if (moving * StillMoving <= wet)
+            return;
+        before = std::move(now);
+    }
 }
 
 } // namespace neweden

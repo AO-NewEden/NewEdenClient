@@ -38,6 +38,10 @@ public:
     // thread, if the device is the renderer's.
     void advance(double seconds);
 
+    // Runs the water on until it flows as it's going to, so that nobody sees the river start. Waits
+    // for the device meanwhile. On the render thread, if the device is the renderer's.
+    void settle();
+
     // Its water now: for each cell, row by row, four floats, as ShallowWater::Cell has them.
     godot::RID cells() const { return m_cells[m_flip]; }
 
