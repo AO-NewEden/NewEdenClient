@@ -11,6 +11,9 @@
 #include "playfield_terrain.h"
 #include "pool_shores.h"
 #include "resource_database.h"
+#include "river_grid.h"
+#include "river_path.h"
+#include "river_water.h"
 #include "sea_map.h"
 #include "sea_surface.h"
 #include "sky_depth.h"
@@ -27,6 +30,7 @@
 #include <godot_cpp/classes/label.hpp>
 #include <godot_cpp/classes/os.hpp>
 #include <godot_cpp/classes/progress_bar.hpp>
+#include <godot_cpp/classes/rendering_server.hpp>
 #include <godot_cpp/classes/time.hpp>
 #include <godot_cpp/classes/world_environment.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
@@ -308,8 +312,20 @@ godot::String PlayfieldTest::finish()
     // water.
     auto *underwater = memnew(UnderwaterView);
     add_child(underwater);
-    if (!underwater->load(findWaterBodies(markSteepWater(m_water), m_ground), m_ground, id, error))
+    const std::vector<WaterBody> bodies = findWaterBodies(markSteepWater(m_water), m_ground);
+    if (!underwater->load(bodies, m_ground, id, error))
         return godot::vformat("Can't draw playfield %d: %s", m_playfield, text(error));
+    // The rivers' water, simulated from the lakes they leave to where they fall. Not drawn yet.
+    if (m_fallWater > 0) {
+        const RiverNetwork network = findRiverNetwork(bodies, m_ground);
+        for (const RiverGrid &grid : findRiverGrids(network, bodies, m_ground, 1, statics)) {
+            auto *river = memnew(RiverWater);
+            add_child(river);
+            if (!river->load(godot::RenderingServer::get_singleton()->get_rendering_device(), grid,
+                             error))
+                return godot::vformat("Can't simulate the rivers' water: %s", text(error));
+        }
+    }
     // Each fall's water, simulated and drawn into the lit scene, before the display transform.
     godot::TypedArray<godot::CompositorEffect> withWater;
     const std::size_t falls = m_fallWater > 0 ? FallWater::fallCount(m_water, m_ground) : 0;

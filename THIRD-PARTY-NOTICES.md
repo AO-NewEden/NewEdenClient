@@ -126,7 +126,7 @@ SOFTWARE.
 
 ## Realtime Water Simulation
 
-`src/data/shallow_water.cpp` ports the shallow-water solver of
+`src/data/shallow_water.cpp` and `src/client/river_water_kernels.h` port the shallow-water solver of
 [unity-realtime-water-simulation](https://github.com/JonasWischeropp/unity-realtime-water-simulation)
 (`ComputeShaders/ComplexWaterSimulator.compute`): its slope limiter, its handling of cells that are
 partly under water, its flows across the cells' sides, its bed friction and its foam. That solver

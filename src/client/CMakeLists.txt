@@ -29,6 +29,9 @@ add_library(neweden SHARED
     playfield_test.h
     register_types.cpp
     register_types.h
+    river_water.cpp
+    river_water.h
+    river_water_kernels.h
     rubi_ka_sky.cpp
     rubi_ka_sky.h
     sand_storm.cpp

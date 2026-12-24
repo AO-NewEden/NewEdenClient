@@ -182,6 +182,27 @@ TEST_CASE("Foam comes where running water is thrown about, not where it runs eve
     CHECK(atStep > 2 * upstream);
 }
 
+TEST_CASE("Ground that is all but dry has no foam")
+{
+    // Films of water, each too thin to count, run down a steep bank.
+    const auto bank = [](int column, int) { return 20 - 1.0f * float(column); };
+    ShallowWater water = waterOver(20, 8, bank);
+    for (std::uint32_t row = 0; row < water.rows(); ++row) {
+        for (std::uint32_t column = 0; column < water.columns(); ++column)
+            water.fill(column, row, water.groundAt(column, row) + 0.0005f);
+    }
+    for (int step = 0; step < 20; ++step) {
+        std::vector<bool> dry;
+        for (std::uint32_t column = 0; column < water.columns(); ++column)
+            dry.push_back(ShallowWater::isDry(water.cell(column, 4).depth));
+        water.step(0.01f);
+        for (std::uint32_t column = 0; column < water.columns(); ++column) {
+            if (dry[column])
+                CHECK(water.cell(column, 4).foam == 0);
+        }
+    }
+}
+
 TEST_CASE("A step is no longer than the water can take")
 {
     ShallowWater water = waterOver(16, 16, [](int, int) { return 0.0f; });

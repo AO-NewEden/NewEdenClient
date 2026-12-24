@@ -216,10 +216,11 @@ void ShallowWater::findSides(std::uint32_t column, std::uint32_t row, float seco
 
     // Its foam is what the water brings from where it came from, and what is made here: where
     // the water is pressed together or pulled apart, and where its surface is steep. It spreads
-    // to its neighbours, and fades.
+    // to its neighbours, and fades. A dry cell has none: the films left on it run fast, and would
+    // foam all along the banks. (The original foams there.)
     float &foam = m_next[index(column, row)].foam;
     foam = 0;
-    if (here[Depth] <= 0)
+    if (isDry(here[Depth]))
         return;
     const float fromColumn = std::clamp(float(column) - here[SpeedX] * perMetre * seconds, 0.0f,
                                         float(m_columns - 1));

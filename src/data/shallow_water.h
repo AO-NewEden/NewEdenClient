@@ -16,8 +16,11 @@ namespace neweden {
 // Wischeropp, MIT), cell for cell. That is mostly based on: A. Buttinger-Kreuzhuber, Z. Horváth,
 // S. Noelle, G. Blöschl, J. Waser, "A fast second-order shallow water scheme on two-dimensional
 // structured grids over abrupt topography", Advances in Water Resources 127 (CC BY),
-// https://doi.org/10.1016/j.advwatres.2019.03.010. One thing differs: water faster than the
-// fastest allowed is only slowed, where the original takes some of it away as well.
+// https://doi.org/10.1016/j.advwatres.2019.03.010. It differs in three things: water faster than
+// the fastest allowed is only slowed, where the original takes some of it away as well; the grid's
+// edge is a wall, which the original's water leaks through; and dry cells have no foam.
+//
+// RiverWater runs the same scheme on the GPU.
 class ShallowWater
 {
 public:

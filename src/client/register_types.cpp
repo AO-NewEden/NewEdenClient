@@ -9,6 +9,7 @@
 #include "playfield_objects.h"
 #include "playfield_terrain.h"
 #include "playfield_test.h"
+#include "river_water.h"
 #include "rubi_ka_sky.h"
 #include "sand_storm.h"
 #include "sky_depth.h"
@@ -35,6 +36,7 @@ void initialize_neweden(godot::ModuleInitializationLevel level)
     GDREGISTER_RUNTIME_CLASS(neweden::PlayfieldObjects);
     GDREGISTER_RUNTIME_CLASS(neweden::PlayfieldTerrain);
     GDREGISTER_RUNTIME_CLASS(neweden::PlayfieldTest);
+    GDREGISTER_RUNTIME_CLASS(neweden::RiverWater);
     GDREGISTER_RUNTIME_CLASS(neweden::RubiKaSky);
     GDREGISTER_RUNTIME_CLASS(neweden::SandStorm);
     GDREGISTER_RUNTIME_CLASS(neweden::SnowFall);
