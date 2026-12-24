@@ -189,6 +189,7 @@ std::vector<WaterBody> findWaterBodies(std::span<const WaterTriangle> water,
                     if (levelAt[other] < level[point] - Below
                         && ground.heights[other] < level[point]) {
                         spilt[other] = 1;
+                        level[other] = level[point];
                         spillLevel[other] = level[point];
                         spills.push_back(other);
                     }
@@ -242,7 +243,10 @@ std::vector<WaterBody> findWaterBodies(std::span<const WaterTriangle> water,
             for (const std::uint32_t point : group)
                 seen[point] = 1;
             std::vector<std::uint32_t> open2 = group;
-            bool leaves = false;
+            // One that runs straight onto another body's planes is already there.
+            bool leaves = std::ranges::any_of(group, [&planeOf, b](std::uint32_t point) {
+                return planeOf[point] >= 0 && planeOf[point] != std::int32_t(b);
+            });
             while (!open2.empty() && !leaves) {
                 const std::uint32_t point = open2.back();
                 open2.pop_back();

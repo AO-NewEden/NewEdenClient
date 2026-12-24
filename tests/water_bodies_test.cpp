@@ -160,6 +160,29 @@ TEST_CASE("Water that runs straight onto a lower body's water spills into it")
     CHECK(bodyAt(bodies, 10).spills.empty());
 }
 
+TEST_CASE("A fall all along the edge of a lower body's planes is a spill")
+{
+    // The planes of both reach from wall to wall, so the upper water's only way out is onto them.
+    const PlayfieldGround ground = groundOf([](int column, int row) {
+        const bool inBasin = row >= 5 && row <= 14;
+        if (column <= 24)
+            return inBasin ? 25.0f : 40.0f;
+        return inBasin ? 5.0f : 40.0f;
+    });
+    std::vector<WaterTriangle> water;
+    addPlane(water, 1, 5, 24, 14, 30);
+    addPlane(water, 25, 5, 58, 14, 10);
+    const std::vector<WaterBody> bodies = findWaterBodies(water, ground);
+    const WaterBody &upper = bodyAt(bodies, 30);
+    REQUIRE(upper.spills.size() == 1);
+    CHECK(upper.spillLevels[0] == Approx(30));
+    REQUIRE(upper.spillsInto[0].has_value());
+    CHECK(bodies[*upper.spillsInto[0]].level == Approx(10));
+    // None of the lower water is the upper body's.
+    for (const std::uint32_t point : upper.points)
+        CHECK(point % Columns <= 24);
+}
+
 TEST_CASE("A pond whose ground rises all around it spills nowhere")
 {
     const PlayfieldGround ground = groundOf([](int column, int row) {
