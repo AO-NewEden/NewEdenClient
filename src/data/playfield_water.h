@@ -19,6 +19,7 @@ constexpr std::uint32_t Swamp = 4;
 constexpr std::uint32_t Toxic = 6;
 constexpr std::uint32_t Brown = 8;
 constexpr std::uint32_t BlueGreen = 10;
+constexpr std::uint32_t ExitMarker = 16; // no liquid: marks where players leave the playfield
 } // namespace StillLiquid
 
 // A piece of a liquid's surface, in the same coordinates as the ground.

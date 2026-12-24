@@ -135,6 +135,29 @@ TEST_CASE("Water runs downhill from a lake that is held at its level, and the la
     }
 }
 
+TEST_CASE("Water leaves a held lake without a step in its surface")
+{
+    // A deep lake, held in the first four columns, that runs out over a sill at column 30.
+    const auto bed = [](int column, int) { return column < 30 ? 0.0f : 7.0f; };
+    ShallowWater water = waterOver(40, 6, bed);
+    for (std::uint32_t row = 0; row < water.rows(); ++row) {
+        for (std::uint32_t column = 0; column < 4; ++column)
+            water.hold(column, row, 10);
+        for (std::uint32_t column = 4; column < 30; ++column)
+            water.fill(column, row, 10);
+        water.hold(39, row, 0);
+    }
+    water.run(120);
+    checkSound(water);
+    for (std::uint32_t row = 0; row < water.rows(); ++row) {
+        const float speed = water.cell(4, row).speed[0];
+        CHECK(speed > 0.3f);
+        // Still water that starts to run comes down by this much, and no more.
+        CHECK(10 - water.levelAt(4, row) < speed * speed / (2 * 9.81f) + 0.02f);
+        CHECK(water.levelAt(3, row) == Approx(10));
+    }
+}
+
 TEST_CASE("Water goes around what stands in its way, and comes together again behind it")
 {
     // The same slope with a rock in the middle of it, from row 5 to 10 of 16.

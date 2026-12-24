@@ -381,6 +381,33 @@ TEST_CASE("A river runs on under a bridge and through leaves")
     }
 }
 
+TEST_CASE("Rivers' places in the picture of them all are apart, and inside it")
+{
+    std::vector<RiverGrid> grids;
+    for (const auto &[columns, rows] : {std::pair(5000u, 30u), std::pair(4000u, 700u), std::pair(9000u, 2u),
+                                        std::pair(1u, 1u), std::pair(7000u, 40u)}) {
+        RiverGrid &grid = grids.emplace_back();
+        grid.columns = columns;
+        grid.rows = rows;
+    }
+    const RiverAtlas atlas = placeRivers(grids);
+    REQUIRE(atlas.places.size() == grids.size());
+    const auto endOf = [&](std::size_t i) { // past its corners and the free texel
+        return std::array{atlas.places[i][0] + grids[i].columns + 2,
+                          atlas.places[i][1] + grids[i].rows + 2};
+    };
+    for (std::size_t i = 0; i < grids.size(); ++i) {
+        CHECK(endOf(i)[0] <= atlas.width);
+        CHECK(endOf(i)[1] <= atlas.height);
+        for (std::size_t j = 0; j < i; ++j) {
+            const bool isApart = endOf(i)[0] <= atlas.places[j][0] || endOf(j)[0] <= atlas.places[i][0]
+                    || endOf(i)[1] <= atlas.places[j][1] || endOf(j)[1] <= atlas.places[i][1];
+            CHECK(isApart);
+        }
+    }
+    CHECK(placeRivers({}).places.empty());
+}
+
 TEST_CASE("Run on, a river's water stays full at the lake and runs towards its drop")
 {
     const Scene scene = sceneOf(10, 2);

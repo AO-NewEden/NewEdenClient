@@ -29,7 +29,6 @@ add_executable(neweden-data-tests
     playfield_ground_test.cpp
     playfield_water_test.cpp
     png_text_test.cpp
-    pool_shores_test.cpp
     resource_database_test.cpp
     river_grid_test.cpp
     river_mesh_test.cpp
@@ -45,6 +44,7 @@ add_executable(neweden-data-tests
     texture_compressor_test.cpp
     toxic_glow_test.cpp
     water_bodies_test.cpp
+    water_mesh_test.cpp
     weather_test.cpp
 )
 target_compile_options(neweden-data-tests PRIVATE -Wall -Wextra)

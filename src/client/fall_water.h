@@ -2,9 +2,11 @@
 #pragma once
 
 #include "fluid_surface_effect.h"
+#include "liquid_shape.h"
 #include "liquid_surface.h"
 #include "playfield_ground.h"
 #include "playfield_water.h"
+#include "water_mesh.h"
 
 #include <godot_cpp/classes/mesh_instance3d.hpp>
 #include <godot_cpp/classes/node3d.hpp>
@@ -14,6 +16,8 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -26,7 +30,36 @@ class RenderingDevice;
 
 namespace neweden {
 
-struct FallGuide;
+// A fall of water (not lava).
+struct WaterFall
+{
+    std::uint32_t still = 0; // the still type of the water it runs into or out of
+    FallGuide guide;
+    // Which river's water falls there, if the guide starts at that river's own lip (fallFrom());
+    // -1 if it's the game's own.
+    std::int32_t grid = -1;
+};
+
+// What all falls of a playfield have in common on the graphics card: their kernels and the ground.
+class FallKernels
+{
+public:
+    // Null, with error set, if simulated water can't run.
+    static std::shared_ptr<const FallKernels> create(const PlayfieldGround &ground,
+                                                     std::string &error);
+    ~FallKernels();
+    FallKernels(const FallKernels &) = delete;
+    FallKernels &operator=(const FallKernels &) = delete;
+
+    godot::RenderingDevice *device = nullptr;
+    std::vector<godot::RID> shaders; // the pipelines go with them
+    std::vector<godot::RID> pipelines;
+    godot::RID heights; // the ground's
+    PlayfieldGround ground; // only its heights
+
+private:
+    FallKernels() = default;
+};
 
 // Water that runs down a fall, simulated on the GPU with the Position Based Material Point Method
 // (see fall_water_kernels.h) and drawn by surface() from its grid. One for each fall.
@@ -40,25 +73,26 @@ public:
     // Draws the water, on the camera that shows it; null if there's none.
     godot::Ref<FluidSurfaceEffect> surface() const { return m_surface; }
 
-    // How many falls of water (not lava) the playfield has.
-    static std::size_t fallCount(std::span<const WaterTriangle> water, const PlayfieldGround &ground);
+    // The playfield's falls, as the game has them.
+    static std::vector<WaterFall> findFalls(std::span<const WaterTriangle> water,
+                                            const PlayfieldGround &ground);
 
-    // Simulates the playfield's fall number which, of fallCount(). Count is how many particles
-    // carry its water; 0 shows none. Returns false and sets error if it can't run. The water looks
-    // like the playfield's lakes.
-    bool load(std::span<const WaterTriangle> water, const PlayfieldGround &ground,
-              std::uint32_t playfield, std::size_t which, std::uint32_t count, std::string &error);
+    // Simulates the fall. Count is how many particles carry its water, at least 1. Returns false
+    // and sets error if it can't run. The water looks like the playfield's lakes.
+    bool load(const WaterFall &fall, const std::shared_ptr<const FallKernels> &kernels,
+              std::uint32_t playfield, std::uint32_t count, std::string &error);
 
     // The water mirrors the sky, which is as bright as RubiKaSky::daylight(), and the sun, which
     // shines from its light; null for none.
     void setLight(float daylight, const godot::Light3D *sun);
 
-    // Where its sheet lies on the river's plane, for LiquidSurface to cut the plane around, so
-    // that the plane's edge and the sheet's are the same vertices.
-    const FallSheetFrame &sheetFrame() const { return m_sheet; }
-    // Draws its water as that sheet, with the planes' material (LiquidSurface::waterMaterial()),
-    // and no longer by surface()'s ray march, which keeps the mist.
-    void drawAsSheet(const godot::Ref<godot::ShaderMaterial> &material);
+    // Where its sheet takes over from the river's surface, for buildWaterMesh().
+    const WaterCut &cut() const { return m_cut; }
+    // Draws its water as that sheet, with the water's material (LiquidSurface::waterMaterial()),
+    // and no longer by surface()'s ray march, which keeps the mist. The mesh was built with the
+    // cut, as it is now: the sheet's edge gets the mesh's own vertices there.
+    void drawAsSheet(const WaterCut &cut, const WaterMesh &mesh, const RiverPicture &rivers,
+                     const godot::Ref<godot::ShaderMaterial> &material);
 
     void _process(double seconds) override;
 
@@ -77,10 +111,9 @@ private:
     // The water's volume at a place in the game's coordinates, in the map's units (630 full).
     float volumeAt(float x, float y, float z) const;
 
+    std::shared_ptr<const FallKernels> m_kernels;
     godot::RenderingDevice *m_device = nullptr;
-    std::vector<godot::RID> m_buffers;
-    std::vector<godot::RID> m_shaders; // the pipelines and uniform sets go with them
-    std::vector<godot::RID> m_pipelines;
+    std::vector<godot::RID> m_buffers; // the uniform sets go with them
     std::vector<godot::RID> m_sets;
     godot::Ref<FluidSurfaceEffect> m_surface;
     std::uint32_t m_count = 0; // of particles
@@ -95,9 +128,6 @@ private:
     float m_pool = 0; // the level of the pool it falls into
     float m_beyond = 0;
     WaterLook m_look; // of the playfield's lakes
-    float m_cellSize = 1;
-    std::uint32_t m_gridWidth = 0;
-    std::uint32_t m_gridHeight = 0;
     // The water's volume, from the grid, at points in the grid's box.
     godot::RID m_map;
     double m_fallingShare = 0; // of the volume, beyond the lip: the particles falling at the start
@@ -105,10 +135,19 @@ private:
     float m_mapCell = 0; // metres between its points
     std::array<std::uint32_t, 3> m_mapSize{};
 
-    PlayfieldGround m_sheetGround; // the ground's heights, for the sheet to lie on where it runs thin
-    FallSheetFrame m_sheet;
-    std::vector<float> m_sheetHeights; // the river plane's, at each of its rows and columns
-    WaterVertexLook m_vertexLook; // of the river's water, as the planes have it
+    // Its sheet: rows along the river's surface from the cut to the lip, then down the fall.
+    struct EdgeVertex // of the water's mesh, on the cut
+    {
+        godot::Vector3 place;
+        std::array<float, 4> river{}; // CUSTOM1
+    };
+    WaterCut m_cut; // its columns are the sheet's
+    std::vector<float> m_flatRows; // along
+    float m_level = 0; // of the water at the lip
+    std::int32_t m_grid = -1; // of WaterFall
+    RiverPicture m_rivers;
+    std::vector<std::optional<EdgeVertex>> m_edge; // for each column, where the mesh reaches it
+    WaterVertexLook m_vertexLook; // of the river's water
     godot::MeshInstance3D *m_sheetNode = nullptr;
     godot::ReflectionProbe *m_probe = nullptr; // what the water mirrors of the gorge around it
     godot::PackedByteArray m_volumeBytes; // the density map, as read back last

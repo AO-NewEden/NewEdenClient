@@ -38,7 +38,8 @@ private:
 
 bool isStill(const WaterTriangle &triangle)
 {
-    return (triangle.type & 1u) == 0 && triangle.type != StillLiquid::Lava;
+    return (triangle.type & 1u) == 0 && triangle.type != StillLiquid::Lava
+            && triangle.type != StillLiquid::ExitMarker;
 }
 
 // Whether a place across the map lies on a triangle, edges included.
@@ -64,6 +65,40 @@ float heightOn(const WaterTriangle &triangle, float x, float z)
     const float toB = ((x - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (z - a[2])) / area;
     const float toC = ((b[0] - a[0]) * (z - a[2]) - (x - a[0]) * (b[2] - a[2])) / area;
     return a[1] + (b[1] - a[1]) * toB + (c[1] - a[1]) * toC;
+}
+
+// For a pond so small that its planes lie between the ground's points: the points around where they
+// show over the ground that are lower than them, with the planes' height there.
+std::map<std::uint32_t, float> pondPoints(const WaterBody &body,
+                                          std::span<const WaterTriangle> water,
+                                          const PlayfieldGround &ground)
+{
+    constexpr int Steps = 8; // along each side of a triangle, between the places looked at
+    std::map<std::uint32_t, float> points;
+    for (const std::size_t i : body.triangles) {
+        const auto &[a, b, c] = water[i].corners;
+        for (int toB = 0; toB <= Steps; ++toB) {
+            for (int toC = 0; toB + toC <= Steps; ++toC) {
+                std::array<float, 3> place{};
+                for (std::size_t k = 0; k < 3; ++k)
+                    place[k] = a[k] + (b[k] - a[k]) * float(toB) / Steps
+                            + (c[k] - a[k]) * float(toC) / Steps;
+                const auto &[x, level, z] = place;
+                if (x < 0 || z < 0 || level <= groundHeightAt(ground, x, z))
+                    continue;
+                const auto column = std::uint32_t(x / ground.cellSize);
+                const auto row = std::uint32_t(z / ground.cellSize);
+                for (const std::uint32_t r : {row, row + 1}) {
+                    for (const std::uint32_t p : {column, column + 1}) {
+                        if (p < ground.gridWidth && r < ground.gridHeight
+                            && ground.heights[std::size_t(r) * ground.gridWidth + p] < level)
+                            points.emplace(r * ground.gridWidth + p, level);
+                    }
+                }
+            }
+        }
+    }
+    return points;
 }
 
 } // namespace
@@ -160,6 +195,15 @@ std::vector<WaterBody> findWaterBodies(std::span<const WaterTriangle> water,
             if (planeOf[point] == std::int32_t(b) && ground.heights[point] < levelAt[point]) {
                 past[point] = 0;
                 level[point] = levelAt[point];
+                next.push_back(point);
+            }
+        }
+        if (next.empty()) {
+            for (const auto &[point, here] : pondPoints(body, water, ground)) {
+                if (planeOf[point] >= 0 || past[point] >= 0)
+                    continue;
+                past[point] = 0;
+                level[point] = here;
                 next.push_back(point);
             }
         }

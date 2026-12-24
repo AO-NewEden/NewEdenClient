@@ -14,6 +14,8 @@ add_library(neweden-data STATIC
     colour.h
     dds_file.cpp
     dds_file.h
+    fall_lip.cpp
+    fall_lip.h
     fall_sheet.cpp
     fall_sheet.h
     fall_stream.cpp
@@ -53,8 +55,6 @@ add_library(neweden-data STATIC
     playfield_water.h
     png_text.cpp
     png_text.h
-    pool_shores.cpp
-    pool_shores.h
     resource_database.cpp
     resource_database.h
     river_ends.cpp
@@ -87,6 +87,8 @@ add_library(neweden-data STATIC
     toxic_glow.h
     water_bodies.cpp
     water_bodies.h
+    water_mesh.cpp
+    water_mesh.h
     weather.cpp
     weather.h
     working_colour.h

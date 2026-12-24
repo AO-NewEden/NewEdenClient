@@ -6,7 +6,8 @@
 //
 // Each step, RiverWaterFastest finds the fastest wave, RiverWaterPlan sets how long the step can
 // be, RiverWaterSides finds each cell's water at its four sides and its foam, and RiverWaterChange
-// moves the water on. A step that has no time left to run copies the water as it is.
+// moves the water on. A step that has no time left to run copies the water as it is. After the last
+// one, RiverWaterPicture hands the water to the liquids' shader.
 
 namespace neweden {
 
@@ -31,6 +32,8 @@ layout(push_constant, std430) uniform Settings {
 	float foam_from_pressing;
 	float foam_from_steepness;
 	float foam_fades;
+	uvec2 place; // of its first corner in the picture of all rivers
+	uvec2 unused;
 } s;
 
 // A cell's water at its four sides: left, right, down and up.
@@ -267,6 +270,33 @@ Sides across_rows(Sides sides)
 	return sides;
 }
 
+// What a cell beside a held one adds to its speed, and in z that it does.
+vec3 speed_beside(uint beside, float depth)
+{
+	vec4 water = now[beside];
+	if (held[beside] != FREE || water.x < DRY)
+		return vec3(0.0);
+	return vec3(water.yz * (water.x / max(water.x, depth)), 1.0);
+}
+
+// The speed of a held cell's water: what flows in the free cells beside it goes on through it. If
+// it stood still, the water there would have to be dragged off, and its level would drop in a step.
+vec2 held_speed(uint i, uint column, uint row, float depth)
+{
+	if (depth < DRY)
+		return vec2(0.0);
+	vec3 sum = vec3(0.0);
+	if (column > 0u)
+		sum += speed_beside(i - 1u, depth);
+	if (column + 1u < s.columns)
+		sum += speed_beside(i + 1u, depth);
+	if (row > 0u)
+		sum += speed_beside(i - s.columns, depth);
+	if (row + 1u < s.rows)
+		sum += speed_beside(i + s.columns, depth);
+	return sum.z > 0.0 ? sum.xy / sum.z : vec2(0.0);
+}
+
 void main()
 {
 	uint i = gl_GlobalInvocationID.x;
@@ -276,12 +306,13 @@ void main()
 		next[i].xyz = now[i].xyz;
 		return;
 	}
-	if (held[i] != FREE) {
-		next[i] = vec4(max(held[i] - ground[i], 0.0), 0.0, 0.0, 0.0);
-		return;
-	}
 	uint column = i % s.columns;
 	uint row = i / s.columns;
+	if (held[i] != FREE) {
+		float depth = max(held[i] - ground[i], 0.0);
+		next[i] = vec4(depth, held_speed(i, column, row, depth), 0.0);
+		return;
+	}
 	Sides here = sides_of[i];
 	Sides left_sides = across_columns(here);
 	Sides right_sides = left_sides;
@@ -343,6 +374,48 @@ void main()
 	if (fast > s.fastest)
 		speed *= s.fastest / fast;
 	next[i].xyz = vec3(depth, speed);
+}
+)glsl";
+
+// Each corner of the cells, for drawing: the level of the water around it, the speed it runs at
+// across Godot's x and z, and its foam, which is -1 where there is no water near.
+inline constexpr char RiverWaterPicture[] = R"glsl(
+layout(local_size_x = 64) in;
+
+layout(set = 0, binding = 6, rgba32f) uniform writeonly image2D picture;
+
+const float STANDING = 0.01; // metres of water that count
+
+void main()
+{
+	uint i = gl_GlobalInvocationID.x;
+	uint across = s.columns + 1u;
+	if (i >= across * (s.rows + 1u))
+		return;
+	ivec2 corner = ivec2(i % across, i / across);
+	ivec2 texel = ivec2(s.place) + corner;
+	// Of the four cells at it, or else of those as far into the banks as the surface goes.
+	for (int around = 1; around <= 3; around += 2) {
+		vec4 sum = vec4(0.0);
+		float count = 0.0;
+		ivec2 first = max(corner - around, ivec2(0));
+		ivec2 last = min(corner + around, ivec2(s.columns, s.rows)) - 1;
+		for (int row = first.y; row <= last.y; row++) {
+			for (int column = first.x; column <= last.x; column++) {
+				uint cell = index_of(uint(column), uint(row));
+				vec4 water = now[cell];
+				if (water.x < STANDING)
+					continue;
+				sum += vec4(ground[cell] + water.x, water.y, -water.z, water.w);
+				count += 1.0;
+			}
+		}
+		if (count > 0.0) {
+			imageStore(picture, texel, sum / count);
+			return;
+		}
+	}
+	imageStore(picture, texel, vec4(0.0, 0.0, 0.0, -1.0));
 }
 )glsl";
 

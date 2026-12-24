@@ -9,7 +9,6 @@ namespace neweden {
 
 namespace {
 
-constexpr std::uint32_t ExitMarker = 16; // a liquid type: see liquidColour()
 constexpr float Far = 1e30f; // a squared distance from no liquid at all
 
 // The height of a triangle's surface above a place, or its top for a fall that hangs straight down.
@@ -132,7 +131,7 @@ SnowFreeMap findSnowFree(const PlayfieldGround &ground, std::span<const WaterTri
 
     for (const WaterTriangle &triangle : water) {
         const std::uint32_t still = triangle.type & ~1u;
-        if (still == ExitMarker)
+        if (still == StillLiquid::ExitMarker)
             continue;
         // Snow keeps its distance from lava and acid, but lies right up to the other liquids.
         const bool keepsAway = still == StillLiquid::Lava || still == StillLiquid::Toxic;

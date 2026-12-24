@@ -320,6 +320,36 @@ std::array<float, 3> ShallowWater::change(std::uint32_t column, std::uint32_t ro
     return result;
 }
 
+// The speed of a held cell's water: what flows in the free cells beside it goes on through it. If
+// it stood still, the water there would have to be dragged off, and its level would drop in a step.
+std::array<float, 2> ShallowWater::heldSpeed(std::uint32_t column, std::uint32_t row, float depth) const
+{
+    std::array<float, 2> speed{};
+    if (isDry(depth))
+        return speed;
+    int count = 0;
+    const auto add = [&](std::size_t beside) {
+        const Cell &cell = m_cells[beside];
+        if (!std::isnan(m_held[beside]) || isDry(cell.depth))
+            return;
+        const float share = cell.depth / std::max(cell.depth, depth);
+        speed[0] += cell.speed[0] * share;
+        speed[1] += cell.speed[1] * share;
+        ++count;
+    };
+    if (column > 0)
+        add(index(column - 1, row));
+    if (column + 1 < m_columns)
+        add(index(column + 1, row));
+    if (row > 0)
+        add(index(column, row - 1));
+    if (row + 1 < m_rows)
+        add(index(column, row + 1));
+    if (count > 0)
+        speed = {speed[0] / float(count), speed[1] / float(count)};
+    return speed;
+}
+
 void ShallowWater::step(float seconds)
 {
     for (std::uint32_t row = 0; row < m_rows; ++row) {
@@ -331,7 +361,8 @@ void ShallowWater::step(float seconds)
             const std::size_t i = index(column, row);
             Cell &next = m_next[i];
             if (!std::isnan(m_held[i])) {
-                next = {std::max(m_held[i] - m_ground[i], 0.0f), {}, 0};
+                const float depth = std::max(m_held[i] - m_ground[i], 0.0f);
+                next = {depth, heldSpeed(column, row, depth), 0};
                 continue;
             }
             const Cell &now = m_cells[i];

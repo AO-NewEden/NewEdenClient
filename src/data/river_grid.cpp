@@ -305,6 +305,24 @@ std::vector<RiverGrid> findRiverGrids(const RiverNetwork &network,
         grid.ground.resize(count);
         grid.levels.assign(count, None);
         grid.held.assign(count, None);
+        // The body's level between the points of the ground around a place that it has water at. The
+        // nearest point's alone would go down a sloping surface in steps as wide as the ground's cells.
+        const auto levelAt = [&](float x, float z) {
+            const auto column = std::uint32_t(x / step), row = std::uint32_t(z / step);
+            const float east = x / step - float(column), north = z / step - float(row);
+            float sum = 0, shares = 0;
+            for (const auto &[dc, dr, share] : {std::tuple(0u, 0u, (1 - east) * (1 - north)),
+                                                std::tuple(1u, 0u, east * (1 - north)),
+                                                std::tuple(0u, 1u, (1 - east) * north),
+                                                std::tuple(1u, 1u, east * north)}) {
+                const auto found = indexOf.find((row + dr) * ground.gridWidth + column + dc);
+                if (found == indexOf.end())
+                    continue;
+                sum += body.levels[found->second] * share;
+                shares += share;
+            }
+            return sum / shares;
+        };
         // The highest water of the other bodies at a point of the ground; nothing where none is.
         const auto elsewhereAt = [&levelsOf, b](std::uint32_t point) {
             float level = None;
@@ -347,7 +365,7 @@ std::vector<RiverGrid> findRiverGrids(const RiverNetwork &network,
                     }
                     continue;
                 }
-                const float level = body.levels[found->second];
+                const float level = levelAt(x, z);
                 if (kinds[found->second] != Kind::Channel)
                     grid.held[cell] = std::max(level, height);
                 if (level > height)
@@ -372,6 +390,34 @@ ShallowWater startWater(const RiverGrid &grid)
         }
     }
     return water;
+}
+
+void setLevels(RiverGrid &grid, std::span<const ShallowWater::Cell> water)
+{
+    for (std::size_t cell = 0; cell < grid.levels.size() && cell < water.size(); ++cell)
+        grid.levels[cell] = ShallowWater::isDry(water[cell].depth)
+                ? std::numeric_limits<float>::quiet_NaN()
+                : grid.ground[cell] + water[cell].depth;
+}
+
+RiverAtlas placeRivers(std::span<const RiverGrid> grids)
+{
+    constexpr std::uint32_t Widest = 8192; // texels; every graphics card has pictures twice as wide
+    RiverAtlas atlas;
+    std::uint32_t column = 0, row = 0, next = 0; // next is the first row below those placed
+    for (const RiverGrid &grid : grids) {
+        const std::uint32_t width = grid.columns + 2; // its corners, and one that is free
+        if (column > 0 && column + width > Widest) {
+            column = 0;
+            row = next;
+        }
+        atlas.places.push_back({column, row});
+        column += width;
+        next = std::max(next, row + grid.rows + 2);
+        atlas.width = std::max(atlas.width, column);
+        atlas.height = std::max(atlas.height, next);
+    }
+    return atlas;
 }
 
 } // namespace neweden

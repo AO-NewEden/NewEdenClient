@@ -3,13 +3,13 @@
 
 #include "biome.h"
 #include "display_transform_effect.h"
+#include "fall_lip.h"
 #include "fall_water.h"
 #include "fly_camera.h"
 #include "liquid_shape.h"
 #include "liquid_surface.h"
 #include "misplaced.h"
 #include "playfield_terrain.h"
-#include "pool_shores.h"
 #include "resource_database.h"
 #include "river_grid.h"
 #include "river_path.h"
@@ -22,6 +22,7 @@
 #include "texture_cache.h"
 #include "underwater_view.h"
 #include "water_bodies.h"
+#include "water_mesh.h"
 
 #include <godot_cpp/classes/camera3d.hpp>
 #include <godot_cpp/classes/compositor.hpp>
@@ -30,6 +31,9 @@
 #include <godot_cpp/classes/label.hpp>
 #include <godot_cpp/classes/os.hpp>
 #include <godot_cpp/classes/progress_bar.hpp>
+#include <godot_cpp/classes/rd_texture_format.hpp>
+#include <godot_cpp/classes/rd_texture_view.hpp>
+#include <godot_cpp/classes/rendering_device.hpp>
 #include <godot_cpp/classes/rendering_server.hpp>
 #include <godot_cpp/classes/time.hpp>
 #include <godot_cpp/classes/world_environment.hpp>
@@ -38,9 +42,11 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <numeric>
 #include <span>
 #include <string>
 #include <utility>
@@ -71,6 +77,19 @@ std::optional<AuroraKind> auroraKindNamed(const godot::String &name)
             return AuroraKind(i);
     }
     return std::nullopt;
+}
+
+// Whether the river's water stands at the top of a fall, in its middle.
+bool isWetAt(const RiverGrid &grid, const FallGuide &fall)
+{
+    const float along = fall.profile.front()[0];
+    const float across = (fall.widths.front().left + fall.widths.front().right) / 2;
+    const float column = (fall.way[0] * along - fall.way[1] * across - grid.x) / grid.cellSize;
+    const float row = (fall.way[1] * along + fall.way[0] * across - grid.z) / grid.cellSize;
+    if (column < 0 || row < 0 || column >= float(grid.columns) || row >= float(grid.rows))
+        return false;
+    const std::size_t cell = grid.index(std::uint32_t(column), std::uint32_t(row));
+    return grid.levels[cell] > grid.ground[cell]; // not if it's dry, which is no number
 }
 
 } // namespace
@@ -234,7 +253,7 @@ godot::String PlayfieldTest::start()
         } else if (argument == godot::String("--snow=1") || argument == godot::String("--snow=0")) {
             m_whiteChristmas = value == godot::String("1");
         } else if (argument.begins_with("--fall-water=") && value.is_valid_int()
-                   && value.to_int() >= 0 && value.to_int() <= 1 << 22) {
+                   && value.to_int() >= 1 && value.to_int() <= 1 << 22) {
             m_fallWater = std::uint32_t(value.to_int());
         } else if (argument.begins_with("--snowfall=") && value.is_valid_float()) {
             m_sky->setSnowfall(godot::Math::clamp(float(value.to_float()), 0.0f, 1.0f));
@@ -276,6 +295,142 @@ godot::String PlayfieldTest::start()
     return {};
 }
 
+PlayfieldTest::~PlayfieldTest()
+{
+    if (m_riverTexture.is_null())
+        return;
+    const godot::RID picture = m_riverTexture->get_texture_rd_rid();
+    m_riverTexture->set_texture_rd_rid({});
+    godot::RenderingServer::get_singleton()->get_rendering_device()->free_rid(picture);
+}
+
+// Simulates the rivers' water, from the lakes they leave to where they fall.
+bool PlayfieldTest::startRivers(std::span<const WaterBody> bodies,
+                                std::span<const PlacedModel> statics, Rivers &rivers,
+                                std::string &error)
+{
+    // Cells of 1 metre, or as many times that as keeps all of them together to about this many.
+    constexpr std::size_t MostCells = 600'000;
+    constexpr float Coarsest = 4; // metres
+    const RiverNetwork network = findRiverNetwork(bodies, m_ground);
+    const float coarsest = std::min(Coarsest, m_ground.cellSize);
+    std::size_t cells = 0;
+    for (const RiverGrid &grid : findRiverGrids(network, bodies, m_ground, coarsest))
+        cells += grid.ground.size();
+    if (cells == 0)
+        return true;
+    float size = coarsest;
+    while (size / 2 >= 1 && cells * 4 <= MostCells) {
+        size /= 2;
+        cells *= 4;
+    }
+    rivers.grids = findRiverGrids(network, bodies, m_ground, size, statics);
+
+    auto *server = godot::RenderingServer::get_singleton();
+    godot::RenderingDevice *device = server->get_rendering_device();
+    if (!device) {
+        error = "it needs the Forward+ or Mobile renderer";
+        return false;
+    }
+    const RiverAtlas atlas = placeRivers(rivers.grids);
+    godot::Ref<godot::RDTextureFormat> format;
+    format.instantiate();
+    format->set_format(godot::RenderingDevice::DATA_FORMAT_R32G32B32A32_SFLOAT);
+    format->set_width(atlas.width);
+    format->set_height(atlas.height);
+    format->set_usage_bits(godot::RenderingDevice::TEXTURE_USAGE_STORAGE_BIT
+                           | godot::RenderingDevice::TEXTURE_USAGE_SAMPLING_BIT);
+    godot::Ref<godot::RDTextureView> view;
+    view.instantiate();
+    godot::PackedFloat32Array dry;
+    dry.resize(std::int64_t(atlas.width) * atlas.height * 4);
+    dry.fill(-1);
+    godot::TypedArray<godot::PackedByteArray> data;
+    data.push_back(dry.to_byte_array());
+    const godot::RID picture = device->texture_create(format, view, data);
+    if (!picture.is_valid()) {
+        error = "the picture of it can't be made";
+        return false;
+    }
+    m_riverTexture.instantiate();
+    m_riverTexture->set_texture_rd_rid(picture);
+    rivers.picture.texture = m_riverTexture;
+    rivers.picture.cellSize = size;
+
+    std::vector<RiverWater *> waters;
+    for (std::size_t i = 0; i < rivers.grids.size(); ++i) {
+        const RiverGrid &grid = rivers.grids[i];
+        auto *river = memnew(RiverWater);
+        add_child(river);
+        if (!river->load(device, grid, picture, atlas.places[i], error))
+            return false;
+        waters.push_back(river);
+        rivers.picture.places.push_back({grid.x, grid.z, atlas.places[i][0], atlas.places[i][1]});
+    }
+    // Before the first frame that shows them: the rivers have been running all along. The small ones
+    // first, which are soon at rest, so that the largest get the time that's left.
+    constexpr double LongestWait = 5; // seconds, for all of them
+    std::vector<std::size_t> order(waters.size());
+    std::iota(order.begin(), order.end(), std::size_t(0));
+    std::ranges::sort(order, {}, [&](std::size_t i) { return rivers.grids[i].ground.size(); });
+    rivers.water.resize(waters.size());
+    const auto started = std::chrono::steady_clock::now();
+    for (const std::size_t i : order) {
+        const std::chrono::duration<double> waited = std::chrono::steady_clock::now() - started;
+        server->call_on_render_thread(
+                callable_mp(waters[i], &RiverWater::settle).bind(LongestWait - waited.count()));
+        rivers.water[i] = waters[i]->cells();
+        setLevels(rivers.grids[i], rivers.water[i]);
+    }
+    return true;
+}
+
+// Simulates each fall's water, from the edge that a river comes to, if one does.
+bool PlayfieldTest::startFalls(const Rivers &rivers, std::vector<FallFoot> &feet,
+                               std::string &error)
+{
+    // Metres that water runs down as a river, no higher than findRiverNetwork() lets it.
+    constexpr float RunsDown = 3;
+    std::vector<WaterFall> falls = FallWater::findFalls(m_water, m_ground);
+    std::erase_if(falls, [&](WaterFall &fall) {
+        const FallGuide game = fall.guide;
+        const float height = game.profile.front()[1] - game.profile.back()[1];
+        bool isRiver = false;
+        for (std::size_t i = 0; i < rivers.grids.size() && fall.grid < 0 && !isRiver; ++i) {
+            if (height < RunsDown) {
+                isRiver = isWetAt(rivers.grids[i], game);
+            } else if (const auto lip = findFallLip(game, rivers.grids[i], rivers.water[i])) {
+                fall.guide = fallFrom(game, *lip);
+                fall.grid = std::int32_t(i);
+            }
+        }
+        if (fall.guide.poolLevel) {
+            const auto &way = fall.guide.way;
+            const float along = fall.guide.profile.back()[0], level = *fall.guide.poolLevel;
+            const auto at = [&](float across) {
+                return std::array<float, 3>{way[0] * along - way[1] * across, level,
+                                            way[1] * along + way[0] * across};
+            };
+            feet.push_back({at(fall.guide.widths.back().left), at(fall.guide.widths.back().right),
+                            way, height, level});
+        }
+        return isRiver;
+    });
+    if (falls.empty())
+        return true;
+    const std::shared_ptr<const FallKernels> kernels = FallKernels::create(m_ground, error);
+    if (!kernels)
+        return false;
+    for (const WaterFall &fall : falls) {
+        auto *water = memnew(FallWater);
+        add_child(water);
+        if (!water->load(fall, kernels, std::uint32_t(m_playfield), m_fallWater, error))
+            return false;
+        m_shownWaters.push_back(water);
+    }
+    return true;
+}
+
 // Draws the playfield, once its ground textures are ready.
 godot::String PlayfieldTest::finish()
 {
@@ -305,58 +460,49 @@ godot::String PlayfieldTest::finish()
     for (const PlacedObject &object : m_objects.objects)
         statics.push_back({&m_objects.models.at(object.model), placementOf(object)});
     const SeaMap seaMap = isInland(id) ? SeaMap() : findSea(m_ground, m_water, statics);
-    std::ranges::copy(fillPoolShores(m_ground, m_water, seaMap), std::back_inserter(m_water));
+    // Water is a volume, from each body's level down to the ground. The game's planes only tell where
+    // the bodies are, and how high they stand.
+    const std::vector<WaterBody> bodies = findWaterBodies(markSteepWater(m_water), m_ground);
     markObjectsAtWater(m_objects.objects, m_objects.models, m_water, biome, seaMap);
-    const SnowFreeMap snow = hasSnow(id) ? findSnowFree(m_ground, m_water, seaMap)
-                                         : SnowFreeMap();
-    // Water is a volume, from each body's level down to the ground: seen from inside it, all is
-    // water.
+    // Seen from inside a body of water, all is water.
     auto *underwater = memnew(UnderwaterView);
     add_child(underwater);
-    const std::vector<WaterBody> bodies = findWaterBodies(markSteepWater(m_water), m_ground);
     if (!underwater->load(bodies, m_ground, id, error))
         return godot::vformat("Can't draw playfield %d: %s", m_playfield, text(error));
-    // The rivers' water, simulated from the lakes they leave to where they fall. Not drawn yet.
-    if (m_fallWater > 0) {
-        const RiverNetwork network = findRiverNetwork(bodies, m_ground);
-        for (const RiverGrid &grid : findRiverGrids(network, bodies, m_ground, 1, statics)) {
-            auto *river = memnew(RiverWater);
-            add_child(river);
-            if (!river->load(godot::RenderingServer::get_singleton()->get_rendering_device(), grid,
-                             error))
-                return godot::vformat("Can't simulate the rivers' water: %s", text(error));
-            // Before the first frame that shows it: the river has been running all along.
-            godot::RenderingServer::get_singleton()->call_on_render_thread(
-                    callable_mp(river, &RiverWater::settle));
-        }
-    }
-    // Each fall's water, simulated and drawn into the lit scene, before the display transform.
+    Rivers rivers;
+    if (!startRivers(bodies, statics, rivers, error))
+        return godot::vformat("Can't simulate the rivers' water: %s", text(error));
+    std::vector<FallFoot> feet;
+    if (!startFalls(rivers, feet, error))
+        return godot::vformat("Can't simulate the falls' water: %s", text(error));
+    // Each fall's water is drawn into the lit scene, before the display transform.
     godot::TypedArray<godot::CompositorEffect> withWater;
-    const std::size_t falls = m_fallWater > 0 ? FallWater::fallCount(m_water, m_ground) : 0;
-    for (std::size_t which = 0; which < falls; ++which) {
-        auto *fallWater = memnew(FallWater);
-        add_child(fallWater);
-        if (!fallWater->load(m_water, m_ground, id, which, m_fallWater, error))
-            return godot::vformat("Can't simulate the falls' water: %s", text(error));
-        m_shownWaters.push_back(fallWater);
-        if (fallWater->surface().is_valid())
-            withWater.push_back(fallWater->surface());
+    std::vector<WaterCut> cuts;
+    for (const FallWater *water : m_shownWaters) {
+        withWater.push_back(water->surface());
+        cuts.push_back(water->cut());
     }
     if (!withWater.is_empty()) {
         withWater.push_back(effects[0]);
         compositor->set_compositor_effects(withWater);
     }
-    std::vector<FallSheetFrame> sheets;
-    for (const FallWater *water : m_shownWaters)
-        sheets.push_back(water->sheetFrame());
+    // The lakes and rivers are one surface, which ends where the falls' own begin.
+    const WaterMesh mesh = buildWaterMesh(bodies, m_ground, rivers.grids, seaMap, cuts);
+    SnowFreeMap snow;
+    if (hasSnow(id)) {
+        std::vector<WaterTriangle> shown = trianglesOf(mesh);
+        std::ranges::copy_if(m_water, std::back_inserter(shown), [](const WaterTriangle &one) {
+            return (one.type & 1u) || one.type == StillLiquid::Lava;
+        });
+        snow = findSnowFree(m_ground, shown, seaMap);
+    }
     if (!textures || !sea->load(seaMap, cellSize, error)
-        || !liquids->load(m_water, m_ground, id, seaMap, sea->map(), hasSnow(id),
-                           m_fallWater > 0, sheets, error)
+        || !liquids->load(mesh, rivers.picture, feet, m_water, m_ground, id, seaMap, sea->map(),
+                          hasSnow(id), error)
         || !terrain->load(std::move(m_ground), *textures, error))
         return godot::vformat("Can't draw playfield %d: %s", m_playfield, text(error));
-    // Each fall's sheet, cut into the planes above, is drawn as they are.
-    for (FallWater *water : m_shownWaters)
-        water->drawAsSheet(liquids->waterMaterial());
+    for (std::size_t i = 0; i < m_shownWaters.size(); ++i)
+        m_shownWaters[i]->drawAsSheet(cuts[i], mesh, rivers.picture, liquids->waterMaterial());
     const godot::Ref<godot::Texture2D> snowCover = createSnowTexture(snow);
     terrain->showSnow(snowCover);
     objects->load(m_objects, m_objectTextures->textures(), snowCover);

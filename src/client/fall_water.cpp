@@ -2,7 +2,6 @@
 #include "fall_water.h"
 
 #include "fall_water_kernels.h"
-#include "liquid_shape.h"
 
 #include <godot_cpp/classes/light3d.hpp>
 #include <godot_cpp/classes/rd_shader_source.hpp>
@@ -18,11 +17,9 @@
 #include <godot_cpp/classes/texture2d.hpp>
 #include <godot_cpp/variant/callable_method_pointer.hpp>
 #include <godot_cpp/variant/typed_array.hpp>
-#include <godot_cpp/variant/utility_functions.hpp>
 
 #include <algorithm>
 #include <bit>
-#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -44,7 +41,7 @@ constexpr std::uint32_t Iterations = 5;
 constexpr float Relaxation = 1.0f;
 constexpr float Viscosity = 0.01f;
 constexpr float PerCell = 8; // particles in a cell of water at rest, as the kernels' PER_CELL
-constexpr float FallSpeed = 6.5f; // metres a second its ripples run down at, as liquid.gdshader's
+constexpr float FallSpeed = 6.5f; // metres a second its ripples run down at
 constexpr float LipSpeed = 2; // metres a second the lake's water comes in at
 
 // The water's volume: from Lake metres of the lake above the lip to as far into the river below
@@ -70,6 +67,7 @@ constexpr float FilmOnRock = 0.15f; // metres out from the rock that the sheet l
 constexpr std::size_t BrinkRows = 6; // rows past the lip that the sheet's bend over it reaches
 constexpr int BrinkPasses = 8; // times the rows around the lip are evened out
 constexpr int FrontPasses = 6; // times the sheet's distance from the cliff is evened out
+constexpr float RiverEnds = 1.5f; // metres fallen, over which the river's own heights stop counting
 
 // A half float's value.
 float halfToFloat(std::uint16_t half)
@@ -130,64 +128,7 @@ std::array<float, 2> lipOf(const FallGuide &guide)
             guide.way[1] * along + guide.way[0] * across};
 }
 
-// A fall, and the still type of the water it runs into or out of.
-struct WaterFall
-{
-    std::uint32_t still;
-    FallGuide guide;
-};
-
-std::vector<WaterFall> waterFalls(std::span<const WaterTriangle> water,
-                                  const PlayfieldGround &ground)
-{
-    const std::vector<WaterTriangle> marked = markSteepWater(water);
-    std::set<std::uint32_t> kinds;
-    for (const WaterTriangle &triangle : marked) {
-        if ((triangle.type & ~1u) != StillLiquid::Lava)
-            kinds.insert(triangle.type & ~1u);
-    }
-    std::vector<WaterFall> falls;
-    for (const std::uint32_t kind : kinds) {
-        for (FallGuide &guide : findFallGuides(marked, kind, &ground)) {
-            if (guide.profile.size() < 2 || guide.widths.empty())
-                continue;
-            // The same fall can be found among more than one kind of water: it's simulated once.
-            const std::array<float, 2> lip = lipOf(guide);
-            const bool known = std::ranges::any_of(falls, [&lip](const WaterFall &one) {
-                const std::array<float, 2> other = lipOf(one.guide);
-                return std::hypot(other[0] - lip[0], other[1] - lip[1]) < SameLip;
-            });
-            if (!known)
-                falls.push_back({kind, std::move(guide)});
-        }
-    }
-    return falls;
-}
-
-// As the kernels' ground_at(), height_at() and width_at(), for measuring the volume.
-float groundAt(const PlayfieldGround &ground, float x, float z)
-{
-    const auto point = [&ground](int column, int row) {
-        column = std::clamp(column, 0, int(ground.gridWidth) - 1);
-        row = std::clamp(row, 0, int(ground.gridHeight) - 1);
-        return ground.heights[std::size_t(row) * ground.gridWidth + std::size_t(column)];
-    };
-    const float cx = x / ground.cellSize;
-    const float cz = z / ground.cellSize;
-    const int column = int(std::floor(cx));
-    const int row = int(std::floor(cz));
-    const float px = cx - float(column);
-    const float pz = cz - float(row);
-    const float east = point(column + 1, row);
-    const float north = point(column, row + 1);
-    if (px + pz < 1) {
-        const float near = point(column, row);
-        return near + (east - near) * px + (north - near) * pz;
-    }
-    const float far = point(column + 1, row + 1);
-    return far + (north - far) * (1 - px) + (east - far) * (1 - pz);
-}
-
+// As the kernels' height_at() and width_at(), for measuring the volume.
 float heightAt(const FallGuide &fall, float along)
 {
     const auto &profile = fall.profile;
@@ -267,39 +208,110 @@ void FallWater::freeAll()
     }
     if (!m_device)
         return;
-    // Pipelines and uniform sets go with what they were made from.
-    for (const godot::RID &shader : m_shaders)
-        m_device->free_rid(shader);
+    // The uniform sets go with what they were made from.
     for (const godot::RID &buffer : m_buffers)
         m_device->free_rid(buffer);
     if (m_map.is_valid())
         m_device->free_rid(m_map);
     m_map = {};
-    m_shaders.clear();
-    m_pipelines.clear();
     m_sets.clear();
     m_buffers.clear();
 }
 
-std::size_t FallWater::fallCount(std::span<const WaterTriangle> water,
-                                 const PlayfieldGround &ground)
+std::vector<WaterFall> FallWater::findFalls(std::span<const WaterTriangle> water,
+                                            const PlayfieldGround &ground)
 {
-    return waterFalls(water, ground).size();
+    const std::vector<WaterTriangle> marked = markSteepWater(water);
+    std::set<std::uint32_t> kinds;
+    for (const WaterTriangle &triangle : marked) {
+        const std::uint32_t still = triangle.type & ~1u;
+        if (still != StillLiquid::Lava && still != StillLiquid::ExitMarker)
+            kinds.insert(still);
+    }
+    std::vector<WaterFall> falls;
+    for (const std::uint32_t kind : kinds) {
+        for (FallGuide &guide : findFallGuides(marked, kind, &ground)) {
+            if (guide.profile.size() < 2 || guide.widths.empty())
+                continue;
+            // The same fall can be found among more than one kind of water: it's simulated once.
+            const std::array<float, 2> lip = lipOf(guide);
+            const bool known = std::ranges::any_of(falls, [&lip](const WaterFall &one) {
+                const std::array<float, 2> other = lipOf(one.guide);
+                return std::hypot(other[0] - lip[0], other[1] - lip[1]) < SameLip;
+            });
+            if (!known)
+                falls.push_back({kind, std::move(guide)});
+        }
+    }
+    return falls;
 }
 
-bool FallWater::load(std::span<const WaterTriangle> water, const PlayfieldGround &ground,
-                     std::uint32_t playfield, std::size_t which, std::uint32_t count,
-                     std::string &error)
+std::shared_ptr<const FallKernels> FallKernels::create(const PlayfieldGround &ground,
+                                                       std::string &error)
 {
-    if (count == 0)
-        return true;
-    const std::vector<WaterFall> falls = waterFalls(water, ground);
-    if (which >= falls.size())
-        return true;
-    FallGuide fall = falls[which].guide;
+    std::shared_ptr<FallKernels> kernels(new FallKernels);
+    kernels->device = godot::RenderingServer::get_singleton()->get_rendering_device();
+    if (!kernels->device) {
+        error = "simulated water needs the Forward+ or Mobile renderer";
+        return nullptr;
+    }
+    kernels->ground.cellsAcross = ground.cellsAcross;
+    kernels->ground.cellsDown = ground.cellsDown;
+    kernels->ground.cellSize = ground.cellSize;
+    kernels->ground.gridWidth = ground.gridWidth;
+    kernels->ground.gridHeight = ground.gridHeight;
+    kernels->ground.heights = ground.heights;
+    const godot::PackedByteArray heights = bytesOf(std::span<const float>(ground.heights));
+    kernels->heights =
+            kernels->device->storage_buffer_create(std::uint32_t(heights.size()), heights);
+    for (int kernel = 0; kernel < Kernels; ++kernel) {
+        godot::Ref<godot::RDShaderSource> source;
+        source.instantiate();
+        source->set_language(RD::SHADER_LANGUAGE_GLSL);
+        source->set_stage_source(RD::SHADER_STAGE_COMPUTE,
+                                 godot::String(FallWaterCommon) + kernelSource(Kernel(kernel)));
+        const godot::Ref<godot::RDShaderSPIRV> code =
+                kernels->device->shader_compile_spirv_from_source(source);
+        const godot::String problem = code.is_valid()
+                ? code->get_stage_compile_error(RD::SHADER_STAGE_COMPUTE)
+                : godot::String("no result");
+        if (!problem.is_empty()) {
+            error = "a simulated water kernel doesn't compile: " + std::string(problem.utf8().get_data());
+            return nullptr;
+        }
+        kernels->shaders.push_back(kernels->device->shader_create_from_spirv(code));
+        kernels->pipelines.push_back(
+                kernels->device->compute_pipeline_create(kernels->shaders.back()));
+        if (!kernels->pipelines.back().is_valid()) {
+            error = "a simulated water kernel can't be set up";
+            return nullptr;
+        }
+    }
+    return kernels;
+}
+
+FallKernels::~FallKernels()
+{
+    if (!device)
+        return;
+    for (const godot::RID &shader : shaders)
+        device->free_rid(shader);
+    if (heights.is_valid())
+        device->free_rid(heights);
+}
+
+bool FallWater::load(const WaterFall &falling, const std::shared_ptr<const FallKernels> &kernels,
+                     std::uint32_t playfield, std::uint32_t count, std::string &error)
+{
+    freeAll();
+    m_kernels = kernels;
+    m_device = kernels->device;
+    const PlayfieldGround &ground = kernels->ground;
+    FallGuide fall = falling.guide;
     // At the lip the water is as wide as the ground lets it: out to where the ground rises above
-    // the river's level on either side, whatever width the game's fall was drawn with.
-    {
+    // the river's level on either side, whatever width the game's fall was drawn with. Simulated
+    // water already has its own width there.
+    if (falling.grid < 0) {
         const float lip = fall.profile.front()[0];
         const float level = fall.profile.front()[1];
         const auto wetTo = [&](float from, float direction) {
@@ -308,7 +320,7 @@ bool FallWater::load(std::span<const WaterTriangle> water, const PlayfieldGround
                 const float next = across + direction * LipStep;
                 const float x = fall.way[0] * lip - fall.way[1] * next;
                 const float z = fall.way[1] * lip + fall.way[0] * next;
-                if (groundAt(ground, x, z) >= level)
+                if (groundHeightAt(ground, x, z) >= level)
                     break;
                 across = next;
             }
@@ -317,27 +329,13 @@ bool FallWater::load(std::span<const WaterTriangle> water, const PlayfieldGround
         fall.widths.front().left = wetTo(fall.widths.front().left, -1);
         fall.widths.front().right = wetTo(fall.widths.front().right, 1);
     }
-    m_look = waterLookOf(falls[which].still, playfield);
-    m_vertexLook = waterVertexLookOf(falls[which].still, playfield);
-
-    m_device = godot::RenderingServer::get_singleton()->get_rendering_device();
-    if (!m_device) {
-        error = "simulated water needs the Forward+ or Mobile renderer";
-        return false;
-    }
+    m_look = waterLookOf(falling.still, playfield);
+    m_vertexLook = waterVertexLookOf(falling.still, playfield);
     m_way = fall.way;
     m_profileCount = std::uint32_t(fall.profile.size());
     m_widthCount = std::uint32_t(fall.widths.size());
     m_drainLevel = fall.poolLevel ? *fall.poolLevel - 0.3f : fall.profile.back()[1] - 2;
     m_beyond = fall.profile.back()[0] + Lake;
-    m_cellSize = ground.cellSize;
-    m_gridWidth = ground.gridWidth;
-    m_gridHeight = ground.gridHeight;
-    m_sheetGround = {};
-    m_sheetGround.cellSize = ground.cellSize;
-    m_sheetGround.gridWidth = ground.gridWidth;
-    m_sheetGround.gridHeight = ground.gridHeight;
-    m_sheetGround.heights = ground.heights;
 
     // The volume, measured along the fall's way, across it and up: as many particles as fill it
     // at the rest density, and no more than count.
@@ -357,7 +355,7 @@ bool FallWater::load(std::span<const WaterTriangle> water, const PlayfieldGround
         for (float across = sides[0]; across <= sides[1]; across += Probe) {
             const float x = fall.way[0] * along - fall.way[1] * across;
             const float z = fall.way[1] * along + fall.way[0] * across;
-            const float bed = std::max(groundAt(ground, x, z), m_drainLevel);
+            const float bed = std::max(groundHeightAt(ground, x, z), m_drainLevel);
             if (height > bed) {
                 inside += std::uint64_t((height - bed) / Probe);
                 if (along > fall.profile.front()[0])
@@ -400,11 +398,16 @@ bool FallWater::load(std::span<const WaterTriangle> water, const PlayfieldGround
     }
     m_mapCell = m_cell / MapPerCell;
 
-    // Its sheet: columns across the lip a map point apart, and rows on the river's plane from
-    // Lake before the lip to it, at the plane's own heights there.
-    m_sheet = {};
-    m_sheet.way = fall.way;
-    m_sheet.level = fall.profile.front()[1];
+    // Its sheet: columns across the lip a map point apart, and rows on the river's surface from
+    // Lake before the lip to it.
+    m_level = fall.profile.front()[1];
+    m_grid = falling.grid;
+    m_edge.clear();
+    m_cut = {};
+    m_cut.way = fall.way;
+    m_cut.along = fall.profile.front()[0] - Lake;
+    m_cut.end = fall.profile.back()[0];
+    m_cut.above = (m_level + m_pool) / 2;
     const auto spaced = [this](float from, float to) {
         std::vector<float> places;
         const int steps = std::max(1, int(std::ceil((to - from) / m_mapCell)));
@@ -413,17 +416,9 @@ bool FallWater::load(std::span<const WaterTriangle> water, const PlayfieldGround
         return places;
     };
     // Its outer columns lie in the rock beside the water, so that no edge of it stands in the open.
-    m_sheet.columns = spaced(fall.widths.front().left - IntoRock,
-                             fall.widths.front().right + IntoRock);
-    m_sheet.rows = spaced(fall.profile.front()[0] - Lake, fall.profile.front()[0]);
-    m_sheetHeights.clear();
-    for (const float along : m_sheet.rows) {
-        for (const float side : m_sheet.columns) {
-            const float x = fall.way[0] * along - fall.way[1] * side;
-            const float z = fall.way[1] * along + fall.way[0] * side;
-            m_sheetHeights.push_back(stillLevelAt(water, x, z).value_or(m_sheet.level));
-        }
-    }
+    m_cut.columns = spaced(fall.widths.front().left - IntoRock,
+                           fall.widths.front().right + IntoRock);
+    m_flatRows = spaced(m_cut.along, fall.profile.front()[0]);
     const std::size_t nodes = std::size_t(m_gridSize[0]) * m_gridSize[1] * m_gridSize[2];
 
     std::vector<std::array<float, 2>> profile = fall.profile;
@@ -449,7 +444,6 @@ bool FallWater::load(std::span<const WaterTriangle> water, const PlayfieldGround
             std::vector<std::array<float, 4>>(nodes))));
     const godot::RID profileBuffer = buffer(bytesOf(std::span<const std::array<float, 2>>(profile)));
     const godot::RID widthBuffer = buffer(bytesOf(std::span<const std::array<float, 4>>(widths)));
-    const godot::RID heightBuffer = buffer(bytesOf(std::span<const float>(ground.heights)));
     const godot::RID drawnBuffer = buffer(bytesOf(std::span<const float>(std::vector<float>(nodes))));
     const godot::RID enteredBuffer = buffer(bytesOf(std::span<const std::uint32_t>(
             std::vector<std::uint32_t>(4))));
@@ -479,26 +473,8 @@ bool FallWater::load(std::span<const WaterTriangle> water, const PlayfieldGround
 
     const std::array<godot::RID, 9> storage{positionBuffer, motionBuffer,  deformationBuffer,
                                             gridA,          gridB,         nodeBuffer,
-                                            profileBuffer,  widthBuffer,   heightBuffer};
-    for (int kernel = 0; kernel < Kernels; ++kernel) {
-        godot::Ref<godot::RDShaderSource> source;
-        source.instantiate();
-        source->set_language(RD::SHADER_LANGUAGE_GLSL);
-        source->set_stage_source(RD::SHADER_STAGE_COMPUTE,
-                                 godot::String(FallWaterCommon) + kernelSource(Kernel(kernel)));
-        const godot::Ref<godot::RDShaderSPIRV> code = m_device->shader_compile_spirv_from_source(source);
-        const godot::String problem = code.is_valid()
-                ? code->get_stage_compile_error(RD::SHADER_STAGE_COMPUTE)
-                : godot::String("no result");
-        if (!problem.is_empty()) {
-            error = "a simulated water kernel doesn't compile: " + std::string(problem.utf8().get_data());
-            freeAll();
-            return false;
-        }
-        const godot::RID shader = m_device->shader_create_from_spirv(code);
-        m_shaders.push_back(shader);
-        m_pipelines.push_back(m_device->compute_pipeline_create(shader));
-
+                                            profileBuffer,  widthBuffer,   kernels->heights};
+    for (const godot::RID &shader : kernels->shaders) {
         godot::TypedArray<godot::Ref<godot::RDUniform>> uniforms;
         for (std::size_t binding = 0; binding < storage.size(); ++binding) {
             godot::Ref<godot::RDUniform> uniform;
@@ -527,7 +503,7 @@ bool FallWater::load(std::span<const WaterTriangle> water, const PlayfieldGround
         entered->add_id(enteredBuffer);
         uniforms.push_back(entered);
         m_sets.push_back(m_device->uniform_set_create(uniforms, shader, 0));
-        if (!m_pipelines.back().is_valid() || !m_sets.back().is_valid()) {
+        if (!m_sets.back().is_valid()) {
             error = "a simulated water kernel can't be set up";
             freeAll();
             return false;
@@ -538,7 +514,7 @@ bool FallWater::load(std::span<const WaterTriangle> water, const PlayfieldGround
     // from where the particles are.
     m_surface.instantiate();
     m_surface->showParticles(positionBuffer, m_count);
-    // With the rivers' own ripples and noise, running down at liquid.gdshader's fall_speed.
+    // With the rivers' own ripples and noise.
     auto *loader = godot::ResourceLoader::get_singleton();
     const godot::Ref<godot::Texture2D> ripples = loader->load("res://ripples.tres");
     const godot::Ref<godot::Texture2D> noise = loader->load("res://wave_noise.tres");
@@ -552,30 +528,12 @@ bool FallWater::load(std::span<const WaterTriangle> water, const PlayfieldGround
                          {float(m_mapSize[0]) * m_mapCell, float(m_mapSize[1]) * m_mapCell,
                           float(m_mapSize[2]) * m_mapCell},
                          m_pool);
-
-    const std::array<float, 2> lipMiddle = lipOf(fall);
-    godot::UtilityFunctions::print(godot::vformat(
-            "Fall water: the fall at %.0f, %.0f, %.0f m high; %.1f cubic metres of water, %d "
-            "particles; grid %d x %d x %d of %.2f m cells; density map %d x %d x %d",
-            lipMiddle[0], lipMiddle[1], fall.profile.front()[1] - fall.profile.back()[1], volume,
-            std::int64_t(m_count), std::int64_t(m_gridSize[0]), std::int64_t(m_gridSize[1]),
-            std::int64_t(m_gridSize[2]), m_cell, std::int64_t(m_mapSize[0]),
-            std::int64_t(m_mapSize[1]), std::int64_t(m_mapSize[2])));
-    godot::String shape = "Fall water: along, height, ground below:";
-    for (const std::array<float, 2> &point : fall.profile) {
-        const float x = fall.way[0] * point[0] - fall.way[1] * (left + right) / 2;
-        const float z = fall.way[1] * point[0] + fall.way[0] * (left + right) / 2;
-        shape += godot::vformat(" (%.1f %.1f %.1f)", point[0], point[1], groundAt(ground, x, z));
-    }
-    shape += godot::vformat("; drain level %.1f; %.2f of the particles falling at the start",
-                            m_drainLevel, m_fallingShare);
-    godot::UtilityFunctions::print(shape);
     return true;
 }
 
 void FallWater::_process(double seconds)
 {
-    if (m_pipelines.empty())
+    if (m_sets.empty())
         return;
     godot::RenderingServer::get_singleton()->call_on_render_thread(
             callable_mp(this, &FallWater::step).bind(seconds));
@@ -607,9 +565,9 @@ void FallWater::step(double seconds)
     settings.iterations = Iterations;
     settings.profileCount = m_profileCount;
     settings.widthCount = m_widthCount;
-    settings.groundCell = m_cellSize;
-    settings.groundWidth = m_gridWidth;
-    settings.groundHeight = m_gridHeight;
+    settings.groundCell = m_kernels->ground.cellSize;
+    settings.groundWidth = m_kernels->ground.gridWidth;
+    settings.groundHeight = m_kernels->ground.gridHeight;
     settings.way[0] = m_way[0];
     settings.way[1] = m_way[1];
     settings.drainLevel = m_drainLevel;
@@ -640,7 +598,7 @@ void FallWater::step(double seconds)
         settings.frame = m_frame;
         settings.flip = m_flip;
         std::memcpy(constants.ptrw(), &settings, sizeof(Settings));
-        m_device->compute_list_bind_compute_pipeline(list, m_pipelines[kernel]);
+        m_device->compute_list_bind_compute_pipeline(list, m_kernels->pipelines[kernel]);
         m_device->compute_list_bind_uniform_set(list, m_sets[kernel], 0);
         m_device->compute_list_set_push_constant(list, constants, sizeof(Settings));
         m_device->compute_list_dispatch(list, groupCount, 1, 1);
@@ -716,10 +674,27 @@ float FallWater::volumeAt(float x, float y, float z) const
     return sum;
 }
 
-void FallWater::drawAsSheet(const godot::Ref<godot::ShaderMaterial> &material)
+void FallWater::drawAsSheet(const WaterCut &cut, const WaterMesh &mesh, const RiverPicture &rivers,
+                            const godot::Ref<godot::ShaderMaterial> &material)
 {
-    if (m_surface.is_null() || material.is_null() || m_sheet.columns.size() < 2)
+    if (m_surface.is_null() || material.is_null() || cut.columns.size() < 2)
         return;
+    m_cut = cut;
+    m_rivers = rivers;
+    // The mesh's vertices along the cut, each the sheet's own in its column.
+    constexpr float Same = 0.005f; // metres
+    m_edge.assign(m_cut.columns.size(), std::nullopt);
+    for (const WaterMesh::Vertex &vertex : mesh.vertices) {
+        const float along = m_way[0] * vertex.x + m_way[1] * vertex.z;
+        const float across = m_way[0] * vertex.z - m_way[1] * vertex.x;
+        if (std::abs(along - m_cut.along) > Same || vertex.level < m_cut.above)
+            continue;
+        const auto column = std::ranges::lower_bound(m_cut.columns, across - Same);
+        if (column == m_cut.columns.end() || *column > across + Same)
+            continue;
+        m_edge[std::size_t(column - m_cut.columns.begin())] =
+                EdgeVertex{{vertex.x, vertex.level, -vertex.z}, m_rivers.cornerOf(vertex)};
+    }
     if (!m_sheetNode) {
         m_sheetNode = memnew(godot::MeshInstance3D);
         m_sheetNode->set_layer_mask(LiquidLayer);
@@ -749,23 +724,27 @@ void FallWater::drawAsSheet(const godot::Ref<godot::ShaderMaterial> &material)
 
 void FallWater::buildSheet(const godot::PackedByteArray &bytes)
 {
-    const auto started = std::chrono::steady_clock::now(); // TEMPORARY
     const std::size_t points = std::size_t(m_mapSize[0]) * m_mapSize[1] * m_mapSize[2];
     if (!m_sheetNode || std::size_t(bytes.size()) < points * 4)
         return;
     // Kept as it came: volumeAt() reads only the points it's asked for.
     m_volumeBytes = bytes;
 
-    // Rows on the river's plane, at its own heights, then down the fall to the pool, each where
-    // the water's front lies at that height: found from beyond the fall back towards the lip.
-    const std::vector<float> &columns = m_sheet.columns;
+    // Rows on the river's surface, whose own heights liquid.gdshader adds, then down the fall to
+    // the pool, each where the water's front lies at that height: found from beyond the fall back
+    // towards the lip.
+    const std::vector<float> &columns = m_cut.columns;
     const std::size_t across = columns.size();
     std::vector<std::array<float, 3>> grid; // along, height, across
-    for (std::size_t r = 0; r < m_sheet.rows.size(); ++r) {
-        for (std::size_t c = 0; c < across; ++c)
-            grid.push_back({m_sheet.rows[r], m_sheetHeights[r * across + c], columns[c]});
+    for (std::size_t r = 0; r < m_flatRows.size(); ++r) {
+        const float part = float(r) / float(m_flatRows.size() - 1);
+        for (std::size_t c = 0; c < across; ++c) {
+            // Out of a lake, from its level to the lip's.
+            const float from = m_grid < 0 && m_edge[c] ? m_edge[c]->place.y : m_level;
+            grid.push_back({m_flatRows[r], std::lerp(from, m_level, part), columns[c]});
+        }
     }
-    const float lip = m_sheet.rows.back();
+    const float lip = m_flatRows.back();
     const float far = m_beyond + Margin * m_cell;
     // Each search starts where the row above ended: the rock's surface only moves out going down,
     // and the water's front only a little from one row to the next.
@@ -775,7 +754,7 @@ void FallWater::buildSheet(const godot::PackedByteArray &bytes)
     const float step = m_mapCell * 0.5f;
     // Down into the pool: the falling water plunges under its surface, so the sheet has no edge
     // above it.
-    for (float height = m_sheet.level - m_mapCell; height > m_pool - Plunge; height -= m_mapCell) {
+    for (float height = m_level - m_mapCell; height > m_pool - Plunge; height -= m_mapCell) {
         for (std::size_t c = 0; c < across; ++c) {
             const auto placeAt = [&](float along) {
                 return std::array<float, 2>{m_way[0] * along - m_way[1] * columns[c],
@@ -785,7 +764,7 @@ void FallWater::buildSheet(const godot::PackedByteArray &bytes)
             // height, as the film of water that runs over it where the fall is thin.
             while (rock[c] < far) {
                 const auto [x, z] = placeAt(rock[c]);
-                if (groundAt(m_sheetGround, x, z) <= height)
+                if (groundHeightAt(m_kernels->ground, x, z) <= height)
                     break;
                 rock[c] += step;
             }
@@ -809,22 +788,17 @@ void FallWater::buildSheet(const godot::PackedByteArray &bytes)
                 rockRight.push_back(rock[c]);
         }
     }
-    const auto searched = std::chrono::steady_clock::now(); // TEMPORARY
     const std::size_t rows = grid.size() / across;
     if (rows < 2)
         return;
     // Over the lip the water bends down in a curve, already dropping before it, not at a crease:
-    // the rows around it are evened out down the sheet. The first row stays where it is, fused
-    // with the river's plane.
-    const std::size_t bend = std::min(rows - 1, m_sheet.rows.size() + BrinkRows);
+    // the rows around it are evened out down the sheet. The first row stays where it is: it's the
+    // edge of the river's surface.
+    const std::size_t bend = std::min(rows - 1, m_flatRows.size() + BrinkRows);
     for (int pass = 0; pass < BrinkPasses; ++pass) {
         const std::vector<std::array<float, 3>> before = grid;
         for (std::size_t r = 1; r < bend; ++r) {
             for (std::size_t c = 0; c < across; ++c) {
-                // On the river's plane its outer columns stay too: they are the plane's own
-                // corners along the sheet's sides.
-                if (r < m_sheet.rows.size() && (c == 0 || c + 1 == across))
-                    continue;
                 for (std::size_t k = 0; k < 2; ++k) {
                     grid[r * across + c][k] = 0.5f * before[r * across + c][k]
                             + 0.25f * (before[(r - 1) * across + c][k] + before[(r + 1) * across + c][k]);
@@ -837,7 +811,7 @@ void FallWater::buildSheet(const godot::PackedByteArray &bytes)
     // leaves the rock for the falling water's front there is no step. Its first rows stay.
     for (int pass = 0; pass < FrontPasses; ++pass) {
         const std::vector<std::array<float, 3>> before = grid;
-        for (std::size_t r = m_sheet.rows.size(); r + 1 < rows; ++r) {
+        for (std::size_t r = m_flatRows.size(); r + 1 < rows; ++r) {
             for (std::size_t c = 0; c < across; ++c) {
                 const std::size_t left = c > 0 ? c - 1 : c;
                 const std::size_t right = c + 1 < across ? c + 1 : c;
@@ -848,7 +822,6 @@ void FallWater::buildSheet(const godot::PackedByteArray &bytes)
         }
     }
 
-    const auto smoothed = std::chrono::steady_clock::now(); // TEMPORARY
     // In Godot's world; each corner's normal from its neighbours, facing up and out.
     const auto place = [this](const std::array<float, 3> &point) {
         const auto &[along, height, side] = point;
@@ -865,7 +838,7 @@ void FallWater::buildSheet(const godot::PackedByteArray &bytes)
     godot::PackedVector3Array positions, normals;
     godot::PackedColorArray colours;
     godot::PackedVector2Array uvs, kinds;
-    godot::PackedFloat32Array custom;
+    godot::PackedFloat32Array custom, rivers;
     godot::PackedInt32Array indices;
     positions.resize(count);
     normals.resize(count);
@@ -873,12 +846,23 @@ void FallWater::buildSheet(const godot::PackedByteArray &bytes)
     uvs.resize(count);
     kinds.resize(count);
     custom.resize(count * 4);
+    rivers.resize(count * 4);
     godot::Vector3 *position = positions.ptrw();
     godot::Vector3 *normal = normals.ptrw();
     godot::Color *colour = colours.ptrw();
     godot::Vector2 *uv = uvs.ptrw();
     godot::Vector2 *kind = kinds.ptrw();
     float *flow = custom.ptrw();
+    float *river = rivers.ptrw();
+    // As high as the river's water stands there, up to the lip; that ends where it has fallen.
+    const auto onRiver = [this](const std::array<float, 3> &point) {
+        const auto &[along, height, side] = point;
+        std::array<float, 4> corner = m_rivers.cornerOf(
+                {m_way[0] * along - m_way[1] * side, m_way[1] * along + m_way[0] * side, m_level, 0,
+                 m_grid});
+        corner[2] *= std::clamp(1 - (m_level - height) / RiverEnds, 0.0f, 1.0f);
+        return corner;
+    };
     for (std::size_t i = 0; i < grid.size(); ++i)
         position[i] = place(grid[i]);
     for (std::size_t r = 0; r < rows; ++r) {
@@ -895,13 +879,23 @@ void FallWater::buildSheet(const godot::PackedByteArray &bytes)
             colour[i] = m_vertexLook.colour;
             // How far it has fallen below the river's level, for liquid.gdshader to lay its
             // pattern down the face as it does along the river.
-            uv[i] = {0, std::max(m_sheet.level - grid[i][1], 0.0f)};
+            uv[i] = {0, std::max(m_level - grid[i][1], 0.0f)};
             kind[i] = m_vertexLook.kind;
             flow[i * 4] = m_way[0];
             flow[i * 4 + 1] = -m_way[1];
             flow[i * 4 + 2] = 0;
             flow[i * 4 + 3] = 0;
+            std::ranges::copy(onRiver(grid[i]), river + i * 4);
         }
+    }
+    // The first row is the river's surface's own vertices.
+    for (std::size_t c = 0; c < across; ++c) {
+        if (!m_edge[c])
+            continue;
+        position[c] = m_edge[c]->place;
+        normal[c] = {0, 1, 0};
+        uv[c] = {0, 0};
+        std::ranges::copy(m_edge[c]->river, river + c * 4);
     }
     // The sides: for each row below the lip, the front's edge and the rock behind it, on the left
     // and on the right, facing sideways.
@@ -922,6 +916,7 @@ void FallWater::buildSheet(const godot::PackedByteArray &bytes)
                 flow[i * 4 + 1] = -m_way[1];
                 flow[i * 4 + 2] = 0;
                 flow[i * 4 + 3] = 0;
+                std::copy_n(river + edge * 4, 4, river + i * 4);
             }
         }
     }
@@ -960,31 +955,16 @@ void FallWater::buildSheet(const godot::PackedByteArray &bytes)
     arrays[godot::Mesh::ARRAY_TEX_UV2] = kinds;
     arrays[godot::Mesh::ARRAY_COLOR] = colours;
     arrays[godot::Mesh::ARRAY_CUSTOM0] = custom;
+    arrays[godot::Mesh::ARRAY_CUSTOM1] = rivers;
     arrays[godot::Mesh::ARRAY_INDEX] = indices;
     godot::Ref<godot::ArrayMesh> mesh;
     mesh.instantiate();
     mesh->add_surface_from_arrays(godot::Mesh::PRIMITIVE_TRIANGLES, arrays, {}, {},
                                   std::uint64_t(godot::Mesh::ARRAY_CUSTOM_RGBA_FLOAT)
-                                          << godot::Mesh::ARRAY_FORMAT_CUSTOM0_SHIFT);
+                                                  << godot::Mesh::ARRAY_FORMAT_CUSTOM0_SHIFT
+                                          | std::uint64_t(godot::Mesh::ARRAY_CUSTOM_RGBA_FLOAT)
+                                                  << godot::Mesh::ARRAY_FORMAT_CUSTOM1_SHIFT);
     m_sheetNode->set_mesh(mesh);
-    // TEMPORARY: how long building the sheet takes.
-    static double spent[3] = {0, 0, 0};
-    static int built = 0;
-    const auto ended = std::chrono::steady_clock::now();
-    const auto ms = [](auto from, auto to) {
-        return std::chrono::duration<double, std::milli>(to - from).count();
-    };
-    spent[0] += ms(started, searched);
-    spent[1] += ms(searched, smoothed);
-    spent[2] += ms(smoothed, ended);
-    if (++built == 120) {
-        godot::UtilityFunctions::print(godot::vformat(
-                "Fall sheet: search %.2f ms, smoothing %.2f ms, mesh %.2f ms a build, %d triangles",
-                spent[0] / built, spent[1] / built, spent[2] / built,
-                std::int64_t(indices.size() / 3)));
-        spent[0] = spent[1] = spent[2] = 0;
-        built = 0;
-    }
 }
 
 } // namespace neweden

@@ -21,9 +21,9 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <map>
 #include <optional>
 #include <random>
-#include <set>
 #include <vector>
 
 namespace neweden {
@@ -124,7 +124,6 @@ LakeLook lakeLook(Biome biome, Water water)
 const LakeLook MuddyRiver{{0.34f, 0.28f, 0.17f}, {0.29f, 0.25f, 0.15f}, {0.25f, 0.25f, 0.15f},
                           {0.20f, 0.24f, 0.145f}, 0.06f};
 const godot::Vector4 MuddyDepths(1.2f, 2.8f, 3.8f, 5.0f); // metres; these rivers are shallow
-const godot::Color MuddyFoam(0.80f, 0.72f, 0.60f);
 
 // An oasis lake: olive at the bank, and then as blue as a clear sky.
 const LakeLook BlueLake{{0.19f, 0.22f, 0.14f}, {0.14f, 0.25f, 0.30f}, {0.11f, 0.23f, 0.32f},
@@ -180,7 +179,6 @@ void setLakeLooks(godot::ShaderMaterial &material, Biome biome, PlainWater plain
         material.set_shader_parameter("wave_light", 0.3f); // more would look like a bed of gravel
         material.set_shader_parameter("lake_depths", MuddyDepths);
         material.set_shader_parameter("river_colour", godot::Color(0.29f, 0.27f, 0.165f));
-        material.set_shader_parameter("foam_colour", MuddyFoam);
         material.set_shader_parameter("own_colour", 0.4f);
         material.set_shader_parameter("least_facing", 0.01f);
     }
@@ -204,28 +202,25 @@ struct Surface
     godot::PackedColorArray colours; // only for liquid.gdshader
     godot::PackedVector2Array uvs;
     godot::PackedVector2Array kinds; // UV2
-    godot::PackedFloat32Array falls; // CUSTOM0, only for liquid.gdshader
+    godot::PackedFloat32Array ways; // CUSTOM0, only for liquid.gdshader, as is CUSTOM1:
+    godot::PackedFloat32Array rivers;
+    godot::PackedInt32Array indices; // none if every three corners are a triangle
 };
 
-// Adds all of the liquid of a kind, cut around the falls' sheets. Describe gets each corner, and
-// adds what its shader wants to know about it.
-template<typename Describe>
-void addLiquid(Surface &surface, std::span<const WaterTriangle> water, std::uint32_t still,
-               const PlayfieldGround *ground, const Describe &describe,
-               std::span<const FallSheetFrame> sheets = {})
+// Lava's own surface: UV is the way the nearest fall runs, UV2.x how much it looks like it, and
+// UV2.y how much a fall churns it up.
+Surface createLava(std::span<const WaterTriangle> water)
 {
-    std::vector<LiquidCorner> corners = buildLiquidShape(water, still, ground);
-    for (const FallSheetFrame &sheet : sheets)
-        corners = cutAroundSheet(corners, sheet);
-    const std::int64_t before = surface.positions.size();
-    surface.positions.resize(before + std::int64_t(corners.size()));
+    const std::vector<LiquidCorner> corners = buildLiquidShape(water, StillLiquid::Lava);
+    Surface surface;
+    surface.positions.resize(std::int64_t(corners.size()));
     surface.normals.resize(surface.positions.size());
     surface.uvs.resize(surface.positions.size());
     surface.kinds.resize(surface.positions.size());
-    godot::Vector3 *position = surface.positions.ptrw() + before; // adding one by one takes long
-    godot::Vector3 *normal = surface.normals.ptrw() + before;
-    godot::Vector2 *uv = surface.uvs.ptrw() + before;
-    godot::Vector2 *kind = surface.kinds.ptrw() + before;
+    godot::Vector3 *position = surface.positions.ptrw(); // adding one by one takes long
+    godot::Vector3 *normal = surface.normals.ptrw();
+    godot::Vector2 *uv = surface.uvs.ptrw();
+    godot::Vector2 *kind = surface.kinds.ptrw();
     for (std::size_t i = 0; i + 2 < corners.size(); i += 3) {
         // Its front faces up. Seen from above that is clockwise, in Godot's coordinates.
         const auto &a = corners[i].place, &b = corners[i + 1].place, &c = corners[i + 2].place;
@@ -234,49 +229,62 @@ void addLiquid(Surface &surface, std::span<const WaterTriangle> water, std::uint
             const LiquidCorner &corner = corners[k];
             *position++ = {corner.place[0], corner.place[1], -corner.place[2]};
             *normal++ = {corner.normal[0], corner.normal[1], -corner.normal[2]};
-            describe(corner, *uv++, *kind++);
+            *uv++ = {corner.way[0], -corner.way[1]};
+            *kind++ = {corner.fall, corner.splash};
         }
     }
-}
-
-// Lava's own surface: UV is the way the nearest fall runs, UV2.x how much it looks like it, and
-// UV2.y how much a fall churns it up.
-Surface createLava(std::span<const WaterTriangle> water)
-{
-    Surface surface;
-    addLiquid(surface, water, StillLiquid::Lava, nullptr,
-              [](const LiquidCorner &corner, godot::Vector2 &uv, godot::Vector2 &kind) {
-                  uv = {corner.way[0], -corner.way[1]};
-                  kind = {corner.fall, corner.splash};
-              });
     return surface;
 }
 
-// Everything else, as liquid.gdshader wants it.
-Surface createWater(std::span<const WaterTriangle> water, const PlayfieldGround &ground,
-                    Biome biome, std::span<const FallSheetFrame> sheets)
+// Everything else, as liquid.gdshader wants it: the lakes and the rivers, all one mesh.
+Surface createWater(const WaterMesh &water, const RiverPicture &rivers, const SeaMap &sea,
+                    std::uint32_t playfield)
 {
-    std::set<std::uint32_t> kinds; // the types that lie still
-    for (const WaterTriangle &triangle : water)
-        kinds.insert(triangle.type & ~1u);
-    Surface surface;
-    for (const std::uint32_t type : kinds) {
-        const auto colour = liquidColour(type);
-        if (!colour || type == StillLiquid::Lava)
-            continue;
-        const godot::Vector2 look(float(waterKind(type, biome)), mirrorsLand(biome, type) ? 2 : 1);
-        addLiquid(surface, water, type, &ground,
-                  [&](const LiquidCorner &corner, godot::Vector2 &uv, godot::Vector2 &kind) {
-                      // Where it bends out of the sea's level, sea.gdshader can't draw it.
-                      uv = {type == StillLiquid::Plain && !corner.isMoved ? 1.f : 0.f, 0};
-                      kind = look;
-                      surface.colours.push_back(*colour);
-                      for (const float value : {corner.way[0], -corner.way[1], corner.fall,
-                                                corner.splash})
-                          surface.falls.push_back(value);
-                  },
-                  sheets);
+    // Whether sea.gdshader may draw it: at the sea's own level, not a river above it.
+    const auto isAtSea = [&sea](const WaterMesh::Vertex &vertex) {
+        constexpr float SameLevel = 0.5f; // metres
+        if (sea.points.empty() || vertex.type != StillLiquid::Plain)
+            return false;
+        const auto nearest = [&sea](float place, std::uint32_t count) {
+            return std::size_t(std::clamp(std::round(place / sea.cellSize), 0.0f, float(count - 1)));
+        };
+        const SeaMap::Point &point = sea.points[nearest(vertex.z, sea.height) * sea.width
+                                                + nearest(vertex.x, sea.width)];
+        return std::abs(point.level - vertex.level) < SameLevel;
+    };
+    std::map<std::uint32_t, WaterVertexLook> looks;
+    for (const WaterMesh::Vertex &vertex : water.vertices) {
+        if (!looks.contains(vertex.type))
+            looks.emplace(vertex.type, waterVertexLookOf(vertex.type, playfield));
     }
+    const auto count = std::int64_t(water.vertices.size());
+    Surface surface;
+    surface.positions.resize(count);
+    surface.normals.resize(count);
+    surface.colours.resize(count);
+    surface.uvs.resize(count);
+    surface.kinds.resize(count);
+    surface.ways.resize(count * 4);
+    surface.ways.fill(0);
+    surface.rivers.resize(count * 4);
+    surface.indices.resize(std::int64_t(water.indices.size()));
+    godot::Vector3 *position = surface.positions.ptrw();
+    godot::Vector3 *normal = surface.normals.ptrw();
+    godot::Color *colour = surface.colours.ptrw();
+    godot::Vector2 *uv = surface.uvs.ptrw();
+    godot::Vector2 *kind = surface.kinds.ptrw();
+    float *river = surface.rivers.ptrw();
+    for (const WaterMesh::Vertex &vertex : water.vertices) {
+        const WaterVertexLook &look = looks.at(vertex.type);
+        *position++ = {vertex.x, vertex.level, -vertex.z};
+        *normal++ = {0, 1, 0};
+        *colour++ = look.colour;
+        *uv++ = {isAtSea(vertex) ? 1.f : 0.f, 0};
+        *kind++ = look.kind;
+        for (const float value : rivers.cornerOf(vertex))
+            *river++ = value;
+    }
+    std::ranges::copy(water.indices, surface.indices.ptrw());
     return surface;
 }
 
@@ -308,11 +316,16 @@ void addSurface(godot::ArrayMesh &mesh, const Surface &surface,
     arrays[godot::Mesh::ARRAY_TEX_UV2] = surface.kinds;
     if (!surface.colours.is_empty())
         arrays[godot::Mesh::ARRAY_COLOR] = surface.colours;
+    if (!surface.indices.is_empty())
+        arrays[godot::Mesh::ARRAY_INDEX] = surface.indices;
     std::uint64_t format = 0;
-    if (!surface.falls.is_empty()) {
-        arrays[godot::Mesh::ARRAY_CUSTOM0] = surface.falls;
+    if (!surface.ways.is_empty()) {
+        arrays[godot::Mesh::ARRAY_CUSTOM0] = surface.ways;
+        arrays[godot::Mesh::ARRAY_CUSTOM1] = surface.rivers;
         format = std::uint64_t(godot::Mesh::ARRAY_CUSTOM_RGBA_FLOAT)
-                << godot::Mesh::ARRAY_FORMAT_CUSTOM0_SHIFT;
+                        << godot::Mesh::ARRAY_FORMAT_CUSTOM0_SHIFT
+                | std::uint64_t(godot::Mesh::ARRAY_CUSTOM_RGBA_FLOAT)
+                        << godot::Mesh::ARRAY_FORMAT_CUSTOM1_SHIFT;
     }
     mesh.add_surface_from_arrays(godot::Mesh::PRIMITIVE_TRIANGLES, arrays, {}, {}, format);
     mesh.surface_set_material(mesh.get_surface_count() - 1, material);
@@ -371,35 +384,32 @@ godot::Ref<godot::MultiMesh> createQuads(const godot::PackedFloat32Array &instan
 }
 
 // The mist and the drops where falls run into a pool, more of both for higher falls.
-godot::Ref<godot::MultiMesh> createSpray(std::span<const WaterTriangle> water,
-                                         const PlayfieldGround &ground)
+godot::Ref<godot::MultiMesh> createSpray(std::span<const FallFoot> feet)
 {
     std::minstd_rand random(1);
     const auto next = [&random] { return float(random() - random.min()) / float(random.max()); };
     godot::PackedFloat32Array instances;
-    for (const std::uint32_t still : {0u, 4u, 8u, 10u, 12u, 18u}) { // all that is water
-        for (const FallFoot &foot : findFallFeet(water, still, &ground)) {
-            const float length = std::hypot(foot.to[0] - foot.from[0], foot.to[2] - foot.from[2]);
-            const float force = std::clamp(foot.height / 25, 0.05f, 1.5f);
-            const auto add = [&](int kind, float step, float depth, float inset) {
-                const int count = std::max(int(length / step), 1);
-                for (int i = 0; i < count; ++i) {
-                    const float part = std::lerp(inset, 1 - inset, (float(i) + next()) / float(count));
-                    const float out = (next() - 0.35f) * depth;
-                    const float x = std::lerp(foot.from[0], foot.to[0], part) + foot.way[0] * out;
-                    const float z = std::lerp(foot.from[2], foot.to[2], part) + foot.way[1] * out;
-                    // Its x axis is the way the fall runs.
-                    for (const float value : {foot.way[0], 0.f, foot.way[1], x, //
-                                              0.f, 1.f, 0.f, foot.from[1], //
-                                              -foot.way[1], 0.f, foot.way[0], -z, //
-                                              float(kind), next(), force, foot.level})
-                        instances.push_back(value);
-                }
-            };
-            const float reach = std::min(force * 2, 1.0f); // near the foot of low ones
-            add(0, 0.7f, 6 * reach, 0.12f); // mist
-            add(1, 0.07f / std::max(force, 0.3f), 4 * reach, 0.05f); // drops
-        }
+    for (const FallFoot &foot : feet) {
+        const float length = std::hypot(foot.to[0] - foot.from[0], foot.to[2] - foot.from[2]);
+        const float force = std::clamp(foot.height / 25, 0.05f, 1.5f);
+        const auto add = [&](int kind, float step, float depth, float inset) {
+            const int count = std::max(int(length / step), 1);
+            for (int i = 0; i < count; ++i) {
+                const float part = std::lerp(inset, 1 - inset, (float(i) + next()) / float(count));
+                const float out = (next() - 0.35f) * depth;
+                const float x = std::lerp(foot.from[0], foot.to[0], part) + foot.way[0] * out;
+                const float z = std::lerp(foot.from[2], foot.to[2], part) + foot.way[1] * out;
+                // Its x axis is the way the fall runs.
+                for (const float value : {foot.way[0], 0.f, foot.way[1], x, //
+                                          0.f, 1.f, 0.f, foot.from[1], //
+                                          -foot.way[1], 0.f, foot.way[0], -z, //
+                                          float(kind), next(), force, foot.level})
+                    instances.push_back(value);
+            }
+        };
+        const float reach = std::min(force * 2, 1.0f); // near the foot of low ones
+        add(0, 0.7f, 6 * reach, 0.12f); // mist
+        add(1, 0.07f / std::max(force, 0.3f), 4 * reach, 0.05f); // drops
     }
     return createQuads(instances);
 }
@@ -511,13 +521,14 @@ bool LiquidSurface::showQuads(godot::MultiMeshInstance3D *&node,
     return true;
 }
 
-bool LiquidSurface::load(std::span<const WaterTriangle> original, const PlayfieldGround &ground,
-                         std::uint32_t playfield, const SeaMap &sea,
+bool LiquidSurface::load(const WaterMesh &lakesAndRivers, const RiverPicture &rivers,
+                         std::span<const FallFoot> feet, std::span<const WaterTriangle> original,
+                         const PlayfieldGround &ground, std::uint32_t playfield, const SeaMap &sea,
                          const godot::Ref<godot::Texture2D> &seaMap, bool frozen,
-                         bool simulatedFalls, std::span<const FallSheetFrame> sheets,
                          std::string &error)
 {
     set_mesh({});
+    m_waterMaterial = {};
     for (godot::MultiMeshInstance3D *quads : {m_bursts, m_spray}) {
         if (quads)
             quads->set_multimesh({});
@@ -531,36 +542,33 @@ bool LiquidSurface::load(std::span<const WaterTriangle> original, const Playfiel
 
     const std::vector<WaterTriangle> water = markSteepWater(original);
     const Surface lava = createLava(water);
-    const Biome biome = biomeOf(playfield);
-    // FallWater simulates the water falls. Without their falls, the planes of the lakes and rivers
-    // they run from and into are drawn as the game has them, level up to their own edges, where
-    // the falling water begins and ends; nothing bends them towards a fall.
-    std::vector<WaterTriangle> notFalling;
-    if (simulatedFalls) {
-        std::ranges::copy_if(water, std::back_inserter(notFalling), [](const WaterTriangle &one) {
-            return (one.type & 1u) == 0 || (one.type & ~1u) == StillLiquid::Lava;
-        });
-    }
-    const Surface others = createWater(simulatedFalls ? notFalling : water, ground, biome, sheets);
-    if (lava.positions.is_empty() && others.positions.is_empty())
+    const Surface others = createWater(lakesAndRivers, rivers, sea, playfield);
+    // Falls too: they are drawn with the same material.
+    const bool hasWater = std::ranges::any_of(water, [](const WaterTriangle &triangle) {
+        const std::uint32_t still = triangle.type & ~1u;
+        return still != StillLiquid::Lava && still != StillLiquid::ExitMarker;
+    });
+    if (lava.positions.is_empty() && !hasWater)
         return true;
 
     godot::Ref<godot::ArrayMesh> mesh;
     mesh.instantiate();
     const godot::Ref<godot::Texture2D> heights = createHeights(ground);
-    if (!others.positions.is_empty()) {
+    if (hasWater) {
         const auto material = loadMaterial("res://liquid.tres", ground, heights, error);
         if (material.is_null())
             return false;
         material->set_shader_parameter("has_sea", seaMap.is_valid());
         material->set_shader_parameter("sea_map", seaMap);
         material->set_shader_parameter("frozen", frozen);
-        setLakeLooks(**material, biome, plainWaterOf(playfield));
-        showFlow(**material, findRiverFlow(ground, water, sea, riverEnds(playfield)));
-        addSurface(**mesh, others, material);
+        setLakeLooks(**material, biomeOf(playfield), plainWaterOf(playfield));
+        material->set_shader_parameter("has_rivers", rivers.texture.is_valid());
+        material->set_shader_parameter("river_picture", rivers.texture);
+        material->set_shader_parameter("river_cell", rivers.cellSize);
+        if (!others.positions.is_empty())
+            addSurface(**mesh, others, material);
         m_waterMaterial = material;
-        if (!showQuads(m_spray, createSpray(water, ground), "res://fall_spray.tres", HighestSpray,
-                       error))
+        if (!showQuads(m_spray, createSpray(feet), "res://fall_spray.tres", HighestSpray, error))
             return false;
     }
     if (!lava.positions.is_empty()) {
@@ -581,6 +589,15 @@ bool LiquidSurface::load(std::span<const WaterTriangle> original, const Playfiel
     }
     set_mesh(mesh);
     return true;
+}
+
+std::array<float, 4> RiverPicture::cornerOf(const WaterMesh::Vertex &vertex) const
+{
+    if (vertex.grid < 0 || std::size_t(vertex.grid) >= places.size())
+        return {0, 0, 0, vertex.level};
+    const auto &[x, z, column, row] = places[std::size_t(vertex.grid)];
+    return {float(column) + (vertex.x - x) / cellSize, float(row) + (vertex.z - z) / cellSize, 1,
+            vertex.level};
 }
 
 WaterLook waterLookOf(std::uint32_t still, std::uint32_t playfield)

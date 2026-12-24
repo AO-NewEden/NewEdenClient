@@ -183,6 +183,37 @@ TEST_CASE("A fall all along the edge of a lower body's planes is a spill")
         CHECK(point % Columns <= 24);
 }
 
+TEST_CASE("A pond between the ground's points has its water too")
+{
+    // One low point, and a plane beside it that covers no point at all.
+    const PlayfieldGround ground = groundOf(
+            [](int column, int row) { return column == 10 && row == 10 ? 25.0f : 40.0f; });
+    const auto pondAt = [](float level) {
+        std::vector<WaterTriangle> water;
+        water.push_back({StillLiquid::Plain,
+                         {{{20.1f, level, 20.1f}, {20.9f, level, 20.1f}, {20.1f, level, 20.9f}}}});
+        return water;
+    };
+    const std::vector<WaterBody> bodies = findWaterBodies(pondAt(30), ground);
+    REQUIRE(bodies.size() == 1);
+    CHECK(bodies[0].points == std::vector<std::uint32_t>{10 * Columns + 10});
+    CHECK(bodies[0].levels == std::vector<float>{30});
+    // One that lies in the ground all over doesn't.
+    const std::vector<WaterBody> buried = findWaterBodies(pondAt(20), ground);
+    REQUIRE(buried.size() == 1);
+    CHECK(buried[0].points.empty());
+}
+
+TEST_CASE("The marks where players leave are no water")
+{
+    const PlayfieldGround ground = riverGround();
+    std::vector<WaterTriangle> water;
+    addPlane(water, 1, 6, 23, 13, 30);
+    for (WaterTriangle &triangle : water)
+        triangle.type = StillLiquid::ExitMarker;
+    CHECK(findWaterBodies(water, ground).empty());
+}
+
 TEST_CASE("A pond whose ground rises all around it spills nowhere")
 {
     const PlayfieldGround ground = groundOf([](int column, int row) {

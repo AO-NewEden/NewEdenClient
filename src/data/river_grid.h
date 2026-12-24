@@ -7,6 +7,7 @@
 #include "shallow_water.h"
 #include "water_bodies.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -57,5 +58,20 @@ std::vector<RiverGrid> findRiverGrids(const RiverNetwork &network,
 
 // The grid's water as it starts.
 ShallowWater startWater(const RiverGrid &grid);
+
+// Replaces the grid's levels by those of its water once it runs: its cells, row by row.
+void setLevels(RiverGrid &grid, std::span<const ShallowWater::Cell> water);
+
+// Where each grid's water lies in one picture of them all, which has a texel at every corner of
+// their cells.
+struct RiverAtlas
+{
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    std::vector<std::array<std::uint32_t, 2>> places; // each grid's first column and row in it
+};
+
+// At least a texel is free between any two grids, and past the last ones.
+RiverAtlas placeRivers(std::span<const RiverGrid> grids);
 
 } // namespace neweden

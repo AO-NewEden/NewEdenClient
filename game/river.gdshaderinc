@@ -1,18 +1,50 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // What shows that a river flows: small waves that ride on it, carried along by its current, as
-// Waterways' river.shader (Kasper Arnklit Frandsen, MIT) draws them. Needs water.gdshaderinc, and
-// cell_at() from sea_map.gdshaderinc.
+// Waterways' river.shader (Kasper Arnklit Frandsen, MIT) draws them. Needs water.gdshaderinc.
 
-uniform sampler2D flow_map : filter_linear, repeat_disable; // see src/data/liquid_flow.h
-uniform bool has_flow = false;
+// The rivers' simulated water, a texel for each corner of their cells: its level, the speed it runs
+// at in metres a second, and its foam, which is below zero where there is none. RiverWater draws
+// it, see src/client/river_water_kernels.h.
+uniform sampler2D river_picture : filter_nearest, repeat_disable;
+uniform bool has_rivers = false;
+uniform float river_cell = 1.0; // metres
 uniform sampler2D river_noise : filter_linear_mipmap_anisotropic, repeat_enable;
 
-// How fast the water runs at a place, in metres a second.
-vec2 river_speed_at(vec2 place)
+// The water at a place in the picture, between its texels, as far as they have any.
+vec4 river_water_at(vec2 place)
 {
-	if (!has_flow)
-		return vec2(0.0);
-	return texture(flow_map, (cell_at(place) + 0.5) / vec2(textureSize(flow_map, 0))).rg;
+	ivec2 size = textureSize(river_picture, 0);
+	ivec2 first = ivec2(floor(place));
+	vec2 part = place - vec2(first);
+	vec4 sum = vec4(0.0);
+	float all = 0.0;
+	for (int i = 0; i < 4; i++) {
+		ivec2 next = ivec2(i & 1, i >> 1);
+		ivec2 texel = first + next;
+		vec2 shares = mix(1.0 - part, part, vec2(next));
+		float share = shares.x * shares.y;
+		if (share <= 0.0 || any(lessThan(texel, ivec2(0))) || any(greaterThanEqual(texel, size)))
+			continue;
+		vec4 water = texelFetch(river_picture, texel, 0);
+		if (water.a >= 0.0) {
+			sum += water * share;
+			all += share;
+		}
+	}
+	return all > 0.0 ? sum / all : vec4(0.0, 0.0, 0.0, -1.0);
+}
+
+// The way up from the water's surface there. Its rows run against Godot's z.
+vec3 river_normal_at(vec2 place, float level)
+{
+	vec4 sides = vec4(level);
+	const vec2 ways[4] = {vec2(-1.0, 0.0), vec2(1.0, 0.0), vec2(0.0, -1.0), vec2(0.0, 1.0)};
+	for (int i = 0; i < 4; i++) {
+		vec4 water = river_water_at(place + ways[i]);
+		if (water.a >= 0.0)
+			sides[i] = water.r;
+	}
+	return normalize(vec3(sides.x - sides.y, 2.0 * river_cell, sides.w - sides.z));
 }
 
 struct River

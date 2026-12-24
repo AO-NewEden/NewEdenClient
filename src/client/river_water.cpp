@@ -2,7 +2,6 @@
 #include "river_water.h"
 
 #include "river_water_kernels.h"
-#include "shallow_water.h"
 
 #include <godot_cpp/classes/rd_shader_source.hpp>
 #include <godot_cpp/classes/rd_shader_spirv.hpp>
@@ -12,6 +11,8 @@
 #include <godot_cpp/variant/callable_method_pointer.hpp>
 #include <godot_cpp/variant/typed_array.hpp>
 
+#include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <span>
@@ -27,10 +28,10 @@ constexpr std::uint32_t GroupSize = 64; // as in the kernels
 constexpr float MostLeft = 0.1f; // seconds that may be left to run
 constexpr float Free = -1e30f; // as in the kernels: the level of a cell that isn't held
 
-enum Kernel { Fastest, Plan, Sides, Change, Kernels };
+enum Kernel { Fastest, Plan, Sides, Change, Picture, Kernels };
 
-constexpr std::array<const char *, Kernels> KernelSources{RiverWaterFastest, RiverWaterPlan,
-                                                          RiverWaterSides, RiverWaterChange};
+constexpr std::array<const char *, Kernels> KernelSources{
+        RiverWaterFastest, RiverWaterPlan, RiverWaterSides, RiverWaterChange, RiverWaterPicture};
 
 template<typename T>
 godot::PackedByteArray bytesOf(const std::vector<T> &values)
@@ -57,6 +58,8 @@ struct RiverWater::Settings
     float foamFromPressing;
     float foamFromSteepness;
     float foamFades;
+    std::uint32_t place[2];
+    std::uint32_t unused[2];
 };
 
 void RiverWater::_bind_methods()
@@ -84,7 +87,9 @@ void RiverWater::freeAll()
     m_cells = {};
 }
 
-bool RiverWater::load(godot::RenderingDevice *device, const RiverGrid &grid, std::string &error)
+bool RiverWater::load(godot::RenderingDevice *device, const RiverGrid &grid,
+                      const godot::RID &picture, std::array<std::uint32_t, 2> place,
+                      std::string &error)
 {
     if (!device) {
         error = "simulated water needs the Forward+ or Mobile renderer";
@@ -95,6 +100,7 @@ bool RiverWater::load(godot::RenderingDevice *device, const RiverGrid &grid, std
     m_columns = grid.columns;
     m_rows = grid.rows;
     m_cellSize = grid.cellSize;
+    m_place = place;
     m_flip = 0;
 
     const ShallowWater start = startWater(grid);
@@ -123,11 +129,12 @@ bool RiverWater::load(godot::RenderingDevice *device, const RiverGrid &grid, std
     const godot::RID sidesBuffer = buffer(bytesOf(std::vector<float>(cells.size() * SidesFloats)));
     const godot::RID timeBuffer = buffer(bytesOf(std::vector<float>(4)));
 
-    for (const char *kernel : KernelSources) {
+    for (std::size_t kernel = 0; kernel < Kernels; ++kernel) {
         godot::Ref<godot::RDShaderSource> source;
         source.instantiate();
         source->set_language(RD::SHADER_LANGUAGE_GLSL);
-        source->set_stage_source(RD::SHADER_STAGE_COMPUTE, godot::String(RiverWaterCommon) + kernel);
+        source->set_stage_source(RD::SHADER_STAGE_COMPUTE,
+                                 godot::String(RiverWaterCommon) + KernelSources[kernel]);
         const godot::Ref<godot::RDShaderSPIRV> code = m_device->shader_compile_spirv_from_source(source);
         const godot::String problem = code.is_valid()
                 ? code->get_stage_compile_error(RD::SHADER_STAGE_COMPUTE)
@@ -152,6 +159,14 @@ bool RiverWater::load(godot::RenderingDevice *device, const RiverGrid &grid, std
                 uniform->add_id(storage[binding]);
                 uniforms.push_back(uniform);
             }
+            if (kernel == Picture) {
+                godot::Ref<godot::RDUniform> uniform;
+                uniform.instantiate();
+                uniform->set_uniform_type(RD::UNIFORM_TYPE_IMAGE);
+                uniform->set_binding(std::int32_t(storage.size()));
+                uniform->add_id(picture);
+                uniforms.push_back(uniform);
+            }
             m_sets[flip].push_back(m_device->uniform_set_create(uniforms, shader, 0));
             if (!m_pipelines.back().is_valid() || !m_sets[flip].back().is_valid()) {
                 error = "a river water kernel can't be set up";
@@ -173,6 +188,11 @@ void RiverWater::_process(double seconds)
 
 void RiverWater::advance(double seconds)
 {
+    run(seconds, true);
+}
+
+void RiverWater::run(double seconds, bool draws)
+{
     static_assert(sizeof(Settings) <= 128 && sizeof(Settings) % 16 == 0,
                   "push constants are at most 128 bytes, in steps of 16");
     if (m_pipelines.empty())
@@ -190,58 +210,81 @@ void RiverWater::advance(double seconds)
     settings.foamFromPressing = water.foamFromPressing;
     settings.foamFromSteepness = water.foamFromSteepness;
     settings.foamFades = water.foamFades;
+    settings.place[0] = m_place[0];
+    settings.place[1] = m_place[1];
     godot::PackedByteArray constants;
     constants.resize(sizeof(Settings));
-    const std::uint32_t groups = (m_columns * m_rows + GroupSize - 1) / GroupSize;
+    const auto groupsFor = [](std::uint32_t items) { return (items + GroupSize - 1) / GroupSize; };
+    const std::uint32_t groups = groupsFor(m_columns * m_rows);
 
     const std::int64_t list = m_device->compute_list_begin();
+    const auto dispatch = [&](Kernel kernel, std::uint32_t count) {
+        m_device->compute_list_bind_compute_pipeline(list, m_pipelines[kernel]);
+        m_device->compute_list_bind_uniform_set(list, m_sets[m_flip][kernel], 0);
+        m_device->compute_list_set_push_constant(list, constants, sizeof(Settings));
+        m_device->compute_list_dispatch(list, count, 1, 1);
+        m_device->compute_list_add_barrier(list);
+    };
     for (int step = 0; step < MostSteps; ++step) {
         settings.added = step == 0 ? float(seconds) : 0;
         std::memcpy(constants.ptrw(), &settings, sizeof(Settings));
-        for (std::size_t kernel = 0; kernel < Kernels; ++kernel) {
-            m_device->compute_list_bind_compute_pipeline(list, m_pipelines[kernel]);
-            m_device->compute_list_bind_uniform_set(list, m_sets[m_flip][kernel], 0);
-            m_device->compute_list_set_push_constant(list, constants, sizeof(Settings));
-            m_device->compute_list_dispatch(list, kernel == Plan ? 1 : groups, 1, 1);
-            m_device->compute_list_add_barrier(list);
-        }
+        dispatch(Fastest, groups);
+        dispatch(Plan, 1);
+        dispatch(Sides, groups);
+        dispatch(Change, groups);
         m_flip = 1 - m_flip;
     }
+    if (draws)
+        dispatch(Picture, groupsFor((m_columns + 1) * (m_rows + 1)));
     m_device->compute_list_end();
 }
 
-void RiverWater::settle()
+std::vector<ShallowWater::Cell> RiverWater::cells() const
 {
+    if (m_pipelines.empty())
+        return {};
+    // Reading the water has the device do all that it was given before.
+    const godot::PackedByteArray bytes = m_device->buffer_get_data(m_cells[m_flip]);
+    std::vector<ShallowWater::Cell> water(std::size_t(bytes.size()) / sizeof(ShallowWater::Cell));
+    std::memcpy(water.data(), bytes.ptr(), water.size() * sizeof(ShallowWater::Cell));
+    return water;
+}
+
+void RiverWater::settle(double longest)
+{
+    using Clock = std::chrono::steady_clock;
+    const Clock::time_point started = Clock::now();
     constexpr double Advance = 1.0 / 60; // seconds: a frame's, as foam depends on the steps' length
     constexpr int Advances = 600; // between two looks at the water: ten seconds of it
     constexpr int MostLooks = 30; // a river that never comes to rest is shown as it is by then
     constexpr float Moved = 0.01f; // metres
     constexpr std::size_t StillMoving = 1000; // one wet cell in this many may still be moving
+    // Cells moved on by one advance() that the device gets at a time: more would keep it from
+    // drawing the desktop meanwhile, and the driver gives up on work that takes seconds.
+    constexpr std::size_t AtOnce = 15'000'000;
     if (m_pipelines.empty())
         return;
-    // Reading the water has the device do all that it was given before.
-    const auto look = [this] {
-        const godot::PackedByteArray bytes = m_device->buffer_get_data(cells());
-        std::vector<ShallowWater::Cell> water(std::size_t(bytes.size())
-                                              / sizeof(ShallowWater::Cell));
-        std::memcpy(water.data(), bytes.ptr(), water.size() * sizeof(ShallowWater::Cell));
-        return water;
-    };
-    std::vector<ShallowWater::Cell> before = look();
+    const std::size_t batch = std::max<std::size_t>(AtOnce / (std::size_t(m_columns) * m_rows), 1);
+    std::vector<ShallowWater::Cell> before = cells();
     for (int looks = 0; looks < MostLooks; ++looks) {
-        for (int i = 0; i < Advances; ++i)
-            advance(Advance);
-        std::vector<ShallowWater::Cell> now = look();
+        std::vector<ShallowWater::Cell> now;
+        for (std::size_t done = 0; done < Advances; done += batch) {
+            for (std::size_t i = done; i < std::min<std::size_t>(done + batch, Advances); ++i)
+                run(Advance, false);
+            now = cells();
+        }
         std::size_t wet = 0;
         std::size_t moving = 0;
         for (std::size_t i = 0; i < now.size(); ++i) {
             wet += now[i].depth > 0;
             moving += std::abs(now[i].depth - before[i].depth) > Moved;
         }
-        if (moving * StillMoving <= wet)
-            return;
+        if (moving * StillMoving <= wet
+            || std::chrono::duration<double>(Clock::now() - started).count() >= longest)
+            break;
         before = std::move(now);
     }
+    run(0, true);
 }
 
 } // namespace neweden

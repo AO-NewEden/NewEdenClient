@@ -69,8 +69,9 @@ public:
 
     // Puts still water on a cell, up to a level; none if the ground is higher.
     void fill(std::uint32_t column, std::uint32_t row, float level);
-    // Keeps a cell's water at a level from now on, still: a lake that feeds a river, which doesn't
-    // run dry, or where a river leaves the grid, if the level is the ground's or lower.
+    // Keeps a cell's water at a level from now on: a lake that feeds a river, which doesn't run dry,
+    // or where a river leaves the grid, if the level is the ground's or lower. It runs only as the
+    // free water beside it does.
     void hold(std::uint32_t column, std::uint32_t row, float level);
     // Lets a held cell run free again.
     void release(std::uint32_t column, std::uint32_t row);
@@ -104,6 +105,7 @@ private:
     }
     void findSides(std::uint32_t column, std::uint32_t row, float seconds);
     std::array<float, 3> change(std::uint32_t column, std::uint32_t row) const;
+    std::array<float, 2> heldSpeed(std::uint32_t column, std::uint32_t row, float depth) const;
 
     std::uint32_t m_columns;
     std::uint32_t m_rows;

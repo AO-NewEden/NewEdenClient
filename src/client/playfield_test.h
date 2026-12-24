@@ -7,13 +7,18 @@
 #include "playfield_ground.h"
 #include "playfield_objects.h"
 #include "playfield_water.h"
+#include "river_grid.h"
 #include "rubi_ka_sky.h"
+#include "water_bodies.h"
 
 #include <godot_cpp/classes/node3d.hpp>
+#include <godot_cpp/classes/texture2drd.hpp>
 
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
+#include <string>
 #include <vector>
 
 namespace neweden {
@@ -24,6 +29,7 @@ namespace neweden {
 //   --textures=<a folder filled by neweden-textures> --time=<time> --time-speed=<number>
 //   --cirrus=<from 0 to 1> --cirrus-kind=<bands or feathers> --storm=<from 0 to 1>
 //   --aurora=<ribbons, curtains, fan, violet, crimson, or cycle for one after the other>
+//   --fall-water=<particles that carry each waterfall's water>
 //
 // Without --textures, it looks for a folder "textures" next to the program. The sky follows the
 // computer's clock, or starts at the time, see RubiKaSky::setTime(). It moves that many times as fast
@@ -42,6 +48,8 @@ class PlayfieldTest : public godot::Node3D
     GDCLASS(PlayfieldTest, godot::Node3D)
 
 public:
+    ~PlayfieldTest() override;
+
     void _ready() override;
     void _process(double seconds) override;
 
@@ -49,9 +57,21 @@ protected:
     static void _bind_methods();
 
 private:
+    struct Rivers
+    {
+        std::vector<RiverGrid> grids; // with the levels of the water once it runs
+        std::vector<std::vector<ShallowWater::Cell>> water; // of each grid
+        RiverPicture picture;
+    };
+
     // These return what went wrong, or nothing.
     godot::String start();
     godot::String finish();
+
+    // These return false and set error if they can't.
+    bool startRivers(std::span<const WaterBody> bodies, std::span<const PlacedModel> statics,
+                     Rivers &rivers, std::string &error);
+    bool startFalls(const Rivers &rivers, std::vector<FallFoot> &feet, std::string &error);
 
     void readObjects(const godot::String &gameFolder);
     bool hasSnow(std::uint32_t playfield) const;
@@ -64,8 +84,8 @@ private:
     std::vector<FallWater *> m_shownWaters; // each fall's, once it's loaded
     godot::PackedFloat64Array m_view;
     bool m_whiteChristmas = false; // snow lies outdoors, except where white_christmas.txt says
-    // Particles of simulated water on the fall nearest the view, which then draws no fall sheets.
-    std::uint32_t m_fallWater = 0;
+    std::uint32_t m_fallWater = 4000; // particles of simulated water on each fall
+    godot::Ref<godot::Texture2DRD> m_riverTexture; // what all rivers draw their water into
     std::uint64_t m_startTime = 0;
     std::shared_ptr<const ResourceDatabase> m_database;
     std::optional<TextureCache> m_textureCache;
