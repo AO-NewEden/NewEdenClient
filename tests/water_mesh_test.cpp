@@ -198,6 +198,33 @@ TEST_CASE("A river comes to its fall lower than the lake it leaves, at the groun
     }
 }
 
+TEST_CASE("All the water that a river brings comes over its fall's lip")
+{
+    const Scene all = scene();
+    const RiverGrid &grid = all.grids.front();
+    const auto lip = findFallLip(guide(), grid, all.water);
+    REQUIRE(lip);
+    REQUIRE(lip->flow.size() > 1);
+    CHECK(lip->flow.front().across == Approx(lip->left));
+    CHECK(lip->flow.back().across == Approx(lip->right));
+    for (std::size_t i = 0; i < lip->flow.size(); ++i) {
+        const LipFlow &strip = lip->flow[i];
+        if (i > 0)
+            CHECK(strip.across - lip->flow[i - 1].across == Approx(LipFlow::Width));
+        CHECK(strip.depth >= 0);
+        CHECK(strip.along >= 0);
+    }
+    // What runs through a line across the channel, well before the edge.
+    const auto column = std::uint32_t((50 - grid.x) / grid.cellSize);
+    double brought = 0;
+    for (std::uint32_t row = 0; row < grid.rows; ++row) {
+        const ShallowWater::Cell &cell = all.water[grid.index(column, row)];
+        brought += double(cell.depth) * cell.speed[0] * grid.cellSize;
+    }
+    REQUIRE(brought > 1);
+    CHECK(dischargeOf(lip->flow) == Approx(brought).epsilon(0.1));
+}
+
 TEST_CASE("The river's surface ends at a fall's cut, with a vertex at each of its columns")
 {
     const Scene all = scene();

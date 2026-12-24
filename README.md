@@ -89,8 +89,9 @@ rivers freeze over, cracked, with snow drifting in from their shores; falls keep
 falls in spells, the same for everyone at the same moment; `--snowfall=1` makes it fall as hard as
 it can at once, and 0 keeps it from falling. Where snow lies, no sand storms blow.
 
-Lakes, rivers and waterfalls are simulated water, and need the Forward+ or Mobile renderer. 4000
-particles run down each waterfall; `--fall-water=` sets another number.
+Lakes, rivers and waterfalls are simulated water, and need the Forward+ or Mobile renderer. Each
+waterfall carries what its river brings, in up to 4000 particles; `--fall-water=` sets another
+number.
 
 | Control | Action |
 | --- | --- |

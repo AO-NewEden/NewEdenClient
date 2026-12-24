@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -42,12 +43,18 @@ constexpr float Relaxation = 1.0f;
 constexpr float Viscosity = 0.01f;
 constexpr float PerCell = 8; // particles in a cell of water at rest, as the kernels' PER_CELL
 constexpr float FallSpeed = 6.5f; // metres a second its ripples run down at
-constexpr float LipSpeed = 2; // metres a second the lake's water comes in at
+constexpr float LipSpeed = 2; // metres a second, of water that comes from no simulated river
+constexpr float LeastDepth = 0.3f; // metres of it on the lip
+constexpr float Gravity = 9.81f;
 
-// The water's volume: from Lake metres of the lake above the lip to as far into the river below
-// the foot, between the ground and the water's top (see in_volume in the kernels).
-constexpr float Lake = 2;
-constexpr float Probe = 0.2f; // metres between the points its size is measured at
+// Of the particles, on their way down at a time if they fell freely. Rock and the pool hold some up.
+constexpr double InAir = 0.55;
+constexpr float InletCells = 2; // before the lip that the river's water comes in at
+constexpr float LeastCell = 0.25f; // metres
+constexpr double MostNodes = 100'000; // of the grid
+constexpr float MostSpread = 10; // metres to each side that water may spread as it falls
+constexpr float Past = 2; // metres past where it lands that the water still counts
+constexpr float Before = 2; // metres before the lip that the sheet takes over from the river's surface
 constexpr float Margin = 3; // cells around the water in the grid's box
 constexpr float DrainCells = 1.5f; // under the pool's surface, where water drains away
 constexpr float SameLip = 2; // metres apart, within which two falls' lips are the same fall's
@@ -128,38 +135,6 @@ std::array<float, 2> lipOf(const FallGuide &guide)
             guide.way[1] * along + guide.way[0] * across};
 }
 
-// As the kernels' height_at() and width_at(), for measuring the volume.
-float heightAt(const FallGuide &fall, float along)
-{
-    const auto &profile = fall.profile;
-    if (along <= profile.front()[0])
-        return profile.front()[1];
-    for (std::size_t i = 1; i < profile.size(); ++i) {
-        if (along < profile[i][0]) {
-            const float part = (along - profile[i - 1][0])
-                    / std::max(profile[i][0] - profile[i - 1][0], 1e-4f);
-            return profile[i - 1][1] + (profile[i][1] - profile[i - 1][1]) * part;
-        }
-    }
-    return profile.back()[1];
-}
-
-std::array<float, 2> widthAt(const FallGuide &fall, float along)
-{
-    const auto &widths = fall.widths;
-    if (along <= widths.front().along)
-        return {widths.front().left, widths.front().right};
-    for (std::size_t i = 1; i < widths.size(); ++i) {
-        if (along < widths[i].along) {
-            const float part = (along - widths[i - 1].along)
-                    / std::max(widths[i].along - widths[i - 1].along, 1e-4f);
-            return {widths[i - 1].left + (widths[i].left - widths[i - 1].left) * part,
-                    widths[i - 1].right + (widths[i].right - widths[i - 1].right) * part};
-        }
-    }
-    return {widths.back().left, widths.back().right};
-}
-
 } // namespace
 
 struct FallWater::Settings
@@ -169,15 +144,15 @@ struct FallWater::Settings
     std::uint32_t iteration;
     std::uint32_t iterations;
     std::uint32_t frame;
-    std::uint32_t profileCount;
-    std::uint32_t widthCount;
+    std::uint32_t strips;
+    std::uint32_t serial;
     float groundCell;
     std::uint32_t groundWidth;
     std::uint32_t groundHeight;
     float way[2];
     float drainLevel;
-    float lipSpeed;
-    float lake;
+    float lip;
+    float inlet;
     float beyond;
     float corner[3];
     float cell;
@@ -301,7 +276,28 @@ FallKernels::~FallKernels()
 }
 
 bool FallWater::load(const WaterFall &falling, const std::shared_ptr<const FallKernels> &kernels,
-                     std::uint32_t playfield, std::uint32_t count, std::string &error)
+                     std::uint32_t playfield, std::uint32_t count, double longest,
+                     std::string &error)
+{
+    using Clock = std::chrono::steady_clock;
+    const Clock::time_point started = Clock::now();
+    // Where rock below the lip holds much of the water up, there is more of it than falls: then each
+    // particle has to carry more, so that some are always left to come in.
+    for (const double inAir : {InAir, InAir / 3, InAir / 9}) {
+        if (!setUp(falling, kernels, playfield, count, inAir, error))
+            return false;
+        const std::chrono::duration<double> taken = Clock::now() - started;
+        godot::RenderingServer::get_singleton()->call_on_render_thread(
+                callable_mp(this, &FallWater::runOn).bind(longest - taken.count()));
+        if (!m_runsShort)
+            break;
+    }
+    return true;
+}
+
+bool FallWater::setUp(const WaterFall &falling, const std::shared_ptr<const FallKernels> &kernels,
+                      std::uint32_t playfield, std::uint32_t count, double inAir,
+                      std::string &error)
 {
     freeAll();
     m_kernels = kernels;
@@ -332,58 +328,54 @@ bool FallWater::load(const WaterFall &falling, const std::shared_ptr<const FallK
     m_look = waterLookOf(falling.still, playfield);
     m_vertexLook = waterVertexLookOf(falling.still, playfield);
     m_way = fall.way;
-    m_profileCount = std::uint32_t(fall.profile.size());
-    m_widthCount = std::uint32_t(fall.widths.size());
-    m_drainLevel = fall.poolLevel ? *fall.poolLevel - 0.3f : fall.profile.back()[1] - 2;
-    m_beyond = fall.profile.back()[0] + Lake;
+    m_beyond = fall.profile.back()[0] + Past;
 
-    // The volume, measured along the fall's way, across it and up: as many particles as fill it
-    // at the rest density, and no more than count.
+    // The water that comes over the lip, strip by strip. Where that isn't a river's, it's what
+    // stands on the ground there.
+    m_lip = fall.profile.front()[0];
+    std::vector<LipFlow> flow = falling.flow;
+    if (!(dischargeOf(flow) > 0)) {
+        flow.clear();
+        const float level = fall.profile.front()[1];
+        const FallGuide::Width &wide = fall.widths.front();
+        const int strips = int(std::max(wide.right - wide.left, 0.0f) / LipFlow::Width);
+        for (int i = 0; i <= strips; ++i) {
+            const float across = wide.left + float(i) * LipFlow::Width;
+            const float x = fall.way[0] * m_lip - fall.way[1] * across;
+            const float z = fall.way[1] * m_lip + fall.way[0] * across;
+            const float depth = std::max(level - groundHeightAt(ground, x, z), LeastDepth);
+            flow.push_back({across, level, depth, LipSpeed, 0});
+        }
+    }
+    // How long it falls, and where it gets to meanwhile.
+    m_pool = fall.poolLevel ? *fall.poolLevel : fall.profile.back()[1];
     float left = fall.widths.front().left;
     float right = fall.widths.front().right;
     for (const FallGuide::Width &width : fall.widths) {
         left = std::min(left, width.left);
         right = std::max(right, width.right);
     }
-    const float from = fall.profile.front()[0] - Lake;
-    const float top = fall.profile.front()[1];
-    std::uint64_t inside = 0;
-    std::uint64_t pastLip = 0; // of it, beyond the lip: the falling water's share
-    for (float along = from; along <= m_beyond; along += Probe) {
-        const std::array<float, 2> sides = widthAt(fall, along);
-        const float height = heightAt(fall, along);
-        for (float across = sides[0]; across <= sides[1]; across += Probe) {
-            const float x = fall.way[0] * along - fall.way[1] * across;
-            const float z = fall.way[1] * along + fall.way[0] * across;
-            const float bed = std::max(groundHeightAt(ground, x, z), m_drainLevel);
-            if (height > bed) {
-                inside += std::uint64_t((height - bed) / Probe);
-                if (along > fall.profile.front()[0])
-                    pastLip += std::uint64_t((height - bed) / Probe);
-            }
-        }
+    float top = fall.profile.front()[1];
+    for (const LipFlow &strip : flow) {
+        if (strip.along > 0)
+            top = std::max(top, strip.level);
     }
-    const double volume = double(inside) * Probe * Probe * Probe;
-    m_fallingShare = inside > 0 ? double(pastLip) / double(inside) : 0;
-    // The grid's cells are as large as count particles fill the volume at PerCell a cell.
-    m_count = std::max<std::uint32_t>(count, GroupSize);
-    m_cell = float(std::cbrt(volume * PerCell / double(m_count)));
-    if (!(m_cell > 0)) {
-        error = "the fall holds no water";
-        return false;
+    m_seconds = std::sqrt(2 * std::max(top - m_pool, 0.1f) / Gravity);
+    const float leftmost = left - MostSpread, rightmost = right + MostSpread;
+    for (const LipFlow &strip : flow) {
+        if (!(strip.along > 0))
+            continue;
+        const float lands = std::clamp(strip.across + strip.aside * float(m_seconds), leftmost, rightmost);
+        left = std::min(left, lands);
+        right = std::max(right, lands);
+        m_beyond = std::max(m_beyond, m_lip + strip.along * float(m_seconds) + Past);
     }
-    // Water drains away DrainCells under the pool's surface, so that the grid is full right up
-    // to it; the pool's own surface hides what's below.
-    const float floor = fall.poolLevel ? *fall.poolLevel : fall.profile.back()[1];
-    m_pool = floor;
-    m_drainLevel = floor - DrainCells * m_cell;
-
-    // The grid: a box around the volume, Margin cells larger on every side.
-    std::array<float, 3> least{std::numeric_limits<float>::max(), m_drainLevel,
+    // The box it falls in, and its size as the grid's axes lie.
+    std::array<float, 3> least{std::numeric_limits<float>::max(), m_pool,
                                std::numeric_limits<float>::max()};
     std::array<float, 3> most{std::numeric_limits<float>::lowest(), top,
                               std::numeric_limits<float>::lowest()};
-    for (const float along : {from, m_beyond}) {
+    for (const float along : {m_lip, m_beyond}) {
         for (const float across : {left, right}) {
             const float x = fall.way[0] * along - fall.way[1] * across;
             const float z = fall.way[1] * along + fall.way[0] * across;
@@ -391,21 +383,54 @@ bool FallWater::load(const WaterFall &falling, const std::shared_ptr<const FallK
             most = {std::max(most[0], x), most[1], std::max(most[2], z)};
         }
     }
+    // Each particle carries as much water as lets about inAir of them all carry what is on its way
+    // down at any time. The rest wait, so that there is always one to come in. The cells follow
+    // from that, but are never so small that there are more than about MostNodes: a trickle that
+    // falls far gets fewer particles, not smaller ones.
+    const double discharge = dischargeOf(flow);
+    m_count = std::max<std::uint32_t>(count, GroupSize);
+    const auto nodesOf = [&](float cell) {
+        double nodes = 1;
+        for (std::size_t axis = 0; axis < 3; ++axis)
+            nodes *= (most[axis] - least[axis]) / cell + 2 * (Margin + InletCells);
+        return nodes;
+    };
+    float smallest = LeastCell;
+    while (nodesOf(smallest) > MostNodes)
+        smallest *= 1.05f;
+    m_cell = smallest;
+    for (int pass = 0; pass < 4; ++pass) { // the water in the inlet counts too
+        const double seconds = m_seconds + InletCells * m_cell / speedOf(flow);
+        m_cell = std::max(float(std::cbrt(discharge * seconds * PerCell / (m_count * inAir))), smallest);
+    }
+    m_inlet = InletCells * m_cell;
+    m_perStep = discharge * StepSeconds * PerCell / std::pow(double(m_cell), 3);
+    m_due = 0;
+    m_serial = 0;
+    m_frame = 0;
+    m_flip = 0;
+    // Water drains away DrainCells under the pool's surface, so that the grid is full right up
+    // to it; the pool's own surface hides what's below.
+    m_drainLevel = m_pool - DrainCells * m_cell;
+
+    // The grid: that box with the inlet and the drain, and Margin cells more on every side.
+    constexpr float Around = Margin + InletCells;
+    static_assert(InletCells >= DrainCells);
     for (std::size_t axis = 0; axis < 3; ++axis) {
-        m_corner[axis] = least[axis] - Margin * m_cell;
-        m_gridSize[axis] = std::uint32_t(std::ceil((most[axis] - least[axis]) / m_cell + 2 * Margin));
+        m_corner[axis] = least[axis] - Around * m_cell;
+        m_gridSize[axis] = std::uint32_t(std::ceil((most[axis] - least[axis]) / m_cell + 2 * Around));
         m_mapSize[axis] = std::uint32_t(float(m_gridSize[axis]) * MapPerCell);
     }
     m_mapCell = m_cell / MapPerCell;
 
     // Its sheet: columns across the lip a map point apart, and rows on the river's surface from
-    // Lake before the lip to it.
+    // Before the lip to it.
     m_level = fall.profile.front()[1];
     m_grid = falling.grid;
     m_edge.clear();
     m_cut = {};
     m_cut.way = fall.way;
-    m_cut.along = fall.profile.front()[0] - Lake;
+    m_cut.along = m_lip - Before;
     m_cut.end = fall.profile.back()[0];
     m_cut.above = (m_level + m_pool) / 2;
     const auto spaced = [this](float from, float to) {
@@ -421,10 +446,15 @@ bool FallWater::load(const WaterFall &falling, const std::shared_ptr<const FallK
     m_flatRows = spaced(m_cut.along, fall.profile.front()[0]);
     const std::size_t nodes = std::size_t(m_gridSize[0]) * m_gridSize[1] * m_gridSize[2];
 
-    std::vector<std::array<float, 2>> profile = fall.profile;
-    std::vector<std::array<float, 4>> widths;
-    for (const FallGuide::Width &width : fall.widths)
-        widths.push_back({width.along, width.left, width.right, 0});
+    // The kernels' Strips.
+    m_strips = std::uint32_t(flow.size());
+    std::vector<std::array<float, 8>> strips;
+    double sum = 0;
+    for (const LipFlow &strip : flow) {
+        sum += double(strip.depth) * strip.along * LipFlow::Width;
+        strips.push_back({strip.across, strip.level, strip.depth, float(sum / discharge),
+                          strip.along, strip.aside, LipFlow::Width, float(StepSeconds / m_perStep)});
+    }
 
     const auto buffer = [this](const godot::PackedByteArray &bytes) {
         const godot::RID rid = m_device->storage_buffer_create(std::uint32_t(bytes.size()), bytes);
@@ -442,10 +472,9 @@ bool FallWater::load(const WaterFall &falling, const std::shared_ptr<const FallK
     const godot::RID gridB = buffer(bytesOf(std::span<const std::int32_t>(emptyGrid)));
     const godot::RID nodeBuffer = buffer(bytesOf(std::span<const std::array<float, 4>>(
             std::vector<std::array<float, 4>>(nodes))));
-    const godot::RID profileBuffer = buffer(bytesOf(std::span<const std::array<float, 2>>(profile)));
-    const godot::RID widthBuffer = buffer(bytesOf(std::span<const std::array<float, 4>>(widths)));
+    const godot::RID lipBuffer = buffer(bytesOf(std::span<const std::array<float, 8>>(strips)));
     const godot::RID drawnBuffer = buffer(bytesOf(std::span<const float>(std::vector<float>(nodes))));
-    const godot::RID enteredBuffer = buffer(bytesOf(std::span<const std::uint32_t>(
+    m_entered = buffer(bytesOf(std::span<const std::uint32_t>(
             std::vector<std::uint32_t>(4))));
 
     godot::Ref<godot::RDTextureFormat> format;
@@ -471,9 +500,9 @@ bool FallWater::load(const WaterFall &falling, const std::shared_ptr<const FallK
         return false;
     }
 
-    const std::array<godot::RID, 9> storage{positionBuffer, motionBuffer,  deformationBuffer,
-                                            gridA,          gridB,         nodeBuffer,
-                                            profileBuffer,  widthBuffer,   kernels->heights};
+    const std::array<godot::RID, 8> storage{positionBuffer, motionBuffer, deformationBuffer,
+                                            gridA,          gridB,        nodeBuffer,
+                                            lipBuffer,      kernels->heights};
     for (const godot::RID &shader : kernels->shaders) {
         godot::TypedArray<godot::Ref<godot::RDUniform>> uniforms;
         for (std::size_t binding = 0; binding < storage.size(); ++binding) {
@@ -500,7 +529,7 @@ bool FallWater::load(const WaterFall &falling, const std::shared_ptr<const FallK
         entered.instantiate();
         entered->set_uniform_type(RD::UNIFORM_TYPE_STORAGE_BUFFER);
         entered->set_binding(std::int32_t(storage.size()) + 2);
-        entered->add_id(enteredBuffer);
+        entered->add_id(m_entered);
         uniforms.push_back(entered);
         m_sets.push_back(m_device->uniform_set_create(uniforms, shader, 0));
         if (!m_sets.back().is_valid()) {
@@ -531,6 +560,26 @@ bool FallWater::load(const WaterFall &falling, const std::shared_ptr<const FallK
     return true;
 }
 
+void FallWater::runOn(double longest)
+{
+    using Clock = std::chrono::steady_clock;
+    const Clock::time_point started = Clock::now();
+    const auto isTimeLeft = [&] {
+        return std::chrono::duration<double>(Clock::now() - started).count() < longest;
+    };
+    constexpr double Falls = 3; // times as long as the water takes to fall
+    constexpr int AtOnce = 24; // steps that the device gets at a time, so that it can draw meanwhile
+    constexpr std::uint32_t Reserve = 10; // one particle in this many should be left waiting
+    const int steps = int(std::ceil(m_seconds * Falls / StepSeconds));
+    m_runsShort = false;
+    for (int done = 0; done < steps && !m_runsShort && isTimeLeft(); done += AtOnce) {
+        run(AtOnce, false);
+        // Reading it has the device do all that it was given before.
+        m_runsShort = m_device->buffer_get_data(m_entered).decode_u32(0) * Reserve < m_count;
+    }
+    run(1, true);
+}
+
 void FallWater::_process(double seconds)
 {
     if (m_sets.empty())
@@ -557,22 +606,28 @@ void FallWater::setLight(float daylight, const godot::Light3D *sun)
 
 void FallWater::step(double seconds)
 {
+    run(std::clamp(int(std::lround(seconds / StepSeconds)), 1, MostSteps), true);
+    // The sheet follows the water: a read of the map, one at a time, without waiting for it.
+    if (m_sheetNode && !m_reading.exchange(true))
+        m_device->texture_get_data_async(m_map, 0, callable_mp(this, &FallWater::densityRead));
+}
+
+void FallWater::run(int steps, bool draws)
+{
     static_assert(sizeof(Settings) <= 128, "push constants are at most 128 bytes");
-    const int steps = std::clamp(int(std::lround(seconds / StepSeconds)), 1, MostSteps);
     Settings settings{};
     settings.count = m_count;
     settings.dt = float(StepSeconds);
     settings.iterations = Iterations;
-    settings.profileCount = m_profileCount;
-    settings.widthCount = m_widthCount;
+    settings.strips = m_strips;
     settings.groundCell = m_kernels->ground.cellSize;
     settings.groundWidth = m_kernels->ground.gridWidth;
     settings.groundHeight = m_kernels->ground.gridHeight;
     settings.way[0] = m_way[0];
     settings.way[1] = m_way[1];
     settings.drainLevel = m_drainLevel;
-    settings.lipSpeed = LipSpeed;
-    settings.lake = Lake;
+    settings.lip = m_lip;
+    settings.inlet = m_inlet;
     settings.beyond = m_beyond;
     settings.cell = m_cell;
     for (std::size_t axis = 0; axis < 3; ++axis) {
@@ -594,7 +649,7 @@ void FallWater::step(double seconds)
             groupsFor(std::uint64_t(m_gridSize[0]) * m_gridSize[1] * m_gridSize[2]);
 
     const std::int64_t list = m_device->compute_list_begin();
-    const auto run = [&](Kernel kernel, std::uint32_t groupCount) {
+    const auto dispatch = [&](Kernel kernel, std::uint32_t groupCount) {
         settings.frame = m_frame;
         settings.flip = m_flip;
         std::memcpy(constants.ptrw(), &settings, sizeof(Settings));
@@ -605,25 +660,28 @@ void FallWater::step(double seconds)
         m_device->compute_list_add_barrier(list);
     };
     for (int s = 0; s < steps; ++s) {
+        // On the first step: all those that are already on their way down.
+        m_due += m_frame == 0 ? m_perStep * m_seconds / StepSeconds : m_perStep;
         ++m_frame;
-        // On the first step: how many are already on their way down; the rest fill the river.
-        settings.quota = m_frame <= 1 ? std::uint32_t(m_fallingShare * m_count) : 0;
+        settings.serial = m_serial;
+        settings.quota = std::uint32_t(m_due);
+        m_serial += settings.quota;
+        m_due -= settings.quota;
         for (std::uint32_t iteration = 0; iteration < Iterations; ++iteration) {
             settings.iteration = iteration;
             // The grid the particles scattered into last becomes displacement; the other empties.
-            run(GridUpdate, nodeGroups);
-            run(Particles, particleGroups);
+            dispatch(GridUpdate, nodeGroups);
+            dispatch(Particles, particleGroups);
             m_flip ^= 1u;
         }
     }
     // The water's volume for drawing, from the grid as the particles left it.
-    run(GridUpdate, nodeGroups);
-    run(Stretch, nodeGroups);
-    run(DensityMap, groupsFor(std::uint64_t(m_mapSize[0]) * m_mapSize[1] * m_mapSize[2]));
+    if (draws) {
+        dispatch(GridUpdate, nodeGroups);
+        dispatch(Stretch, nodeGroups);
+        dispatch(DensityMap, groupsFor(std::uint64_t(m_mapSize[0]) * m_mapSize[1] * m_mapSize[2]));
+    }
     m_device->compute_list_end();
-    // The sheet follows the water: a read of the map, one at a time, without waiting for it.
-    if (m_sheetNode && !m_reading.exchange(true))
-        m_device->texture_get_data_async(m_map, 0, callable_mp(this, &FallWater::densityRead));
 }
 
 void FallWater::densityRead(const godot::PackedByteArray &bytes)
@@ -720,6 +778,8 @@ void FallWater::drawAsSheet(const WaterCut &cut, const WaterMesh &mesh, const Ri
     m_probe->set_update_mode(godot::ReflectionProbe::UPDATE_ONCE);
     m_probe->set_ambient_mode(godot::ReflectionProbe::AMBIENT_DISABLED); // only what it mirrors
     m_probe->set_cull_mask(0xfffff & ~LiquidLayer); // not the water itself
+    // There from the first frame on.
+    buildSheet(m_device->texture_get_data(m_map, 0));
 }
 
 void FallWater::buildSheet(const godot::PackedByteArray &bytes)

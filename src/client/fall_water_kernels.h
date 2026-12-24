@@ -21,17 +21,17 @@ layout(push_constant, std430) uniform Settings
 	uint iteration; // of this step's
 	uint iterations;
 	uint frame; // steps so far
-	uint profile_count;
-	uint width_count;
+	uint strips; // of the lip
+	uint serial; // of the first particle that comes in this step, counted from the start
 	float ground_cell; // metres between the ground's points
 	uint ground_width;
 	uint ground_height;
 	float way_x; // the fall runs in, x and z
 	float way_z;
-	float drain_level; // a particle this low starts again in the lake
-	float lip_speed; // metres a second, of the lake's water coming in
-	float lake; // metres of the lake above the lip, and of the river below the foot, it holds
-	float beyond; // metres along the way past which a particle starts again
+	float drain_level; // a particle this low waits to come in again
+	float lip; // where it is along the way
+	float inlet; // metres before the lip that the river's water comes in at
+	float beyond; // metres along the way past which a particle waits to come in again
 	float corner_x; // of the grid's box, in the game's coordinates
 	float corner_y;
 	float corner_z;
@@ -47,7 +47,7 @@ layout(push_constant, std430) uniform Settings
 	uint map_y;
 	uint map_z;
 	float pool; // the level of the pool it falls into
-	uint quota; // of particles that come in over the lip this step: the lake's steady flow
+	uint quota; // of particles that come in this step: the river's steady flow
 } s;
 
 // Where each particle is in the game's coordinates, and in w whether it flows (1) or waits (0).
@@ -61,18 +61,28 @@ layout(set = 0, binding = 3, std430) restrict buffer GridA { int grid_a[]; };
 layout(set = 0, binding = 4, std430) restrict buffer GridB { int grid_b[]; };
 // Each node's displacement in cells after the grid update, and in w its volume.
 layout(set = 0, binding = 5, std430) restrict buffer Nodes { vec4 nodes[]; };
-// Along the way, and the height there, from the lip down.
-layout(set = 0, binding = 6, std430) restrict readonly buffer Profile { vec2 profile[]; };
-// Along the way, and how far across its sides are.
-layout(set = 0, binding = 7, std430) restrict readonly buffer Widths { vec4 widths[]; };
-layout(set = 0, binding = 8, std430) restrict readonly buffer Heights { float heights[]; };
+// The river's water where it comes to the lip, strip by strip from left to right. Of each: where its
+// middle is across the way, its water's level and depth, and what part of all the water comes in up
+// to its right side; then how fast it runs, along the way and across it, how wide the strip is, and
+// the seconds between two particles, which are the same for all strips.
+struct Strip
+{
+	vec4 water;
+	vec4 flow;
+};
+layout(set = 0, binding = 6, std430) restrict readonly buffer Lip { Strip lip[]; };
+layout(set = 0, binding = 7, std430) restrict readonly buffer Heights { float heights[]; };
 // The water's volume at points in the grid's box, for drawing.
 // r: its volume; g: how fast it runs, metres a second.
-layout(set = 0, binding = 9, rg16f) uniform restrict image3D density_map;
+layout(set = 0, binding = 8, rg16f) uniform restrict image3D density_map;
 // Each node's volume for drawing, see FallWaterStretch.
-layout(set = 0, binding = 10, std430) restrict buffer Drawn { float drawn[]; };
-// How many waiting particles have asked to come in over the lip this step.
-layout(set = 0, binding = 11, std430) restrict buffer Entered { uint entered; };
+layout(set = 0, binding = 9, std430) restrict buffer Drawn { float drawn[]; };
+// How many waiting particles have asked to come in this step, and how many had in the last.
+layout(set = 0, binding = 10, std430) restrict buffer Entered
+{
+	uint entered;
+	uint waiting;
+};
 
 const float GRAVITY = 9.81;
 const float FIXED = 1.0e6; // fixed point: millionths
@@ -157,34 +167,22 @@ float random01(uint x)
 	return float(random(x) & 0xffffffu) / 16777216.0;
 }
 
-// The fall's height at a place along its way; level before its lip and beyond its foot.
-float height_at(float along)
+// How fast the river's water runs at a place across the lip, along the way and across it. Where it
+// stands beside the lip, water still creeps on, so that none that gets there stays for good.
+vec2 river_speed(float across)
 {
-	if (along <= profile[0].x)
-		return profile[0].y;
-	for (uint i = 1u; i < s.profile_count; i++) {
-		if (along < profile[i].x) {
-			vec2 a = profile[i - 1u];
-			vec2 b = profile[i];
-			return mix(a.y, b.y, (along - a.x) / max(b.x - a.x, 1e-4));
-		}
-	}
-	return profile[s.profile_count - 1u].y;
+	const float CREEP = 0.1; // metres a second
+	float at = clamp((across - lip[0].water.x) / lip[0].flow.z, 0.0, float(s.strips - 1u));
+	uint low = uint(at);
+	vec2 speed = mix(lip[low].flow.xy, lip[min(low + 1u, s.strips - 1u)].flow.xy, at - float(low));
+	return vec2(max(speed.x, CREEP), speed.y);
 }
 
-// Where its sides are across, at a place along its way.
-vec2 width_at(float along)
+// A speed along the way and across it, as a displacement in cells.
+vec3 displacement(vec2 speed)
 {
-	if (along <= widths[0].x)
-		return widths[0].yz;
-	for (uint i = 1u; i < s.width_count; i++) {
-		if (along < widths[i].x) {
-			vec4 a = widths[i - 1u];
-			vec4 b = widths[i];
-			return mix(a.yz, b.yz, (along - a.x) / max(b.x - a.x, 1e-4));
-		}
-	}
-	return widths[s.width_count - 1u].yz;
+	vec2 to = (way() * speed.x + across_way() * speed.y) * s.dt / s.cell;
+	return vec3(to.x, 0.0, to.y);
 }
 
 float ground_point(int column, int row)
@@ -219,8 +217,7 @@ vec3 ground_normal(vec2 place)
 }
 
 // Keeps a displacement in cells, from a place in the game's coordinates, from taking it into the
-// ground, out through the fall's sides or back past the lake's end; what slides along the ground
-// slows a little.
+// ground or back past where the river's water comes in; what slides along the ground slows a little.
 vec3 keep_in(vec3 game, vec3 d)
 {
 	vec3 to = game + d * s.cell;
@@ -233,9 +230,7 @@ vec3 keep_in(vec3 game, vec3 d)
 			d -= (d - n * dot(d, n)) * FRICTION;
 		}
 	}
-	float along = dot(to.xz, way());
-	float lake_end = profile[0].x - s.lake;
-	if (along < lake_end) {
+	if (dot(to.xz, way()) < s.lip - s.inlet) {
 		float back = dot(d.xz, way());
 		if (back < 0.0)
 			d.xz -= way() * back;
@@ -251,28 +246,6 @@ vec3 keep_in(vec3 game, vec3 d)
 	if (held.z != cells.z)
 		d.z = 0.0;
 	return d;
-}
-
-// The water's volume: above the ground and below the water's top, which is the lake's level before
-// the lip, the fall's profile down its face and the river's level beyond its foot; between the
-// fall's sides; from s.lake before the lip to s.lake beyond the foot.
-bool in_volume(vec3 place)
-{
-	float along = dot(place.xz, way());
-	if (along < profile[0].x - s.lake || along > profile[s.profile_count - 1u].x + s.lake)
-		return false;
-	vec2 sides = width_at(along);
-	float across = dot(place.xz, across_way());
-	if (across < sides.x || across > sides.y)
-		return false;
-	return place.y > ground_at(place.xz) && place.y <= height_at(along);
-}
-
-// How full of water the grid is at a place in the game's coordinates: 1 where it's at rest.
-float fullness(vec3 game)
-{
-	ivec3 node = ivec3(floor(to_cells(game)));
-	return node_inside(node) ? nodes[node_index(node)].w : 0.0;
 }
 )glsl";
 
@@ -299,8 +272,10 @@ void main()
 	uvec3 size = grid_size();
 	if (i >= size.x * size.y * size.z)
 		return;
-	if (i == 0u && s.iteration == 0u)
+	if (i == 0u && s.iteration == 0u) {
+		waiting = entered;
 		entered = 0u; // a new step: none has come in yet
+	}
 	uint at = i * 5u;
 	vec3 d = vec3(decode(grid_read(at)), decode(grid_read(at + 1u)), decode(grid_read(at + 2u)));
 	float mass = decode(grid_read(at + 3u));
@@ -312,23 +287,21 @@ void main()
 	d = mass < LEAST_MASS ? vec3(0.0) : d / mass;
 	ivec3 node = ivec3(i % size.x, (i / size.x) % size.y, i / (size.x * size.y));
 	vec3 game = to_game(vec3(node) + 0.5);
-	// The lake feeds the fall: its water runs towards the lip at least as fast as it comes in.
-	if (mass >= LEAST_MASS && dot(game.xz, way()) < profile[0].x) {
-		float towards = dot(d.xz, way());
-		float least = s.lip_speed * s.dt / s.cell;
-		if (towards < least)
-			d.xz += way() * (least - towards);
-	}
-	d = keep_in(game, d);
+	// Up to the lip the water runs as the river's does, whatever the falling water does.
+	if (mass >= LEAST_MASS && dot(game.xz, way()) < s.lip)
+		d = displacement(river_speed(dot(game.xz, across_way())));
+	else
+		d = keep_in(game, d);
 	nodes[i] = vec4(d, volume);
 }
 )glsl";
 
 // Each particle: from the second iteration on, its displacement and deformation from the grid
-// (G2P); on the last it moves, falls and starts again in the lake once it has run through. Then
-// its liquid constraint, and it scatters into the next grid (P2G).
+// (G2P); on the last it moves, falls and waits to come in again once it has run through. Then its
+// liquid constraint, and it scatters into the next grid (P2G).
 inline constexpr const char *FallWaterParticles = R"glsl(
 const float SINKING = 0.1; // the chance a step that a particle under the pool's surface drains
+const float RESERVE = 0.05; // of the particles, that should be waiting to come in
 const float SPRAY = 0.1; // of the water at rest around it, below which a particle is spray
 const float STILL_SPEED = 0.5; // metres a second: water this slow has come to rest
 void grid_add(uint at, int value)
@@ -339,51 +312,32 @@ void grid_add(uint at, int value)
 		atomicAdd(grid_a[at], value);
 }
 
-// Puts a waiting particle somewhere in the volume between from and to along the way, where the
-// water isn't already full unless crowded is allowed; false if none of the tries found room.
-bool put(uint i, float from, float to, bool crowded)
+// Has a particle come in with the river's water, some seconds ago: since then it has run to the lip
+// and fallen freely, down to the ground where it meets it. Each strip gets as many as its share of
+// the water. Where they come in is spread evenly, not by chance, so that the flow is the same every
+// moment: by the additive recurrence R2 (Martin Roberts, "The Unreasonable Effectiveness of
+// Quasirandom Sequences", 2018), in whole numbers, which stay exact however long it runs.
+void come_in(uint i, uint serial, float seconds)
 {
-	for (uint k = 0u; k < 16u; k++) {
-		uint seed = random(i * 9781u + s.frame * 6271u + k * 104729u);
-		float along = mix(from, to, random01(seed));
-		vec2 sides = width_at(along);
-		float across = mix(sides.x, sides.y, random01(seed + 1u));
-		vec2 at = way() * along + across_way() * across;
-		float bed = max(ground_at(at), s.drain_level);
-		vec3 place = vec3(at.x, mix(bed, height_at(along), random01(seed + 2u)), at.y);
-		if (in_volume(place) && (crowded || fullness(place) < 0.8)) {
-			positions[i] = vec4(place, 1.0);
-			vec2 flow = way() * s.lip_speed * s.dt / s.cell;
-			motions[i] = vec4(flow.x, 0.0, flow.y, 1.0);
-			for (uint c = 0u; c < 3u; c++)
-				deformations[i * 3u + c] = vec4(0.0);
-			return true;
-		}
-	}
-	return false;
-}
-
-// Puts a particle where steady water would be: it left the lip some time ago, at a random depth and
-// place across it, at the lake's speed, and has fallen freely since, sliding down the ground where
-// it meets it. Times are spread evenly, as the water passes in a steady flow, so more of it is
-// near the lip, where it's slow.
-void already_falling(uint i)
-{
-	uint seed = random(i * 7727u + 31u);
-	float height = profile[0].y - s.pool;
-	float time = sqrt(2.0 * max(height, 0.0) / GRAVITY) * random01(seed);
-	float lip = profile[0].x;
-	vec2 sides = width_at(lip);
-	float across = mix(sides.x, sides.y, random01(seed + 1u));
-	vec2 start = way() * lip + across_way() * across;
-	float bed = ground_at(start);
-	float top = mix(bed, profile[0].y, random01(seed + 2u));
-	float along = lip + s.lip_speed * time;
-	vec2 at = way() * along + across_way() * across;
-	float y = max(top - 0.5 * GRAVITY * time * time, ground_at(at));
-	positions[i] = vec4(at.x, y, at.y, 1.0);
-	vec3 velocity = vec3(way().x * s.lip_speed, -GRAVITY * time, way().y * s.lip_speed);
-	motions[i] = vec4(velocity * s.dt / s.cell, 1.0);
+	const float WHOLE = 4294967296.0;
+	float share = min(float(serial * 3242174889u) / WHOLE, 0.999999); // rounded, it could be 1
+	float down = float(serial * 2447445414u) / WHOLE;
+	uint k = 0u;
+	while (k + 1u < s.strips && lip[k].water.w <= share)
+		k++;
+	Strip strip = lip[k];
+	float before = k > 0u ? lip[k - 1u].water.w : 0.0;
+	float part = clamp((share - before) / max(strip.water.w - before, 1e-9), 0.0, 1.0);
+	float across = strip.water.x + (part - 0.5) * strip.flow.z;
+	float falling = max(seconds - s.inlet / max(strip.flow.x, 1e-3), 0.0);
+	vec2 at = way() * (s.lip - s.inlet + strip.flow.x * seconds)
+			+ across_way() * (across + strip.flow.y * seconds);
+	float y = strip.water.y - strip.water.z * down - 0.5 * GRAVITY * falling * falling;
+	vec3 cells = to_cells(vec3(at.x, max(y, ground_at(at)), at.y));
+	positions[i] = vec4(to_game(clamp(cells, vec3(GUARD), vec3(grid_size()) - GUARD)), 1.0);
+	vec3 d = displacement(strip.flow.xy);
+	d.y = -GRAVITY * falling * s.dt / s.cell;
+	motions[i] = vec4(d, 1.0);
 	for (uint c = 0u; c < 3u; c++)
 		deformations[i * 3u + c] = vec4(0.0);
 }
@@ -394,22 +348,16 @@ void main()
 	if (i >= s.count)
 		return;
 	bool last = s.iteration + 1u == s.iterations;
-	float lake_end = profile[0].x - s.lake;
 	if (positions[i].w < 0.5) {
-		// On the first step the water is already flowing when the playfield appears: the first
-		// s.quota of the particles (the fall's share of the volume) are on their way down, and the
-		// rest fill the river above the lip, from its bed to its level, running towards the lip.
-		if (s.frame <= 1u) {
-			if (last && i < s.quota)
-				already_falling(i);
-			else if (last)
-				put(i, lake_end, profile[0].x, true);
+		if (!last)
 			return;
+		// As many come in as the river brings in a step, one after the other. On the first step they
+		// are all those that are on their way down, the first of them the longest.
+		uint ticket = atomicAdd(entered, 1u);
+		if (ticket < s.quota) {
+			float after = float(s.quota - ticket) - 0.5;
+			come_in(i, s.serial + ticket, after * lip[0].flow.w);
 		}
-		// Drained: back into the river above the lip wherever it isn't full, as the river upstream
-		// keeps it at its plane's level, so that its whole depth runs over the lip with its push.
-		if (last)
-			put(i, lake_end, profile[0].x - s.cell, false);
 		return;
 	}
 	vec3 game = positions[i].xyz;
@@ -456,26 +404,33 @@ void main()
 			p += d;
 			game = to_game(p);
 			d.y -= GRAVITY * s.dt * s.dt / s.cell;
-			// Ran out through the river or drained: it waits to come back in at the lake. Under
-			// the pool's surface it drains a little at a time, so that a layer stays there for
-			// the fall to meet and the rest goes back to the lake.
+			// Ran out through the river or drained: it waits to come in again. Under the pool's
+			// surface it drains a little at a time, so that a layer stays there for the fall to meet.
 			// Water that has come to rest above it, in a hollow, drains the same way: otherwise the
-			// hollow keeps it for good, and the lake runs dry.
-			bool still = length(d) * s.cell / s.dt < STILL_SPEED;
-			bool sunk = (game.y < s.pool || still)
-					&& random01(random(i * 7919u + s.frame * 104729u)) < SINKING;
+			// hollow keeps it for good, and none is left to come in. Not the river's own.
+			bool still = length(d) * s.cell / s.dt < STILL_SPEED && dot(game.xz, way()) > s.lip;
+			// When few are left to come in, water that has landed on the rock goes too, the sooner the
+			// fewer there are: the river's flow over the lip never stops for it.
+			float landed = 0.0;
+			if (dot(game.xz, way()) > s.lip && game.y < ground_at(game.xz) + 0.5 * s.cell)
+				landed = 1.0 - min(float(waiting) / (RESERVE * float(s.count)), 1.0);
+			float chance = SINKING * (game.y < s.pool || still ? 1.0 : landed);
+			bool sunk = random01(random(i * 7919u + s.frame * 104729u)) < chance;
 			if (sunk || game.y < s.drain_level || dot(game.xz, way()) > s.beyond) {
 				positions[i].w = 0.0;
 				return;
 			}
-			// Out of the ground, and not back past the lake's end; nothing holds it at the sides.
-			float ground = ground_at(game.xz);
-			if (game.y < ground)
-				game.y = ground;
-			float along = max(dot(game.xz, way()), lake_end);
+			// Out of the ground, and not back past where it came in; nothing holds it at the sides.
+			// Up to the lip it's the river's, which has its own bed.
+			float along = max(dot(game.xz, way()), s.lip - s.inlet);
 			float across = dot(game.xz, across_way());
 			game.xz = way() * along + across_way() * across;
-			d = keep_in(game, d);
+			if (along < s.lip) {
+				d = displacement(river_speed(across));
+			} else {
+				game.y = max(game.y, ground_at(game.xz));
+				d = keep_in(game, d);
+			}
 			p = clamp(to_cells(game), vec3(GUARD), vec3(grid_size()) - GUARD);
 			game = to_game(p);
 			weights_at(p, w, first);
@@ -568,7 +523,7 @@ void main()
 
 // The water's volume at each point of the density map, from the grid's nodes with the same
 // B-spline weights the particles use: a smooth field the drawing finds the surface in. Only the
-// particles' water is in it: the lake above the lip is the lake's own plane.
+// particles' water is in it: the river above the lip has its own surface.
 inline constexpr const char *FallWaterDensityMap = R"glsl(
 const float FADE = 0.85; // of the water drawn last frame that's still drawn where it has gone
 

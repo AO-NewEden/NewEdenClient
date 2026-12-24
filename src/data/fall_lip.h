@@ -7,13 +7,34 @@
 
 #include <optional>
 #include <span>
+#include <vector>
 
 namespace neweden {
+
+// The water that comes over one strip of a fall's lip, Width metres of it.
+struct LipFlow
+{
+    static constexpr float Width = 0.5f;
+
+    float across = 0; // of the strip's middle, as FallGuide has it
+    float level = 0; // of its surface
+    float depth = 0; // metres; 0 where no water comes
+    float along = 0; // how fast it runs, metres a second: on the fall's way, never back,
+    float aside = 0; // and across it
+};
+
+// Cubic metres of water a second.
+double dischargeOf(std::span<const LipFlow> flow);
+
+// How fast the water that comes over runs along the fall's way, on the whole; still water beside it
+// doesn't count. 0 if none comes.
+float speedOf(std::span<const LipFlow> flow);
 
 // Where a river's simulated water comes to the edge that it falls over. The river sinks towards its
 // falls, so that this is lower than the game's plane there, and the edge is the ground's own.
 struct FallLip
 {
+    std::vector<LipFlow> flow; // from left to right, with no strip left out
     float along = 0; // on the fall's way, as FallGuide has it
     float left = 0; // across: how wide the water is there
     float right = 0;
@@ -25,7 +46,7 @@ struct FallLip
 std::optional<FallLip> findFallLip(const FallGuide &fall, const RiverGrid &grid,
                                    std::span<const ShallowWater::Cell> water);
 
-// The fall from that lip: down in the curve that water falls in, and on to the pool.
+// The fall from that lip: down in the curve that water falls in at its speed, and on to the pool.
 FallGuide fallFrom(const FallGuide &fall, const FallLip &lip);
 
 } // namespace neweden

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
+#include "fall_lip.h"
 #include "fluid_surface_effect.h"
 #include "liquid_shape.h"
 #include "liquid_surface.h"
@@ -38,6 +39,9 @@ struct WaterFall
     // Which river's water falls there, if the guide starts at that river's own lip (fallFrom());
     // -1 if it's the game's own.
     std::int32_t grid = -1;
+    // That river's water at the lip, which is what falls. Empty if it's the game's own: then as much
+    // comes as stands between the ground and the level there.
+    std::vector<LipFlow> flow{};
 };
 
 // What all falls of a playfield have in common on the graphics card: their kernels and the ground.
@@ -77,10 +81,12 @@ public:
     static std::vector<WaterFall> findFalls(std::span<const WaterTriangle> water,
                                             const PlayfieldGround &ground);
 
-    // Simulates the fall. Count is how many particles carry its water, at least 1. Returns false
-    // and sets error if it can't run. The water looks like the playfield's lakes.
+    // Simulates the fall. Count is the most particles that carry its water, at least 1. Returns
+    // false and sets error if it can't run. The water looks like the playfield's lakes. It's already
+    // falling then: it's run on until it falls as it's going to, which waits for the device, but no
+    // longer than about this many seconds.
     bool load(const WaterFall &fall, const std::shared_ptr<const FallKernels> &kernels,
-              std::uint32_t playfield, std::uint32_t count, std::string &error);
+              std::uint32_t playfield, std::uint32_t count, double longest, std::string &error);
 
     // The water mirrors the sky, which is as bright as RubiKaSky::daylight(), and the sun, which
     // shines from its light; null for none.
@@ -102,7 +108,15 @@ protected:
 private:
     struct Settings; // the kernels' push constant
 
+    // As load(), without running it on. InAir is how many of the particles, of 1, are on their way
+    // down at a time if they fall freely.
+    bool setUp(const WaterFall &fall, const std::shared_ptr<const FallKernels> &kernels,
+               std::uint32_t playfield, std::uint32_t count, double inAir, std::string &error);
     void step(double seconds);
+    void run(int steps, bool draws);
+    // Runs the water on until what the first step put there has gone by, or for about longest
+    // seconds, or until it runs short of particles.
+    void runOn(double longest);
     void freeAll();
     // The density map, read back from the GPU on the render thread: hands it to buildSheet() on
     // the main thread.
@@ -121,8 +135,14 @@ private:
     std::uint32_t m_flip = 0; // which of the two grids the particles scattered into last
     float m_cell = 0; // metres between the grid's nodes
     std::array<std::uint32_t, 3> m_gridSize{};
-    std::uint32_t m_profileCount = 0;
-    std::uint32_t m_widthCount = 0;
+    std::uint32_t m_strips = 0; // of the lip
+    float m_lip = 0; // along
+    float m_inlet = 0; // metres before it that the river's water comes in at
+    double m_perStep = 0; // particles that the river brings in each step
+    double m_due = 0; // of those, the part of one that's left over
+    std::uint32_t m_serial = 0; // of the next one to come in
+    double m_seconds = 0; // that water takes to fall
+    bool m_runsShort = false; // whether hardly any particles are left to come in
     std::array<float, 2> m_way{};
     float m_drainLevel = 0;
     float m_pool = 0; // the level of the pool it falls into
@@ -130,7 +150,7 @@ private:
     WaterLook m_look; // of the playfield's lakes
     // The water's volume, from the grid, at points in the grid's box.
     godot::RID m_map;
-    double m_fallingShare = 0; // of the volume, beyond the lip: the particles falling at the start
+    godot::RID m_entered; // of the buffers: how many particles asked to come in, in the last step
     std::array<float, 3> m_corner{}; // of the grid's box, in the game's coordinates
     float m_mapCell = 0; // metres between its points
     std::array<std::uint32_t, 3> m_mapSize{};

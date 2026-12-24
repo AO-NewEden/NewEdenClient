@@ -274,6 +274,37 @@ std::vector<RiverGrid> findRiverGrids(const RiverNetwork &network,
             }
         }
 
+        // A lake feeds a river at its head. Wet points that no head joins to are the river's own,
+        // beside its course: a bay, or a corner of it at the edge that it falls over. Kept at a
+        // level, they would be a spring there.
+        std::vector<std::size_t> joined;
+        for (std::size_t i = 0; i < kinds.size(); ++i) {
+            if (kinds[i] == Kind::Head)
+                joined.push_back(i);
+        }
+        std::vector<bool> isFed(kinds.size());
+        while (!joined.empty()) {
+            const std::uint32_t point = body.points[joined.back()];
+            joined.pop_back();
+            const long column = point % ground.gridWidth, row = point / ground.gridWidth;
+            for (long r = std::max(row - 1, 0l); r <= std::min(row + 1, long(ground.gridHeight) - 1); ++r) {
+                for (long c = std::max(column - 1, 0l);
+                     c <= std::min(column + 1, long(ground.gridWidth) - 1); ++c) {
+                    const auto found = indexOf.find(std::uint32_t(r) * ground.gridWidth
+                                                    + std::uint32_t(c));
+                    if (found == indexOf.end() || kinds[found->second] != Kind::Lake
+                        || isFed[found->second])
+                        continue;
+                    isFed[found->second] = true;
+                    joined.push_back(found->second);
+                }
+            }
+        }
+        for (std::size_t i = 0; i < kinds.size(); ++i) {
+            if (kinds[i] == Kind::Lake && !isFed[i])
+                kinds[i] = Kind::Channel;
+        }
+
         // Where the water leaves: the points of each spill that a reach ends at, with the level
         // of the water it runs into there, or none at a drop.
         std::unordered_map<std::uint32_t, float> leaves;

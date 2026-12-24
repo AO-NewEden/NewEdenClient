@@ -402,6 +402,7 @@ bool PlayfieldTest::startFalls(const Rivers &rivers, std::vector<FallFoot> &feet
             } else if (const auto lip = findFallLip(game, rivers.grids[i], rivers.water[i])) {
                 fall.guide = fallFrom(game, *lip);
                 fall.grid = std::int32_t(i);
+                fall.flow = lip->flow;
             }
         }
         if (fall.guide.poolLevel) {
@@ -421,10 +422,14 @@ bool PlayfieldTest::startFalls(const Rivers &rivers, std::vector<FallFoot> &feet
     const std::shared_ptr<const FallKernels> kernels = FallKernels::create(m_ground, error);
     if (!kernels)
         return false;
-    for (const WaterFall &fall : falls) {
+    constexpr double LongestWait = 3; // seconds, for all of them, that each has an even share of
+    const auto started = std::chrono::steady_clock::now();
+    for (std::size_t i = 0; i < falls.size(); ++i) {
         auto *water = memnew(FallWater);
         add_child(water);
-        if (!water->load(fall, kernels, std::uint32_t(m_playfield), m_fallWater, error))
+        const std::chrono::duration<double> waited = std::chrono::steady_clock::now() - started;
+        const double share = (LongestWait - waited.count()) / double(falls.size() - i);
+        if (!water->load(falls[i], kernels, std::uint32_t(m_playfield), m_fallWater, share, error))
             return false;
         m_shownWaters.push_back(water);
     }

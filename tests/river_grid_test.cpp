@@ -219,6 +219,34 @@ TEST_CASE("A lake in a river's grid is kept at its plane's level")
     CHECK(kept > 0);
 }
 
+TEST_CASE("A river's bay is no lake: its water runs free")
+{
+    // Beside the channel, behind a wall, with its mouth at column 17.
+    const auto isBay = [](int column, int row) {
+        return (column == 17 && row == 12) || (column >= 17 && column <= 21 && (row == 13 || row == 14));
+    };
+    PlayfieldGround ground = lakeGround(10);
+    for (int row = 0; row < int(Rows); ++row) {
+        for (int column = 0; column < int(Columns); ++column) {
+            if (isBay(column, row))
+                ground.heights[std::size_t(row) * Columns + std::size_t(column)] = 25;
+        }
+    }
+    const std::vector<WaterBody> bodies = findWaterBodies(lakeWater(10, true), ground);
+    const auto grids = findRiverGrids(findRiverNetwork(bodies, ground, 20), bodies, ground, 1);
+    REQUIRE(grids.size() == 1);
+    for (int column = 19; column <= 21; ++column) {
+        const auto cell = cellAt(grids[0], float(column) * Cell + 0.25f, 13.5f * Cell + 0.25f);
+        REQUIRE(cell);
+        CHECK(grids[0].levels[*cell] == Approx(30));
+        CHECK(std::isnan(grids[0].held[*cell]));
+    }
+    // The lake still is one.
+    const auto lake = cellAt(grids[0], 13 * Cell + 0.25f, 9 * Cell + 0.25f);
+    REQUIRE(lake);
+    CHECK(grids[0].held[*lake] == Approx(30));
+}
+
 TEST_CASE("Another body's water in a river's grid is kept at its level")
 {
     const Scene scene = sceneOf(10, 1, false);
