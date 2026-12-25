@@ -8,5 +8,6 @@ void main()
 	ivec2 pixel = pixel_of(i);
 	imageStore(mist, pixel, uvec4(0u));
 	imageStore(coverage, pixel, uvec4(0u));
-	imageStore(behind, pixel, imageLoad(picture, pixel));
+	if (s.draws_surface == 1u) // only march.comp looks at it
+		imageStore(behind, pixel, imageLoad(picture, pixel));
 }

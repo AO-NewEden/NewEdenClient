@@ -128,8 +128,25 @@ private:
     static void passOn(const godot::PackedByteArray &bytes, std::uint64_t fall);
     void startSheet(const godot::PackedByteArray &bytes);
     // The arrays of the sheet's mesh, by m_volumeBytes as it was at this step; empty if it has none.
-    // Changes only m_found, m_thick and m_foundFrame, and one runs at a time.
+    // Changes only m_found, m_thick, m_wet, m_foundFrame and m_isOnRock, and one runs at a time.
     godot::Array buildSheet(std::uint32_t frame);
+    // For each point of the sheet, row by row from the cut on. Thick is only for those below the lip.
+    struct Sheet
+    {
+        std::vector<std::array<float, 3>> grid; // along, height, across
+        std::vector<float> clear; // metres clear of the rock
+        std::vector<float> thick; // metres from its front to its back
+        std::vector<float> inside; // metres in from its side
+        std::vector<float> lipAt; // the level at the lip above it
+        std::vector<float> made; // and that of the sheet's first row
+        std::array<float, 2> water{}; // from where to where across there's water in the river's picture
+        bool followsWater = false; // each column is the way of its water, FallPath::Spacing a row
+    };
+    // The sheet of water that mostly runs down the rock: along the ways that it takes there, from the
+    // rows before the lip and the columns that it comes over in.
+    godot::Array sheetOnRock(std::vector<std::array<float, 3>> grid, std::size_t firstFlowing,
+                             std::size_t lastFlowing) const;
+    godot::Array meshOf(const Sheet &sheet) const;
     void showSheet(const godot::Array &arrays);
     // The water's volume at a place in the game's coordinates, in the map's units (630 full).
     float volumeAt(float x, float y, float z) const;
@@ -185,10 +202,14 @@ private:
     godot::ReflectionProbe *m_probe = nullptr; // what the water mirrors of the gorge around it
     godot::PackedByteArray m_volumeBytes; // the density map, as read back last
     // For each point of the sheet below the lip, as evened out over time: metres from the rock to the
-    // water's front, and from there to its back. And the step that they are from.
+    // water's front, and from there to its back; and how much of the time there was water, from 0 to
+    // 1. And the step that they are from.
     std::vector<float> m_found;
     std::vector<float> m_thick;
+    std::vector<float> m_wet;
     std::uint32_t m_foundFrame = 0;
+    // Whether most of the water runs down the rock instead of falling free of it; by the first sheet.
+    std::optional<bool> m_isOnRock;
     // Whether a read of the density map is on its way, or the sheet from it.
     std::atomic<bool> m_reading = false;
     godot::Array m_sheetArrays; // from the last buildSheet() in the background

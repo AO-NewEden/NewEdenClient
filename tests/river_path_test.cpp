@@ -221,10 +221,11 @@ TEST_CASE("Water wider than a river is a waterway where its level falls, and lak
 {
     const PlayfieldGround ground = riverGround(10);
     const float widest = 12; // the basin is wider
-    // Level at 30: all lake.
+    // Level at 30, above water that is hardly lower: all lake.
     {
-        const std::vector<WaterBody> bodies = findWaterBodies(riverWater(10), ground);
-        CHECK(findRiverNetwork(bodies, ground, widest).reaches.empty());
+        const PlayfieldGround level = riverGround(27.5f);
+        const std::vector<WaterBody> bodies = findWaterBodies(riverWater(27.5f), level);
+        CHECK(findRiverNetwork(bodies, level, widest).reaches.empty());
     }
     // The same water with its plane falling from 31 at column 1 to 30 at column 23: it runs.
     std::vector<WaterTriangle> water;
@@ -242,6 +243,24 @@ TEST_CASE("Water wider than a river is a waterway where its level falls, and lak
     for (const RiverPath::Point &point : reach.points) {
         if (point.x < 23 * Cell) // in the basin, before the gully
             CHECK(point.left + point.right > widest);
+    }
+}
+
+TEST_CASE("A lake that is wide right up to a fall is a waterway just before it")
+{
+    const PlayfieldGround ground = riverGround(10);
+    const float widest = 12; // the basin is wider
+    const std::vector<WaterBody> bodies = findWaterBodies(riverWater(10), ground);
+    const RiverNetwork network = findRiverNetwork(bodies, ground, widest);
+    REQUIRE(network.reaches.size() == 1);
+    const RiverPath &reach = network.reaches[0];
+    CHECK(reach.end == RiverPath::End::Drop);
+    REQUIRE(reach.points.size() >= 2);
+    for (const RiverPath::Point &point : reach.points) {
+        CHECK(point.x > 15 * Cell); // the rest is lake
+        CHECK(point.way[0] > 0);
+        // As wide as the gully that it falls into, not as the lake.
+        CHECK(point.left + point.right <= widest);
     }
 }
 
@@ -381,6 +400,26 @@ TEST_CASE("Two falls into the same water below: their water comes together there
                 || (inLower && endingAt(network, node) == 2 && beginningAt(network, node) == 1);
     }
     CHECK(isJoined);
+}
+
+TEST_CASE("Level water beside lower ground stands still if it's connected to no other water")
+{
+    // The river's channel and the gully beside its end, with no pool below.
+    const PlayfieldGround ground = riverGround(10);
+    std::vector<WaterTriangle> water;
+    addPlane(water, 1, 6, 23, 13, 30);
+    std::vector<WaterBody> bodies = findWaterBodies(water, ground);
+    REQUIRE(bodies.size() == 1);
+    REQUIRE(!bodies[0].spills.empty());
+    REQUIRE(!bodies[0].spillsInto[0].has_value());
+    CHECK(findRiverNetwork(bodies, ground).reaches.empty());
+
+    // The same water runs if its planes fall towards the gully.
+    const float x0 = 1 * Cell, x1 = 23 * Cell, z0 = 6 * Cell, z1 = 13 * Cell;
+    water = {{StillLiquid::Plain, {{{x0, 31, z0}, {x1, 30, z0}, {x1, 30, z1}}}},
+             {StillLiquid::Plain, {{{x0, 31, z0}, {x1, 30, z1}, {x0, 31, z1}}}}};
+    bodies = findWaterBodies(water, ground);
+    CHECK(findRiverNetwork(bodies, ground).reaches.size() == 1);
 }
 
 TEST_CASE("A pond that spills nowhere has no waterway")

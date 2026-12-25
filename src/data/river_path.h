@@ -33,8 +33,9 @@ struct RiverPath
     };
 
     // How it ends: where the river forks or another reach joins it; on the water of a body at
-    // about its own level; or at a large drop, where its water falls.
-    enum class End { Junction, Level, Drop };
+    // about its own level; at a large drop, where its water falls; or at the playfield's edge, where
+    // it runs on out of it.
+    enum class End { Junction, Level, Drop, Edge };
 
     std::size_t body = 0; // whose water it is, of those given
     std::vector<Point> points; // from upstream down, a ground cell apart
@@ -44,6 +45,9 @@ struct RiverPath
     std::optional<std::size_t> spill; // which of the body's spills it runs to, if it ends at one
     float drop = 0; // metres down to the water it runs into; 0 if it runs into none
     std::optional<std::size_t> into; // the body it runs into
+    // The body's points at the playfield's edge that it runs out over, if it ends there: indices
+    // into its points.
+    std::vector<std::size_t> edge;
 };
 
 // Where reaches begin, end and meet.
@@ -63,10 +67,11 @@ struct RiverNetwork
 };
 
 // A body's water runs from where it comes in (where a body above spills into it, or else from its
-// far end) to every place it leaves; if it leaves nowhere but its planes slope, to where they are
-// lowest. Widest is how many metres from bank to bank a river may be:
+// far end) to every place it leaves; if it spills nowhere but its planes slope, out over the
+// playfield's edge where they reach that lower down, or else to where they are lowest. Level water
+// that no other water runs into, and that runs into none, stands still and has no waterway. Widest is how many metres from bank to bank a river may be:
 // wider water is lake, unless its planes' level has begun to fall below the body's highest, which
-// is running water however wide. A reach is cut where it comes into lake, and only reaches that
+// is running water however wide, or it falls far down there, as over a dam. A reach is cut where it comes into lake, and only reaches that
 // lead to a place where the water leaves, by themselves or through others, are waterways: the
 // water between a lake's islands is none. A bank is looked for up to four times widest away.
 // LargeDrop is how many metres down the water below must lie for a reach to end in a fall.

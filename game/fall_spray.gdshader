@@ -13,6 +13,7 @@ render_mode cull_disabled, world_vertex_coords, depth_draw_never, shadows_disabl
 uniform sampler2D mist_noise : filter_linear_mipmap, repeat_enable;
 uniform sampler2D scene_depth : hint_depth_texture, filter_nearest, repeat_disable;
 uniform float farthest = 500.0; // metres
+uniform vec3 white_tint = vec3(1.0); // as liquid.gdshader's: the mist carries less than the water
 
 varying flat int kind;
 varying float shown; // how much of it is left, from 1 to 0
@@ -71,7 +72,7 @@ void vertex()
 void fragment()
 {
 	vec2 corner = UV * 2.0 - 1.0;
-	ALBEDO = working(vec3(0.86, 0.9, 0.92));
+	ALBEDO = working(vec3(0.86, 0.9, 0.92) * mix(vec3(1.0), white_tint, 0.5));
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.0;
 	if (kind == 1) {

@@ -51,9 +51,14 @@ uniform float river_waves : hint_range(0.0, 1.0) = 0.27; // how steep they are w
 uniform float wave_light : hint_range(0.0, 1.0) = 1.0; // how much the light on their sides shows
 uniform vec3 river_colour : source_color = vec3(0.09, 0.2, 0.24);
 uniform vec3 foam_colour : source_color = vec3(0.82, 0.86, 0.88);
+// What the water carries: how much of a fall's face shows the water's own colour and not the sky's.
+uniform float murky : hint_range(0.0, 1.0) = 0.0;
 // How much foam begins to show, and how much more than that covers half of the water. No amount covers
 // all of it, so that the foam of a fall opens up little by little as it drifts away.
 uniform vec2 foam_shows = vec2(0.08, 0.2);
+// How much gathers right at what stands in water that runs a metre a second. It goes by the square of
+// the speed, up to twice as much.
+uniform float foam_gathers = 0.6;
 // Falling water turns white where it stands this many metres clear of the rock: where that begins,
 // and where it's complete.
 uniform vec2 white_clear = vec2(1.4, 3.6);
@@ -77,6 +82,8 @@ varying float inside_side; // CUSTOM0.w
 varying vec2 on_surface; // CUSTOM2.xy
 varying vec2 running; // metres a second
 varying float foam; // as river_picture has it, see foam_shows
+// Its place in river_picture, metres between two of that river's texels, and 1; 0 where it has none.
+varying vec4 on_river;
 
 // As noise(), without its finest bumps, so that what is made of it has rounded edges. Pixel is how
 // much of the place one of the screen covers.
@@ -117,18 +124,27 @@ void vertex()
 	on_surface = CUSTOM2.xy;
 	running = vec2(0.0);
 	foam = 0.0;
+	on_river = vec4(0.0);
 	if (has_rivers && CUSTOM1.z > 0.0) {
 		vec4 water = river_water_at(CUSTOM1.xy);
 		if (water.a >= 0.0) {
 			float doubled = floor(CUSTOM1.z * 0.5);
 			float counts = CUSTOM1.z - 2.0 * doubled;
 			vec3 up = river_normal_at(CUSTOM1.xy, water.r, river_cell * exp2(doubled));
-			VERTEX.y += (water.r - CUSTOM1.w) * counts;
-			NORMAL = normalize(mix(NORMAL, up, counts));
+			// What stands so far from it is another water, such as a film that runs down the cliff
+			// beside a pool: it doesn't pull this one up there.
+			// A fall's sheet only goes along less far, or there would be a groove in it.
+			bool sheet = dot(way_down, way_down) > 0.01;
+			float higher = water.r - CUSTOM1.w;
+			float same = sheet ? counts : counts * (1.0 - smoothstep(1.0, 2.0, abs(higher)));
+			VERTEX.y += clamp(higher, -1.0, 1.0) * same;
+			NORMAL = normalize(mix(NORMAL, up, same));
 			// A fall takes the river's speed and its foam along, all the way down.
 			float along = dot(way_down, way_down) > 0.01 ? 1.0 : counts;
 			running = water.gb * along;
 			foam = water.a * along;
+			if (dot(way_down, way_down) <= 0.01)
+				on_river = vec4(CUSTOM1.xy, river_cell * exp2(doubled), 1.0);
 		}
 	}
 	world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -177,13 +193,14 @@ vec4 scum_at(vec2 place, float below, out float sunken)
 	return vec4(colour, smoothstep(-0.015, 0.02, above + rough * 0.14));
 }
 
-// How far a place in view space lies behind what is on the screen there; below zero in front of it.
-float behind_screen(vec3 place, mat4 to_screen, mat4 from_screen, out vec2 uv)
+// How far a place lies behind what is on the screen there; below zero in front of it. The place is
+// there on the way to the screen (x, y and w of its projection), and z in view space. From_depth has
+// what of the inverse projection turns a depth into a distance.
+float behind_screen(vec3 there, float z, vec4 from_depth, out vec2 uv)
 {
-	vec4 there = to_screen * vec4(place, 1.0);
-	uv = there.xy / there.w * 0.5 + 0.5;
-	vec4 shown = from_screen * vec4(uv * 2.0 - 1.0, textureLod(depth, uv, 0.0).r, 1.0);
-	return shown.z / shown.w - place.z;
+	uv = there.xy / there.z * 0.5 + 0.5;
+	float shown = textureLod(depth, uv, 0.0).r;
+	return (from_depth.x * shown + from_depth.y) / (from_depth.z * shown + from_depth.w) - z;
 }
 
 // What the water mirrors, as far as the screen shows it. Its alpha is 0 where that is only sky, and
@@ -195,23 +212,27 @@ vec4 mirrored(vec3 from, vec3 towards, mat4 to_screen, mat4 from_screen)
 	float near = 0.0;
 	float far = 0.3;
 	vec2 uv;
+	// The way there is straight on its way to the screen too, so it's projected once, not each step.
+	vec3 start = (to_screen * vec4(from, 1.0)).xyw;
+	vec3 goes = (to_screen * vec4(towards, 0.0)).xyw;
+	vec4 from_depth = vec4(from_screen[2].z, from_screen[3].z, from_screen[2].w, from_screen[3].w);
 	for (int i = 0; i < Steps; i++) {
-		vec3 place = from + towards * far;
-		if (place.z > -0.1)
+		float z = from.z + towards.z * far;
+		if (z > -0.1)
 			break; // behind the camera
-		float hidden = behind_screen(place, to_screen, from_screen, uv);
+		float hidden = behind_screen(start + goes * far, z, from_depth, uv);
 		if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0))))
 			break;
 		// Something far in front of the place doesn't show what is there.
 		if (hidden > 0.0 && hidden < 0.5 + (far - near) * 2.0) {
 			for (int j = 0; j < 5; j++) {
 				float middle = (near + far) * 0.5;
-				if (behind_screen(from + towards * middle, to_screen, from_screen, uv) > 0.0)
+				if (behind_screen(start + goes * middle, from.z + towards.z * middle, from_depth, uv) > 0.0)
 					far = middle;
 				else
 					near = middle;
 			}
-			behind_screen(from + towards * far, to_screen, from_screen, uv);
+			behind_screen(start + goes * far, from.z + towards.z * far, from_depth, uv);
 			vec2 inside = smoothstep(vec2(0.0), vec2(0.08), uv)
 					* smoothstep(vec2(0.0), vec2(0.08), 1.0 - uv);
 			return vec4(textureLod(screen, uv, 0.0).rgb, inside.x * inside.y);
@@ -322,6 +343,8 @@ void fragment()
 	int look = clamp(int(UV2.x - 0.5), 0, 4);
 	bool swamp = lake && look == 4;
 	bool mirrors = lake && UV2.y > 1.5;
+	float carries = lake && look == 0 ? murky : 0.0; // only plain water
+	vec3 whitest = lake ? foam_colour : vec3(0.95); // a fall's white is foam too
 	// How much of it is ice: water that lies flat, not that of a fall.
 	float ice = frozen && UV2.x > 0.5 && !toxic
 			? smoothstep(0.88, 0.97, surface.y) * (1.0 - smoothstep(0.0, 0.2, UV.y)) : 0.0;
@@ -414,7 +437,9 @@ void fragment()
 		// it, sharp, and mirrors the sky all over it as a rough surface does, which is the blue
 		// the river has seen from above.
 		float falling = smoothstep(0.0, 1.5, fallen_by);
-		RADIANCE.a *= 1.0 - falling;
+		// Murky water shows what it carries there instead.
+		RADIANCE.rgb = mix(RADIANCE.rgb, lake_middle[0] * 1.5 * daylight * glint, falling * carries);
+		RADIANCE.a = mix(RADIANCE.a, carries, falling);
 		ROUGHNESS = mix(ROUGHNESS, 0.4, falling);
 	}
 	if (lake && look == 3) {
@@ -433,9 +458,16 @@ void fragment()
 	}
 	// Foam, where the current is thrown about or a fall lands, and on along it until it fades, over
 	// the next fall too. Ice has none, nor has water that scum or duckweed covers.
-	float over = lake && look < 3 ? max(foam - foam_shows.x, 0.0) : 0.0;
+	// It gathers against what stands in the current, by how hard that strikes it.
+	float strikes = has_standing && foam > 0.0 && on_river.w > 0.999
+			? river_standing_at(on_river.xy, running, on_river.z) : 0.0;
+	float gathered = foam + strikes * min(dot(running, running), 2.0) * foam_gathers;
+	float over = lake && look < 3 ? max(gathered - foam_shows.x, 0.0) : 0.0;
 	float thick = over / (over + foam_shows.y) * (1.0 - ice);
-	thick *= smoothstep(0.1, 0.8, thickness); // a film of water on the rock carries none
+	// A film of water on the rock carries none; but by a pillar the eye only looks through little water,
+	// and what runs over a fall's lip and down a cliff is thin and takes the river's foam along.
+	thick *= max(max(smoothstep(0.1, 0.8, thickness), smoothstep(0.05, 0.4, strikes)),
+			falls ? smoothstep(0.02, 0.15, thickness) : 0.0);
 	if (thick > 0.0) {
 		float bright;
 		float white = river_foam_at(place, running, fall, thick, bright);
@@ -525,9 +557,11 @@ void fragment()
 		vec3 lumpy = normalize(surface - across_face * steep.x - down_face * steep.y);
 		NORMAL = normalize(mix(NORMAL, facing_normal(lumpy, from_behind, VIEW, VIEW_MATRIX, 0.08), white));
 		float lit = smoothstep(-0.1, 1.1, torn);
-		ALBEDO = mix(ALBEDO, mix(vec3(0.42, 0.53, 0.62), vec3(0.95), lit), white);
+		// What the water carries shows most where the white is thin, between the clumps.
+		vec3 between = mix(vec3(0.42, 0.53, 0.62), lake_shallow[look] * 1.6, carries);
+		ALBEDO = mix(ALBEDO, mix(between, whitest, lit), white);
 		// Water full of air passes the daylight on through it: it's bright in the shade too.
-		EMISSION = mix(EMISSION, vec3(0.85, 0.92, 1.0) * mix(0.06, 0.22, lit) * daylight, white);
+		EMISSION = mix(EMISSION, whitest * mix(0.06, 0.22, lit) * daylight, white);
 		ROUGHNESS = mix(ROUGHNESS, 0.9, white);
 		SPECULAR *= 1.0 - white * 0.8;
 		ALPHA = max(ALPHA, white) * whole;

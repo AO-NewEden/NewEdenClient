@@ -28,6 +28,8 @@
 #include <godot_cpp/classes/compositor.hpp>
 #include <godot_cpp/classes/compositor_effect.hpp>
 #include <godot_cpp/classes/file_access.hpp>
+#include <godot_cpp/classes/image.hpp>
+#include <godot_cpp/classes/image_texture.hpp>
 #include <godot_cpp/classes/label.hpp>
 #include <godot_cpp/classes/os.hpp>
 #include <godot_cpp/classes/progress_bar.hpp>
@@ -303,6 +305,33 @@ godot::String PlayfieldTest::start()
     return {};
 }
 
+// The picture of what stands in the rivers' water, or null if nothing does. Without it, as where it
+// would be larger than the graphics card can have, they only foam as far as they are simulated.
+static godot::Ref<godot::Texture2D> createStanding(std::span<const RiverGrid> grids,
+                                                   const RiverAtlas &atlas, std::uint64_t largest)
+{
+    constexpr std::uint32_t Parts = RiverGrid::Parts;
+    const std::uint64_t width = std::uint64_t(atlas.width) * Parts;
+    const std::uint64_t height = std::uint64_t(atlas.height) * Parts;
+    if (width > largest || height > largest
+        || std::ranges::all_of(grids, [](const RiverGrid &grid) { return grid.standing.empty(); }))
+        return {};
+    godot::PackedByteArray texels;
+    texels.resize(std::int64_t(width * height));
+    texels.fill(0);
+    for (std::size_t i = 0; i < grids.size(); ++i) {
+        const RiverGrid &grid = grids[i];
+        const std::size_t across = std::size_t(grid.columns) * Parts;
+        for (std::size_t row = 0; row * across < grid.standing.size(); ++row) {
+            const std::size_t to = (std::size_t(atlas.places[i][1]) * Parts + row) * width
+                    + std::size_t(atlas.places[i][0]) * Parts;
+            std::copy_n(grid.standing.data() + row * across, across, texels.ptrw() + to);
+        }
+    }
+    return godot::ImageTexture::create_from_image(godot::Image::create_from_data(
+            std::int32_t(width), std::int32_t(height), false, godot::Image::FORMAT_R8, texels));
+}
+
 PlayfieldTest::~PlayfieldTest()
 {
     if (m_riverTexture.is_null())
@@ -315,9 +344,20 @@ PlayfieldTest::~PlayfieldTest()
 // Simulates the rivers' water, from the lakes they leave to where they fall. The falls then start
 // from the edges that a river comes to.
 bool PlayfieldTest::startRivers(std::span<const WaterBody> bodies,
-                                std::span<const PlacedModel> statics, std::vector<WaterFall> &falls,
-                                Rivers &rivers, std::string &error)
+                                std::span<const PlacedModel> statics, const SeaMap &sea,
+                                std::vector<WaterFall> &falls, Rivers &rivers, std::string &error)
 {
+    // The falls that stir the lake they land in. The sea has waves of its own instead.
+    std::vector<FallGuide> landing;
+    for (const WaterFall &fall : falls) {
+        const FallGuide &guide = fall.guide;
+        const float along = guide.profile.back()[0];
+        const float across = (guide.widths.back().left + guide.widths.back().right) / 2;
+        if (heightOf(guide) >= RunsDown
+            && !sea.isNear(guide.way[0] * along - guide.way[1] * across,
+                           guide.way[1] * along + guide.way[0] * across, 0))
+            landing.push_back(guide);
+    }
     // Cells of 1 metre, but coarser ones for the largest rivers until all of them together are no
     // more than about this many.
     constexpr std::size_t MostCells = 600'000;
@@ -338,7 +378,7 @@ bool PlayfieldTest::startRivers(std::span<const WaterBody> bodies,
     };
     std::vector<Size> sizes;
     std::size_t cells = 0;
-    for (const RiverGrid &grid : findRiverGrids(network, bodies, m_ground, coarsest)) {
+    for (const RiverGrid &grid : findRiverGrids(network, bodies, m_ground, coarsest, {}, landing)) {
         sizes.push_back({grid.body, grid.ground.size() << (2 * finer), 0});
         cells += sizes.back().cells;
     }
@@ -359,7 +399,7 @@ bool PlayfieldTest::startRivers(std::span<const WaterBody> bodies,
     std::vector<float> cellSizes(bodies.size(), finest);
     for (const Size &size : sizes)
         cellSizes[size.body] = std::ldexp(finest, size.coarser);
-    rivers.grids = findRiverGrids(network, bodies, m_ground, cellSizes, statics);
+    rivers.grids = findRiverGrids(network, bodies, m_ground, cellSizes, statics, landing);
 
     auto *server = godot::RenderingServer::get_singleton();
     godot::RenderingDevice *device = server->get_rendering_device();
@@ -391,6 +431,9 @@ bool PlayfieldTest::startRivers(std::span<const WaterBody> bodies,
     m_riverTexture->set_texture_rd_rid(picture);
     rivers.picture.texture = m_riverTexture;
     rivers.picture.cellSize = finest;
+    rivers.picture.standing = createStanding(
+            rivers.grids, atlas,
+            device->limit_get(godot::RenderingDevice::LIMIT_MAX_TEXTURE_SIZE_2D));
 
     std::size_t left = 0; // cells of the rivers that aren't running yet
     for (std::size_t i = 0; i < rivers.grids.size(); ++i) {
@@ -410,6 +453,15 @@ bool PlayfieldTest::startRivers(std::span<const WaterBody> bodies,
     const auto started = std::chrono::steady_clock::now();
     for (const std::size_t i : order) {
         RiverGrid &grid = rivers.grids[i];
+        // Into a lake with no way out also what comes from water that isn't simulated. All that is,
+        // and higher, has run by now.
+        if (grid.isClosed) {
+            for (const WaterFall &fall : falls) {
+                if (fall.grid < 0 && heightOf(fall.guide) >= RunsDown)
+                    pourFall(grid, fall.guide,
+                             dischargeOf(standingFlow(widenedLip(fall.guide, m_ground), m_ground)));
+            }
+        }
         auto *river = memnew(RiverWater);
         add_child(river);
         if (!river->load(device, grid, picture, atlas.places[i], error))
@@ -422,7 +474,7 @@ bool PlayfieldTest::startRivers(std::span<const WaterBody> bodies,
         const std::vector<ShallowWater::Cell> water = river->cells();
         setLevels(grid, water);
         for (WaterFall &fall : falls) {
-            if (fall.grid >= 0 || heightOf(fall.guide) < RunsDown)
+            if (grid.isClosed || fall.grid >= 0 || heightOf(fall.guide) < RunsDown)
                 continue;
             const auto lip = findFallLip(fall.guide, grid, water);
             if (!lip)
@@ -533,7 +585,7 @@ godot::String PlayfieldTest::finish()
         return godot::vformat("Can't draw playfield %d: %s", m_playfield, text(error));
     Rivers rivers;
     std::vector<WaterFall> falls = FallWater::findFalls(m_water, m_ground);
-    if (!startRivers(bodies, statics, falls, rivers, error))
+    if (!startRivers(bodies, statics, seaMap, falls, rivers, error))
         return godot::vformat("Can't simulate the rivers' water: %s", text(error));
     std::vector<FallFoot> feet;
     if (!startFalls(rivers, std::move(falls), feet, error))

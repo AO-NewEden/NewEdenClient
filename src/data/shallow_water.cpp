@@ -105,7 +105,10 @@ ShallowWater::ShallowWater(std::uint32_t columns, std::uint32_t rows, float cell
     m_held.assign(m_ground.size(), Free);
     m_refilled.assign(m_ground.size(), Free);
     m_onlyAdds.assign(m_ground.size(), 0);
+    m_ways.resize(m_ground.size());
     m_poured.assign(m_ground.size(), 0);
+    m_striking.assign(m_ground.size(), 0);
+    m_obstructed.assign(m_ground.size(), 0);
 }
 
 void ShallowWater::fill(std::uint32_t column, std::uint32_t row, float level)
@@ -130,9 +133,20 @@ void ShallowWater::refill(std::uint32_t column, std::uint32_t row, float level, 
     m_onlyAdds[index(column, row)] = onlyAdds;
 }
 
-void ShallowWater::pour(std::uint32_t column, std::uint32_t row, float rate)
+void ShallowWater::lead(std::uint32_t column, std::uint32_t row, std::array<float, 2> way)
+{
+    m_ways[index(column, row)] = way;
+}
+
+void ShallowWater::pour(std::uint32_t column, std::uint32_t row, float rate, float striking)
 {
     m_poured[index(column, row)] = rate;
+    m_striking[index(column, row)] = striking;
+}
+
+void ShallowWater::obstruct(std::uint32_t column, std::uint32_t row, float share)
+{
+    m_obstructed[index(column, row)] = share;
 }
 
 double ShallowWater::volume() const
@@ -241,7 +255,8 @@ void ShallowWater::findSides(std::uint32_t column, std::uint32_t row, float seco
 
     // Its foam is what the water brings from where it came from, and what is made here: where
     // the water is pressed together or pulled apart, where its surface is steep, where it runs up a
-    // rock or a hill that comes near its surface, and where water falls into it. Water that runs
+    // rock or a hill that comes near its surface, where it strikes something thin that stands in it,
+    // and where water falls into it. Water that runs
     // all but evenly doesn't break up, and makes none: as foam lasts long, it would gather there. It
     // spreads to its neighbours, and fades. A dry cell has none: the films left on it run fast, and
     // would foam all along the banks. (The original foams there.)
@@ -276,11 +291,16 @@ void ShallowWater::findSides(std::uint32_t column, std::uint32_t row, float seco
             * (here[SpeedX] * (bedAt(higherColumn, row) - bedAt(lowerColumn, row))
                + here[SpeedY] * (bedAt(column, higherRow) - bedAt(column, lowerRow)));
     const float runsUp = std::min(rises / std::max(here[Depth], Shallowest), MostRise) - Smooth;
-    const float shoals = std::max(runsUp, 0.0f) * std::max(1 - here[Depth] / Unmoved, 0.0f);
+    const std::size_t cell = index(column, row);
+    const bool isLake = !std::isnan(m_refilled[cell]) && !m_onlyAdds[cell]; // it only drifts
+    const float shoals =
+            isLake ? 0 : std::max(runsUp, 0.0f) * std::max(1 - here[Depth] / Unmoved, 0.0f);
+    const float strikes = m_obstructed[index(column, row)] * (sq(here[SpeedX]) + sq(here[SpeedY]));
     float made = brought
             + seconds
                     * (std::max(breaking, 0.0f) + m_settings.foamFromRising * shoals
-                       + m_settings.foamFromPouring * std::sqrt(m_poured[index(column, row)]));
+                       + m_settings.foamFromStriking * strikes
+                       + m_settings.foamFromPouring * std::sqrt(m_striking[index(column, row)]));
     made += std::min(m_settings.foamSpreads * seconds * perMetre * perMetre, MostSpread)
             * (foamAt(lowerColumn, row) + foamAt(higherColumn, row) + foamAt(column, lowerRow)
                + foamAt(column, higherRow) - 4 * foamAt(column, row));
@@ -429,9 +449,11 @@ void ShallowWater::step(float seconds)
             // What refills it runs along with the water that is there.
             if (!std::isnan(m_refilled[i])) {
                 const float full = std::max(m_refilled[i] - m_ground[i], 0.0f);
-                const float share = seconds * m_settings.refill;
-                if (full > depth || !m_onlyAdds[i])
-                    next.depth = (depth + share * full) / (1 + share);
+                const float most = full + m_settings.backsUp;
+                const bool isOver = m_onlyAdds[i] && depth > most;
+                const float share = seconds * (isOver ? m_settings.drains : m_settings.refill);
+                if (full > depth || !m_onlyAdds[i] || isOver)
+                    next.depth = (depth + share * (isOver ? most : full)) / (1 + share);
             }
             next.depth += seconds * m_poured[i];
             if (depth <= 0) {
@@ -442,6 +464,14 @@ void ShallowWater::step(float seconds)
             for (std::size_t axis = 0; axis < 2; ++axis)
                 next.speed[axis] = (now.depth * now.speed[axis] + seconds * rate[1 + axis])
                         / (1 + seconds * held) / depth;
+            // On along the river's course, where nothing else has it run: the deeper, the more.
+            const std::array<float, 2> &way = m_ways[i];
+            const float lacks = std::max(m_settings.runsAt * std::hypot(way[0], way[1])
+                                                 - next.speed[0] * way[0] - next.speed[1] * way[1],
+                                         0.0f);
+            const float gains = seconds * m_settings.hurries * std::min(depth, 1.0f);
+            for (std::size_t axis = 0; axis < 2; ++axis)
+                next.speed[axis] += way[axis] * lacks * gains / (1 + gains);
             // Only slowed, with all of its water kept.
             const float speed = std::hypot(next.speed[0], next.speed[1]);
             if (speed > m_settings.fastest) {

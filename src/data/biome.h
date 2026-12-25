@@ -23,6 +23,7 @@ bool isInland(std::uint32_t playfield);
 enum class PlainWater {
     OfBiome,
     Muddy, // rivers and falls that are brown from what they carry
+    Brown, // the same, but the eye still sees some way into it
     Blue, // clear lakes with a light wind on them
 };
 

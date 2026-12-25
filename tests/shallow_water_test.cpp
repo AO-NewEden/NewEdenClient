@@ -249,6 +249,37 @@ TEST_CASE("A hill under the water of a river doesn't reduce its flow")
         CHECK(flowAt(column) > flowAt(foot));
 }
 
+TEST_CASE("A steep stretch of a river doesn't flood the flat one below it")
+{
+    // A channel that is refilled all along: steep at first, then all but level, and a way out.
+    const auto bed = [](int column, int) {
+        return column < 20 ? 14.0f - 0.5f * float(column) : 4.0f - 0.002f * float(column - 20);
+    };
+    const auto plane = [bed](int column) { return bed(column, 0) + 2; };
+    ShallowWater water = waterOver(100, 6, bed);
+    for (std::uint32_t row = 0; row < water.rows(); ++row) {
+        for (std::uint32_t column = 0; column < 99; ++column) {
+            water.fill(column, row, plane(int(column)));
+            water.refill(column, row, plane(int(column)), true);
+        }
+        water.hold(99, row, ShallowWater::Outlet);
+    }
+    const float most = water.settings().backsUp;
+    const auto highest = [&](ShallowWater solver) {
+        solver.run(90);
+        checkSound(solver);
+        float rise = -100;
+        for (std::uint32_t row = 0; row < solver.rows(); ++row) {
+            for (std::uint32_t column = 26; column < 99; ++column) // past where it breaks
+                rise = std::max(rise, solver.levelAt(column, row) - plane(int(column)));
+        }
+        return rise;
+    };
+    CHECK(highest(water) < most + 0.2f);
+    water.settings().backsUp = 1000;
+    CHECK(highest(water) > most + 0.5f); // or there is nothing to keep from flooding
+}
+
 TEST_CASE("A deep lake that a river leaves stays smooth")
 {
     // Refilled all over, with a channel out of the middle of one side to a way out.
@@ -403,6 +434,35 @@ TEST_CASE("A slow river foams at an island and at a hill that all but reaches it
     CHECK(foamWith(5) > 0.2f);
 }
 
+TEST_CASE("A lake that drifts over a shoal doesn't foam there, but a river does")
+{
+    const auto foamOf = [](bool isRiver) {
+        ShallowWater water = waterOver(60, 30, [](int column, int row) {
+            const float away = std::hypot(float(column) - 30, float(row) - 14.5f);
+            return std::max(2.6f - 0.3f * away, 0.0f);
+        });
+        fillTo(water, 3);
+        for (std::uint32_t row = 0; row < water.rows(); ++row) {
+            for (std::uint32_t column = 0; column < water.columns(); ++column) {
+                water.refill(column, row, 3, isRiver);
+                water.lead(column, row, {0.45f, 0});
+            }
+            water.hold(59, row, 3);
+        }
+        water.run(60);
+        checkSound(water);
+        CHECK(water.cell(30, 5).speed[0] > 0.1f); // it drifts
+        float most = 0;
+        for (std::uint32_t row = 5; row < 25; ++row) {
+            for (std::uint32_t column = 15; column < 45; ++column)
+                most = std::max(most, water.cell(column, row).foam);
+        }
+        return most;
+    };
+    CHECK(foamOf(true) > 0.2f);
+    CHECK(foamOf(false) < 0.05f);
+}
+
 TEST_CASE("Deep water that runs up a gentle rise in its bed doesn't foam")
 {
     // A deep lake, held at one end, whose bed comes up to a river 4 metres deep.
@@ -448,6 +508,29 @@ TEST_CASE("There is as much foam however long the steps are")
     const float slowFrames = foamAfter(1.0f / 60);
     CHECK(slowFrames > 1);
     CHECK(foamAfter(1.0f / 300) == Approx(slowFrames).epsilon(0.1));
+}
+
+TEST_CASE("A river runs on along its course, however level its planes are")
+{
+    const auto speedAfter = [](bool isLed) {
+        ShallowWater water = waterOver(60, 6, [](int, int) { return 0.0f; });
+        fillTo(water, 2);
+        for (std::uint32_t row = 0; row < water.rows(); ++row) {
+            for (std::uint32_t column = 0; column < water.columns(); ++column) {
+                if (column == 0 || column + 1 == water.columns())
+                    water.hold(column, row, 2); // as high at both ends
+                else if (isLed)
+                    water.lead(column, row, {1, 0});
+            }
+        }
+        water.run(60);
+        checkSound(water);
+        return water.cell(30, 3).speed[0];
+    };
+    CHECK(speedAfter(false) == Approx(0).margin(1e-3));
+    const float led = speedAfter(true);
+    CHECK(led > 0.5f * ShallowWater::Settings().runsAt);
+    CHECK(led <= 1.05f * ShallowWater::Settings().runsAt);
 }
 
 TEST_CASE("Ground that is all but dry has no foam")

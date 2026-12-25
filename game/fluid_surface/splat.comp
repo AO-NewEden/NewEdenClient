@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// The particles that flew off on their own, as mist: each breaks up into fine droplets. The water
-// itself is drawn from the grid.
-const uint DROPLETS = 12u; // that a stray particle breaks up into
+// The mist that the falling water sheds (FallWaterMist): each piece breaks up into fine droplets.
+// The water itself is drawn from the grid.
+const uint DROPLETS = 12u; // that a piece of mist breaks up into
 const float DROPLET = 0.03; // metres, each
 const float SPREAD = 1.5; // how far around it they are, in its radius
+const float GROWS = 3.0; // times as far by the end of its life
 
 float random_unit(uint x)
 {
@@ -21,26 +22,30 @@ void main()
 	vec2 middle;
 	float distance;
 	float scale;
-	// Only what the simulation found has broken away from the water (its w is 2) can be mist.
-	if (i >= s.count || positions[i].w < 1.5 || !on_screen_at(i, middle, distance, scale))
+	// Only what floats in the air (its w is 3, and up to 1 more as it ages) is mist.
+	if (i >= s.count || positions[i].w < 2.5 || !on_screen_at(i, middle, distance, scale))
 		return;
-	// Stray: no other ball covers its middle at all. It breaks up into fine droplets around it,
-	// each a pixel or two, which move with it. Joe settled this mist (2026-12-23): keep it as is.
+	// Stray: at most one of the water's balls covers its middle. It breaks up into fine droplets
+	// around it, each a pixel or two, which move with it. Joe settled how this mist looks
+	// (2026-12-23): keep that as is. As it drifts off, it thins out into the air.
 	ivec2 centre = clamp(ivec2(middle), ivec2(0), ivec2(c.size) - 1);
 	if (imageLoad(coverage, centre).r <= 1u) {
+		float age = clamp(positions[i].w - 3.0, 0.0, 1.0);
+		float shown = smoothstep(0.0, 0.05, age) * (1.0 - smoothstep(0.3, 1.0, age));
+		float spread = SPREAD * mix(1.0, GROWS, age);
 		float drop = max(DROPLET * scale, 0.7);
 		int reach = int(ceil(drop));
 		for (uint d = 0u; d < DROPLETS; d++) {
 			uint seed = i * 7919u + d * 104729u;
 			vec2 around = vec2(random_unit(seed), random_unit(seed + 1u)) * 2.0 - 1.0;
-			vec2 at = middle + around * c.radius * SPREAD * scale;
+			vec2 at = middle + around * c.radius * spread * scale;
 			for (int y = -reach; y <= reach; y++) {
 				for (int x = -reach; x <= reach; x++) {
 					ivec2 pixel = ivec2(at) + ivec2(x, y);
 					if (!inside(pixel) || scene_distance(pixel) < distance)
 						continue;
 					vec2 offset = (vec2(pixel) + 0.5 - at) / drop;
-					float weight = max(1.0 - dot(offset, offset), 0.0);
+					float weight = max(1.0 - dot(offset, offset), 0.0) * shown;
 					if (weight > 0.0)
 						imageAtomicAdd(mist, pixel, uint(weight * 1000.0));
 				}

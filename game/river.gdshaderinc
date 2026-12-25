@@ -47,6 +47,29 @@ vec3 river_normal_at(vec2 place, float level, float cell)
 	return normalize(vec3(sides.x - sides.y, 2.0 * cell, sides.w - sides.z));
 }
 
+// How near the river is to things that stand in it (RiverGrid::standing), 1 at them: a finer picture
+// over all of river_picture, from that picture's first corner to its last.
+uniform sampler2D river_standing : filter_linear, repeat_disable;
+uniform bool has_standing = false;
+
+// The same at a place in river_picture, for the water that is there now: how near it is to one, or came
+// past one in the last seconds, less the longer ago that is. So it trails away down the current.
+// Cell is metres between two of river_picture's texels there.
+float river_standing_at(vec2 place, vec2 speed, float cell)
+{
+	const int Steps = 8;
+	const float Each = 1.2; // seconds
+	vec2 size = vec2(textureSize(river_picture, 0));
+	vec2 back = vec2(-speed.x, speed.y) * Each / cell; // its rows run against Godot's z
+	float most = 0.0;
+	for (int i = 0; i < Steps; i++) {
+		float near = textureLod(river_standing, (place + back * float(i)) / size, 0.0).r;
+		near *= 1.0 - float(i) / float(Steps);
+		most = max(most, near * near);
+	}
+	return most;
+}
+
 struct River
 {
 	vec2 tilt; // of its waves

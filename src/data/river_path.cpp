@@ -21,6 +21,7 @@ constexpr float BankSteps = 8; // looks for the bank this many times in a ground
 constexpr float AlongNetwork = 0.01f; // of a step's cost, where the network already runs
 constexpr int NoIsland = -1;
 constexpr float Fallen = 0.03f; // metres below the body's highest level, from which its water runs
+constexpr std::size_t LipPoints = 3; // of a reach, before a fall, that are one however wide the lake
 constexpr float BankReach = 4; // times the widest a river may be, that a bank is looked for
 
 // The body's wet points, for finding the ways through them.
@@ -317,6 +318,55 @@ std::size_t nearestTo(const Water &water, std::span<const std::uint32_t> points)
     return found;
 }
 
+// The body's points on the playfield's edge whose level is no higher than this, in groups of
+// neighbouring ones, as indices into its points.
+std::vector<std::vector<std::size_t>> edgesOf(const Water &water, float highest)
+{
+    std::vector<char> isOpen(water.body.points.size(), 0);
+    for (std::size_t i = 0; i < isOpen.size(); ++i) {
+        const std::uint32_t column = water.body.points[i] % water.ground.gridWidth;
+        const std::uint32_t row = water.body.points[i] / water.ground.gridWidth;
+        isOpen[i] = water.body.levels[i] <= highest
+                && (column == 0 || row == 0 || column + 1 == water.ground.gridWidth
+                    || row + 1 == water.ground.gridHeight);
+    }
+    std::vector<std::vector<std::size_t>> edges;
+    for (std::size_t i = 0; i < isOpen.size(); ++i) {
+        if (!isOpen[i])
+            continue;
+        isOpen[i] = 0;
+        std::vector<std::size_t> &edge = edges.emplace_back(1, i);
+        for (std::size_t k = 0; k < edge.size(); ++k) {
+            for (const Neighbour &next : neighboursOf(water, edge[k])) {
+                if (isOpen[next.index]) {
+                    isOpen[next.index] = 0;
+                    edge.push_back(next.index);
+                }
+            }
+        }
+    }
+    return edges;
+}
+
+// Whether a body's water stands still: it's level, no other water runs into it, and it runs into
+// none. Lower ground beside it with no water on it, as behind a wall, is no way out.
+bool standsStill(std::span<const WaterBody> bodies, std::size_t body)
+{
+    const auto &levels = bodies[body].levels;
+    if (levels.empty())
+        return true;
+    const auto [lowest, highest] = std::ranges::minmax(levels);
+    if (highest - lowest >= RunsDown)
+        return false;
+    for (std::size_t b = 0; b < bodies.size(); ++b) {
+        for (const std::optional<std::size_t> &into : bodies[b].spillsInto) {
+            if (into && (b == body || *into == body))
+                return false;
+        }
+    }
+    return true;
+}
+
 } // namespace
 
 RiverNetwork findRiverNetwork(std::span<const WaterBody> bodies, const PlayfieldGround &ground,
@@ -326,6 +376,8 @@ RiverNetwork findRiverNetwork(std::span<const WaterBody> bodies, const Playfield
     for (std::size_t b = 0; b < bodies.size(); ++b) {
         const WaterBody &body = bodies[b];
         if (body.points.empty())
+            continue;
+        if (standsStill(bodies, b))
             continue;
         Water water{body, ground, {}, {}, {}};
         for (std::size_t i = 0; i < body.points.size(); ++i)
@@ -340,13 +392,26 @@ RiverNetwork findRiverNetwork(std::span<const WaterBody> bodies, const Playfield
             ends.push_back(nearestTo(water, body.spills[s]));
             endSpills.push_back(s);
         }
-        // Water that spills nowhere still runs if its planes slope: to where they are lowest.
+        // Water that spills nowhere still runs if its planes slope: on out of the playfield where it
+        // reaches the edge in the lower half of its levels (higher up it comes in there), or else to
+        // where they are lowest.
+        std::vector<std::vector<std::size_t>> endEdges(ends.size());
         if (ends.empty()) {
             const auto [lowest, highest] = std::ranges::minmax_element(body.levels);
             if (*highest - *lowest < RunsDown)
                 continue;
-            ends.push_back(std::size_t(lowest - body.levels.begin()));
-            endSpills.push_back(std::nullopt);
+            for (std::vector<std::size_t> &edge : edgesOf(water, (*lowest + *highest) / 2)) {
+                std::vector<std::uint32_t> points;
+                for (const std::size_t index : edge)
+                    points.push_back(body.points[index]);
+                ends.push_back(nearestTo(water, points));
+                endEdges.push_back(std::move(edge));
+            }
+            if (ends.empty()) {
+                ends.push_back(std::size_t(lowest - body.levels.begin()));
+                endEdges.emplace_back();
+            }
+            endSpills.assign(ends.size(), std::nullopt);
         }
         findShores(water);
         // Where it comes in: where a body above spills into it. With none, it comes from the
@@ -470,7 +535,7 @@ RiverNetwork findRiverNetwork(std::span<const WaterBody> bodies, const Playfield
                 // Only a channel is a waterway: where the water is wider than a river it's lake,
                 // and the reach is cut there. Each stretch of channel is a reach of its own, which
                 // begins or ends at a node of its own where it was cut.
-                const std::vector<RiverPath::Point> all = std::move(reach.points);
+                std::vector<RiverPath::Point> all = std::move(reach.points);
                 // The water's width is the least from bank to bank through the point, whichever
                 // way: where the way turns, as around an island's end, its banks aren't across it.
                 // And however wide, the water runs where the planes' level has begun to fall
@@ -495,13 +560,42 @@ RiverNetwork findRiverNetwork(std::span<const WaterBody> bodies, const Playfield
                     }
                     return false;
                 };
+                std::vector<char> channel(all.size());
+                for (std::size_t i = 0; i < all.size(); ++i)
+                    channel[i] = isChannel(i);
+                // A lake may be wide right up to where it falls far down, such as over a dam: what
+                // falls there is a waterway from just before the lip, as wide as that is.
+                const auto end = std::ranges::find(ends, line.back());
+                const auto spill = end != ends.end() ? endSpills[std::size_t(end - ends.begin())]
+                                                     : std::nullopt;
+                if (spill && body.spillsInto[*spill]
+                    && body.spillLevels[*spill] - bodies[*body.spillsInto[*spill]].level
+                            >= largeDrop) {
+                    for (std::size_t i = all.size() - std::min(all.size(), LipPoints);
+                         i < all.size(); ++i) {
+                        if (channel[i])
+                            continue;
+                        RiverPath::Point &point = all[i];
+                        float left = ground.cellSize, right = ground.cellSize;
+                        for (const std::uint32_t over : body.spills[*spill]) {
+                            const Place place = placeOf(ground, over);
+                            const float across = (place[1] - point.z) * point.way[0]
+                                    - (place[0] - point.x) * point.way[1];
+                            left = std::max(left, across);
+                            right = std::max(right, -across);
+                        }
+                        point.left = std::min(point.left, left);
+                        point.right = std::min(point.right, right);
+                        channel[i] = 1;
+                    }
+                }
                 for (std::size_t begin = 0; begin < all.size();) {
-                    if (!isChannel(begin)) {
+                    if (!channel[begin]) {
                         ++begin;
                         continue;
                     }
                     std::size_t last = begin;
-                    while (last + 1 < all.size() && isChannel(last + 1))
+                    while (last + 1 < all.size() && channel[last + 1])
                         ++last;
                     if (last > begin) {
                         RiverPath piece;
@@ -515,11 +609,12 @@ RiverNetwork findRiverNetwork(std::span<const WaterBody> bodies, const Playfield
                         piece.from = begin == 0 ? node(first) : cut(piece.points.front());
                         piece.to = last + 1 == all.size() ? node(line.back())
                                                            : cut(piece.points.back());
-                        const auto end = std::ranges::find(ends, line.back());
                         const bool isLast = last + 1 == all.size() && end != ends.end();
                         if (isLast) {
                             piece.spill = endSpills[std::size_t(end - ends.begin())];
-                            piece.end = RiverPath::End::Level;
+                            piece.edge = endEdges[std::size_t(end - ends.begin())];
+                            piece.end = piece.edge.empty() ? RiverPath::End::Level
+                                                           : RiverPath::End::Edge;
                             if (piece.spill)
                                 piece.into = body.spillsInto[*piece.spill];
                             if (piece.into) {

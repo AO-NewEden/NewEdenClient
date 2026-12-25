@@ -6,8 +6,10 @@
 //
 // Each step, RiverWaterFastest finds the fastest wave, RiverWaterPlan sets how long the step can
 // be, RiverWaterSides finds each cell's water at its four sides and its foam, and RiverWaterChange
-// moves the water on. A step that has no time left to run copies the water as it is. After the last
-// one, RiverWaterPicture hands the water to the liquids' shader.
+// moves the water on. A step that has no time left to run copies the water as it is; if none is left
+// after the first pair of steps, the others don't run at all, which leaves the water where it is, as
+// they are even in number. After the last one, RiverWaterPicture hands the water to the liquids'
+// shader.
 
 namespace neweden {
 
@@ -43,9 +45,13 @@ layout(push_constant, std430) uniform Settings {
 	float refill;
 	float leaves; // metres a second that water leaves at, into an outlet
 	float foam_from_rising;
-	float unused_a;
-	float unused_b;
-	float unused_c;
+	float backs_up; // metres that a river may stand above the level it's refilled to
+	float drains;
+	float foam_from_striking;
+	uint decides; // 1 on the step that says whether those after it run
+	float runs_at; // metres a second that a river runs along its course at the least
+	float hurries;
+	float unused; // the settings go to the device in steps of 16 bytes
 } s;
 
 // A cell's water at its four sides: left, right, down and up.
@@ -69,9 +75,11 @@ layout(set = 0, binding = 5, std430) buffer Time {
 	float taken; // by this step
 	float ran; // seconds, in all
 };
-// The level that a cell is refilled to, 1 if that only adds, the metres that fall in a second, and
-// the foam that those make in one.
+// The level that a cell is refilled to; 1 if that only adds, plus half the share of the cell that
+// something thin fills; the metres that fall in a second; and the foam that those make in one.
 layout(set = 0, binding = 6, std430) readonly buffer Refilled { vec4 refilled[]; };
+// The way that a river takes there, along the columns and the rows; 0 where it's no river's.
+layout(set = 0, binding = 7, std430) readonly buffer Ways { vec2 ways[]; };
 
 uint index_of(uint column, uint row)
 {
@@ -108,6 +116,9 @@ void main()
 inline constexpr char RiverWaterPlan[] = R"glsl(
 layout(local_size_x = 1) in;
 
+// How many groups of 64 cells the steps after the first ones run for.
+layout(set = 0, binding = 8, std430) writeonly buffer Groups { uint groups[3]; };
+
 void main()
 {
 	left = min(left + s.added, s.most);
@@ -116,6 +127,11 @@ void main()
 	left -= taken;
 	ran += taken;
 	fastest_wave = 0u;
+	if (s.decides == 1u) {
+		groups[0] = left > 0.0 ? (s.columns * s.rows + 63u) / 64u : 0u;
+		groups[1] = 1u;
+		groups[2] = 1u;
+	}
 }
 )glsl";
 
@@ -215,8 +231,8 @@ void main()
 
 	// Its foam is what the water brings from where it came from, and what is made here: where the
 	// water is pressed together or pulled apart, where its surface is steep, where it runs up a rock
-	// or a hill that comes near its surface, and where water falls into it; but none where it runs
-	// all but evenly. It spreads to its neighbours, and fades. A dry cell has none.
+	// or a hill that comes near its surface, where it strikes something thin that stands in it, and
+	// where water falls into it; but none where it runs all but evenly. It spreads to its neighbours, and fades. A dry cell has none.
 	if (here.x < DRY) {
 		next[i].w = 0.0;
 		return;
@@ -235,8 +251,11 @@ void main()
 			ground[index_of(column, lower_row)], ground[index_of(column, higher_row)]), here.w);
 	float rises = 0.5 / s.cell * dot(here.yz, vec2(beds.y - beds.x, beds.w - beds.z));
 	float runs_up = min(rises / max(here.x, SHALLOWEST), MOST_RISE) - SMOOTH;
-	float shoals = max(runs_up, 0.0) * max(1.0 - here.x / UNMOVED, 0.0);
-	float made = brought + taken * (max(breaking, 0.0) + s.foam_from_rising * shoals + refilled[i].w);
+	bool is_lake = refilled[i].x != FREE && refilled[i].y < 1.0; // it only drifts
+	float shoals = is_lake ? 0.0 : max(runs_up, 0.0) * max(1.0 - here.x / UNMOVED, 0.0);
+	float strikes = fract(refilled[i].y) * 2.0 * dot(here.yz, here.yz);
+	float made = brought + taken * (max(breaking, 0.0) + s.foam_from_rising * shoals
+			+ s.foam_from_striking * strikes + refilled[i].w);
 	made += min(s.foam_spreads * taken / (s.cell * s.cell), MOST_SPREAD)
 			* (foam_at(lower_column, row) + foam_at(higher_column, row)
 				+ foam_at(column, lower_row) + foam_at(column, higher_row)
@@ -416,10 +435,12 @@ void main()
 	// What refills it runs along with the water that is there.
 	float full_depth = depth;
 	if (refilled[i].x != FREE) {
-		float share = taken * s.refill;
 		float full = max(refilled[i].x - ground[i], 0.0);
-		if (full > depth || refilled[i].y == 0.0)
-			full_depth = (depth + share * full) / (1.0 + share);
+		bool only_adds = refilled[i].y >= 1.0;
+		bool is_over = only_adds && depth > full + s.backs_up;
+		float share = taken * (is_over ? s.drains : s.refill);
+		if (full > depth || !only_adds || is_over)
+			full_depth = (depth + share * (is_over ? full + s.backs_up : full)) / (1.0 + share);
 	}
 	full_depth += taken * refilled[i].z;
 	if (depth <= 0.0) {
@@ -431,6 +452,10 @@ void main()
 	float slowed = water.x < DRY ? 0.0
 			: s.gravity * s.roughness * s.roughness * pow(water.x, -4.0 / 3.0) * length(water.yz);
 	vec2 speed = (water.x * water.yz + taken * rate.yz) / (1.0 + taken * slowed) / depth;
+	// On along the river's course, where nothing else has it run: the deeper, the more.
+	float lacks = max(s.runs_at * length(ways[i]) - dot(speed, ways[i]), 0.0);
+	float gains = taken * s.hurries * min(depth, 1.0);
+	speed += ways[i] * lacks * gains / (1.0 + gains);
 	// Only slowed, with all of its water kept.
 	float fast = length(speed);
 	if (fast > s.fastest)
@@ -444,9 +469,20 @@ void main()
 inline constexpr char RiverWaterPicture[] = R"glsl(
 layout(local_size_x = 64) in;
 
-layout(set = 0, binding = 7, rgba32f) uniform writeonly image2D picture;
+layout(set = 0, binding = 8, rgba32f) uniform writeonly image2D picture;
 
 const float STANDING = 0.01; // metres of water that count
+const float FILM = 0.25; // metres that are only a film where there should be more, or none
+const float FAR_ABOVE = 2.0; // metres between two waters that are not the same, as in water_mesh.cpp
+
+// Whether a cell has water that shows, as the mesh has it (isWet() in water_mesh.cpp). What a wave has
+// left on a bank doesn't, or it would draw the surface up there, out of the ground.
+bool shows(uint cell, float depth)
+{
+	float full = held[cell] == FREE ? refilled[cell].x - ground[cell] : 0.0;
+	float least = held[cell] != FREE ? 0.0 : full > 0.0 ? min(full * 0.5, FILM) : FILM;
+	return depth >= max(least, STANDING);
+}
 
 void main()
 {
@@ -456,17 +492,31 @@ void main()
 		return;
 	ivec2 corner = ivec2(i % across, i / across);
 	ivec2 texel = ivec2(s.place) + corner;
-	// Of the four cells at it, or else of those as far into the banks as the surface goes.
+	// Of the four cells at it, or else of those as far into the banks as the surface goes. Of these
+	// only the water that is nearest, as the mesh has it: not that above or below a fall beside it.
 	for (int around = 1; around <= 3; around += 2) {
 		vec4 sum = vec4(0.0);
 		float count = 0.0;
 		ivec2 first = max(corner - around, ivec2(0));
 		ivec2 last = min(corner + around, ivec2(s.columns, s.rows)) - 1;
+		float nearest = 1e30;
+		float of_nearest = 0.0;
+		for (int row = first.y; row <= last.y && around > 1; row++) {
+			for (int column = first.x; column <= last.x; column++) {
+				uint cell = index_of(uint(column), uint(row));
+				vec2 to = vec2(column, row) + 0.5 - vec2(corner);
+				if (dot(to, to) < nearest && shows(cell, now[cell].x)) {
+					nearest = dot(to, to);
+					of_nearest = ground[cell] + now[cell].x;
+				}
+			}
+		}
 		for (int row = first.y; row <= last.y; row++) {
 			for (int column = first.x; column <= last.x; column++) {
 				uint cell = index_of(uint(column), uint(row));
 				vec4 water = now[cell];
-				if (water.x < STANDING)
+				if (!shows(cell, water.x)
+						|| (around > 1 && abs(ground[cell] + water.x - of_nearest) > FAR_ABOVE))
 					continue;
 				sum += vec4(ground[cell] + water.x, water.y, -water.z, water.w);
 				count += 1.0;

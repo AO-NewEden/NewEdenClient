@@ -126,6 +126,24 @@ const LakeLook MuddyRiver{{0.34f, 0.28f, 0.17f}, {0.29f, 0.25f, 0.15f}, {0.25f, 
 const godot::Vector4 MuddyDepths(1.2f, 2.8f, 3.8f, 5.0f); // metres; these rivers are shallow
 const godot::Color MuddyFoam(0.80f, 0.72f, 0.60f);
 
+// Water brown from the soil, which lets the eye see a metre or so into it.
+const LakeLook BrownWater{{0.25f, 0.19f, 0.11f}, {0.18f, 0.135f, 0.075f}, {0.13f, 0.095f, 0.05f},
+                          {0.095f, 0.07f, 0.038f}, 1.0f};
+const godot::Color BrownFoam(0.80f, 0.71f, 0.56f);
+
+// How what the water carries tints the mist where it lands: times that of clean water.
+godot::Vector3 whiteTint(PlainWater plain)
+{
+    switch (plain) {
+    case PlainWater::Muddy:
+        return {0.84f, 0.68f, 0.45f};
+    case PlainWater::Brown:
+        return {0.88f, 0.74f, 0.53f};
+    default:
+        return {1, 1, 1};
+    }
+}
+
 // An oasis lake: olive at the bank, and then as blue as a clear sky.
 const LakeLook BlueLake{{0.19f, 0.22f, 0.14f}, {0.14f, 0.25f, 0.30f}, {0.11f, 0.23f, 0.32f},
                         {0.09f, 0.21f, 0.30f}, 0.16f};
@@ -135,6 +153,8 @@ LakeLook lookOf(Water water, Biome biome, PlainWater plain)
 {
     if (water == Water::Clean && plain == PlainWater::Muddy)
         return MuddyRiver;
+    if (water == Water::Clean && plain == PlainWater::Brown)
+        return BrownWater;
     if (water == Water::Clean && plain == PlainWater::Blue)
         return BlueLake;
     return lakeLook(biome, water);
@@ -181,8 +201,15 @@ void setLakeLooks(godot::ShaderMaterial &material, Biome biome, PlainWater plain
         material.set_shader_parameter("lake_depths", MuddyDepths);
         material.set_shader_parameter("river_colour", godot::Color(0.29f, 0.27f, 0.165f));
         material.set_shader_parameter("foam_colour", MuddyFoam);
+        material.set_shader_parameter("murky", 0.9f);
         material.set_shader_parameter("own_colour", 0.4f);
         material.set_shader_parameter("least_facing", 0.01f);
+    }
+    if (plain == PlainWater::Brown) {
+        material.set_shader_parameter("river_colour", BrownWater.middle * 1.3f);
+        material.set_shader_parameter("foam_colour", BrownFoam);
+        material.set_shader_parameter("murky", 0.75f);
+        material.set_shader_parameter("own_colour", 0.4f);
     }
 }
 
@@ -567,11 +594,18 @@ bool LiquidSurface::load(const WaterMesh &lakesAndRivers, const RiverPicture &ri
         material->set_shader_parameter("has_rivers", rivers.texture.is_valid());
         material->set_shader_parameter("river_picture", rivers.texture);
         material->set_shader_parameter("river_cell", rivers.cellSize);
+        material->set_shader_parameter("has_standing", rivers.standing.is_valid());
+        material->set_shader_parameter("river_standing", rivers.standing);
         if (!others.positions.is_empty())
             addSurface(**mesh, others, material);
         m_waterMaterial = material;
         if (!showQuads(m_spray, createSpray(feet), "res://fall_spray.tres", HighestSpray, error))
             return false;
+        // The last playfield's tint would stay on it: the material is loaded only once.
+        const godot::Ref<godot::ShaderMaterial> spray =
+                m_spray ? m_spray->get_material_override() : godot::Ref<godot::Material>();
+        if (spray.is_valid())
+            spray->set_shader_parameter("white_tint", whiteTint(plainWaterOf(playfield)));
     }
     if (!lava.positions.is_empty()) {
         const auto material = loadMaterial("res://lava.tres", ground, heights, error);

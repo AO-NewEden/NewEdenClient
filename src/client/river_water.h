@@ -65,6 +65,8 @@ private:
 
     godot::RenderingDevice *m_device = nullptr;
     std::vector<godot::RID> m_buffers;
+    godot::RID m_groups; // of the buffers: how many groups the later steps run for
+    double m_waiting = 0; // seconds since the water last ran on
     std::array<godot::RID, 2> m_cells; // of the buffers: the water now, and at the step's end
     std::vector<godot::RID> m_shaders; // the pipelines and uniform sets go with them
     std::vector<godot::RID> m_pipelines;

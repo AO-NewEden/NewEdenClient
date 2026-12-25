@@ -27,6 +27,9 @@ struct WaterCut
     // Along, ascending, from the line to the lip: its vertices on its two sides there. Beside them
     // the river's surface goes on to the lip, as wide as its water is; without any, to the line.
     std::vector<float> rows;
+    // Which river it ends; -1 if that isn't simulated. Of the water that this river has beside its own
+    // course below the lip nothing is drawn: it's what ran around the fall, down the banks.
+    std::int32_t grid = -1;
 };
 
 // The surface of all still and running water of a playfield, as one mesh: corners that touch are

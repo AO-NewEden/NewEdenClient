@@ -53,6 +53,8 @@ struct RiverPicture
     };
 
     godot::Ref<godot::Texture2D> texture; // null if no river runs
+    // Over the same, what stands in the water (RiverGrid::standing); null if nothing does.
+    godot::Ref<godot::Texture2D> standing;
     float cellSize = 1; // metres between two of its texels, for the river with the finest cells
     std::vector<Place> places; // of each river's grid
 

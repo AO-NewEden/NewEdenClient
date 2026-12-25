@@ -30,8 +30,8 @@ public:
     FluidSurfaceEffect();
     ~FluidSurfaceEffect() override;
 
-    // The particles' buffer, as FallWater keeps it; an invalid one draws nothing. Particles whose
-    // ball hardly any other covers on the screen are drawn as mist.
+    // The particles' buffer, as FallWater keeps it, with the pieces of mist after the water's own;
+    // an invalid one draws nothing. Mist is drawn where hardly any of the water's balls cover it.
     void showParticles(const godot::RID &positions, std::uint32_t count);
     // The grid's water, a 3D image; its least corner in the game's coordinates, the metres a cell
     // is wide, and its size in metres. An invalid image draws no water. None of it is drawn below

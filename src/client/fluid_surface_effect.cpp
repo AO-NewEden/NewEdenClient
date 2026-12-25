@@ -21,6 +21,7 @@
 #include <godot_cpp/variant/typed_array.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 
+#include <cmath>
 #include <cstring>
 
 namespace neweden {
@@ -35,6 +36,10 @@ constexpr float MostPixels = 24; // across a particle, so that one up close cost
 // Of the water's density, where its surface is (Lague's densityOffset; the simulation's rest
 // density is 630).
 constexpr float WaterLevel = 200;
+// Metres around the water's grid that its mist drifts to at the most, to the sides and up
+// (FallWaterMist's speeds, over the longest that it lasts).
+constexpr float DriftsAside = 19;
+constexpr float DriftsUp = 8;
 
 enum Kernel { Clear, Cover, Splat, March, Mist, Kernels };
 
@@ -75,7 +80,10 @@ struct Camera
 struct Settings
 {
     std::uint32_t count;
-    std::uint32_t unused[3];
+    std::uint32_t drawsSurface;
+    std::uint32_t unused[2];
+    std::uint32_t first[2];
+    std::uint32_t covers[2];
 };
 
 void copyMatrix(const godot::Projection &matrix, float *to)
@@ -89,6 +97,28 @@ void copyMatrix(const godot::Projection &matrix, float *to)
 std::uint32_t groupsFor(std::uint64_t threads)
 {
     return std::uint32_t((threads + GroupSize - 1) / GroupSize);
+}
+
+// The pixels that a box in Godot's world can cover, or all of them where it reaches behind the
+// camera. Empty if it's out of view.
+godot::Rect2i pixelsOf(const godot::AABB &box, const godot::Projection &toScreen, godot::Vector2i size)
+{
+    const godot::Rect2i screen({0, 0}, size);
+    godot::Vector2 least(INFINITY, INFINITY);
+    godot::Vector2 most = -least;
+    for (int corner = 0; corner < 8; ++corner) {
+        const godot::Vector3 at = box.get_endpoint(corner);
+        const godot::Vector4 clip = toScreen.xform(godot::Vector4(at.x, at.y, at.z, 1));
+        if (clip.w < 0.1f)
+            return screen;
+        const godot::Vector2 pixel = (godot::Vector2(clip.x, clip.y) / clip.w * 0.5f
+                                      + godot::Vector2(0.5f, 0.5f)) * godot::Vector2(size);
+        least = least.min(pixel);
+        most = most.max(pixel);
+    }
+    const godot::Vector2 end(size);
+    const godot::Vector2i from(least.clamp({}, end).floor());
+    return {from, godot::Vector2i(most.clamp({}, end).ceil()) - from};
 }
 
 } // namespace
@@ -313,8 +343,16 @@ void FluidSurfaceEffect::_render_callback(int32_t type, godot::RenderData *data)
 
     // The main camera's projection, which already maps to the depth buffer and the screen's rows.
     const godot::Projection projection = scene->get_view_projection(0);
+    const godot::Projection view(scene->get_cam_transform().affine_inverse());
+    // The game's z is Godot's the other way round.
+    const godot::AABB reaches(
+            {m_corner[0] - DriftsAside, m_corner[1], -(m_corner[2] + m_waterSize[2]) - DriftsAside},
+            {m_waterSize[0] + 2 * DriftsAside, m_waterSize[1] + DriftsUp, m_waterSize[2] + 2 * DriftsAside});
+    const godot::Rect2i part = pixelsOf(reaches, projection * view, size);
+    if (!part.has_area())
+        return;
     Camera camera{};
-    copyMatrix(godot::Projection(scene->get_cam_transform().affine_inverse()), camera.view);
+    copyMatrix(view, camera.view);
     copyMatrix(projection, camera.projection);
     copyMatrix(projection.inverse(), camera.inverseProjection);
     camera.size[0] = float(size.x);
@@ -378,10 +416,14 @@ void FluidSurfaceEffect::_render_callback(int32_t type, godot::RenderData *data)
         uniforms.push_back(uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, binding, {m_repeating, rid}));
     }
 
-    Settings settings{count, {0, 0, 0}};
+    const Settings settings{count,
+                            m_drawsSurface ? 1u : 0u,
+                            {0, 0},
+                            {std::uint32_t(part.position.x), std::uint32_t(part.position.y)},
+                            {std::uint32_t(part.size.x), std::uint32_t(part.size.y)}};
     godot::PackedByteArray constants;
     constants.resize(sizeof(Settings));
-    const std::uint32_t pixelGroups = groupsFor(std::uint64_t(size.x) * std::uint64_t(size.y));
+    const std::uint32_t pixelGroups = groupsFor(std::uint64_t(part.size.x) * std::uint64_t(part.size.y));
     const std::int64_t list = m_device->compute_list_begin();
     const auto run = [&](Kernel kernel, std::uint32_t groups) {
         const godot::RID set =
@@ -396,7 +438,7 @@ void FluidSurfaceEffect::_render_callback(int32_t type, godot::RenderData *data)
     run(Clear, pixelGroups);
     run(Cover, groupsFor(count));
     run(Splat, groupsFor(count));
-    if (m_drawsSurface)
+    if (settings.drawsSurface)
         run(March, pixelGroups);
     run(Mist, pixelGroups);
     m_device->compute_list_end();

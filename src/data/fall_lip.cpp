@@ -21,6 +21,15 @@ constexpr float Slowest = 0.5f; // metres a second that the water leaves the lip
 // Metres before and past its foot that a fall comes down on. It lands mostly past it, thrown out as
 // it is, so that the water isn't pressed up against the cliff.
 constexpr float LandsBefore = 1, LandsPast = 11;
+constexpr float MostRise = 0.1f; // metres that a fall raises a lake with no way out by
+// Metres a second that a fall strikes such a lake with at most: what stands above a cliff can seem to
+// be a hundred times what a river brings.
+constexpr float MostStriking = 0.5f;
+constexpr float Gathers = 3; // times the water that its foam counts by there, as no river takes it away
+constexpr float WidestLip = 40; // metres to each side that still water is followed over low ground
+constexpr float LipSpeed = 2; // metres a second, of water that comes from no simulated river
+constexpr float LeastDepth = 0.3f; // metres of it on the lip
+constexpr float Sill = 8; // metres before the lip that the ground can hold it back from
 
 // The river's water at a place on the lip, between the middles of the cells around it. What runs
 // through there is as much as runs through the cells, so that the lip carries all of the river.
@@ -75,6 +84,39 @@ float bedAt(const FallGuide &fall, const RiverGrid &grid, float along, float acr
     const float part = column - float(left);
     return std::lerp(std::lerp(groundAt(left, low), groundAt(right, low), part),
                      std::lerp(groundAt(left, high), groundAt(right, high), part), row - float(low));
+}
+
+// Leaves out what has already run down the rock on either side, well below the river: the fall's
+// surface would jump down to it. The rest carries its water, so that none of the river's is lost.
+void dropFallen(std::vector<LipFlow> &flow)
+{
+    std::vector<float> levels;
+    for (const LipFlow &strip : flow) {
+        if (strip.depth > 0)
+            levels.push_back(strip.level);
+    }
+    if (levels.empty())
+        return;
+    // The middle one of them all: what has fallen would pull an average down.
+    const auto middle = levels.begin() + std::ptrdiff_t(levels.size() / 2);
+    std::ranges::nth_element(levels, middle);
+    const auto isUp = [level = *middle](const LipFlow &strip) {
+        return strip.depth > 0 && strip.level > level - Drop;
+    };
+    const auto isFallen = [&isUp](const LipFlow &strip) { return strip.depth > 0 && !isUp(strip); };
+    const auto first = std::ranges::find_if(flow, isUp);
+    const auto last = std::find_if(flow.rbegin(), flow.rend(), isUp).base();
+    if (std::distance(first, last) <= 1)
+        return;
+    const double before = dischargeOf(flow);
+    if (std::any_of(last, flow.end(), isFallen))
+        flow.erase(last, flow.end());
+    if (std::any_of(flow.begin(), first, isFallen))
+        flow.erase(flow.begin(), first);
+    if (const double left = dischargeOf(flow); left > 0) {
+        for (LipFlow &strip : flow)
+            strip.along *= float(before / left);
+    }
 }
 
 // A film on the banks lies higher up than the river beside it. Over the lip it goes no higher than
@@ -161,6 +203,9 @@ std::optional<FallLip> findFallLip(const FallGuide &fall, const RiverGrid &grid,
                     flow = flowAt(fall, grid, water, along, across);
                 lip.flow.push_back(flow);
             }
+            dropFallen(lip.flow);
+            lip.left = lip.flow.front().across;
+            lip.right = lip.flow.back().across;
             // As wide as the river is, without the films that cling to the rock on either side, and
             // without what stands in the lee of a rock: the river doesn't come through that.
             const auto isDeep = [&](const LipFlow &strip) {
@@ -215,6 +260,251 @@ FallGuide fallFrom(const FallGuide &fall, const FallLip &lip)
     return from;
 }
 
+FallGuide widenedLip(const FallGuide &fall, const PlayfieldGround &ground)
+{
+    FallGuide wide = fall;
+    const float lip = fall.profile.front()[0];
+    const float level = fall.profile.front()[1];
+    const auto wetTo = [&](float from, float direction) {
+        float across = from;
+        while (std::abs(across - from) < WidestLip) {
+            const float next = across + direction * Step;
+            const float x = fall.way[0] * lip - fall.way[1] * next;
+            const float z = fall.way[1] * lip + fall.way[0] * next;
+            if (groundHeightAt(ground, x, z) >= level)
+                break;
+            across = next;
+        }
+        return across;
+    };
+    wide.widths.front().left = wetTo(fall.widths.front().left, -1);
+    wide.widths.front().right = wetTo(fall.widths.front().right, 1);
+    return wide;
+}
+
+std::vector<LipFlow> standingFlow(const FallGuide &fall, const PlayfieldGround &ground)
+{
+    std::vector<LipFlow> flow;
+    const float lip = fall.profile.front()[0];
+    const float level = fall.profile.front()[1];
+    const FallGuide::Width &wide = fall.widths.front();
+    const int strips = int(std::max(wide.right - wide.left, 0.0f) / LipFlow::Width);
+    for (int i = 0; i <= strips; ++i) {
+        const float across = wide.left + float(i) * LipFlow::Width;
+        const auto depthAt = [&](float along) {
+            const float x = fall.way[0] * along - fall.way[1] * across;
+            const float z = fall.way[1] * along + fall.way[0] * across;
+            return level - groundHeightAt(ground, x, z);
+        };
+        // At the lip the ground can have dropped away already. No more comes over than the shallowest
+        // place before it lets through, back to the shore if that's near.
+        float depth = std::max(depthAt(lip), LeastDepth);
+        for (float before = Step; before <= Sill; before += Step) {
+            const float here = depthAt(lip - before);
+            if (here < LeastDepth)
+                break;
+            depth = std::min(depth, here);
+        }
+        flow.push_back({across, level, depth, LipSpeed, 0});
+    }
+    return flow;
+}
+
+namespace {
+
+// The ground as a fall's water meets it: along, height and across.
+class Rock
+{
+public:
+    using Place = std::array<float, 3>;
+
+    Rock(const PlayfieldGround &ground, std::array<float, 2> way) : m_ground(ground), m_way(way) {}
+
+    float heightAt(float along, float across) const
+    {
+        return groundHeightAt(m_ground, m_way[0] * along - m_way[1] * across,
+                              m_way[1] * along + m_way[0] * across);
+    }
+
+    // Which way it faces there.
+    Place facingAt(const Place &place) const
+    {
+        constexpr float Around = 0.25f; // metres to each side that its slope is taken over
+        const float ahead = (heightAt(place[0] + Around, place[2]) - heightAt(place[0] - Around, place[2]))
+                / (2 * Around);
+        const float aside = (heightAt(place[0], place[2] + Around) - heightAt(place[0], place[2] - Around))
+                / (2 * Around);
+        const float length = std::sqrt(1 + ahead * ahead + aside * aside);
+        return {-ahead / length, 1 / length, -aside / length};
+    }
+
+    // The same, seen from beside the fall: only out from it and up.
+    std::array<float, 2> outAt(const Place &place) const
+    {
+        const Place facing = facingAt(place);
+        const float length = std::hypot(facing[0], facing[1]);
+        return {facing[0] / length, facing[1] / length};
+    }
+
+    // Whether that is a steep bank beside the water, and not what the water falls down.
+    bool isBankAt(const Place &place) const
+    {
+        constexpr float Steep = 0.7f; // of how much it faces up, under this
+        const Place facing = facingAt(place);
+        return facing[1] < Steep && std::abs(facing[2]) > std::abs(facing[0]);
+    }
+
+    // Moves a place in the rock, or nearer to it than that, out of it. Returns whether it was.
+    bool pushOut(Place &place, float least) const
+    {
+        constexpr int Tries = 4; // a corner can push it into the next face
+        bool wasIn = false;
+        for (int i = 0; i < Tries; ++i) {
+            const std::array<float, 2> out = outAt(place);
+            const float in = least - (place[1] - heightAt(place[0], place[2])) * out[1];
+            if (in <= 0)
+                break;
+            wasIn = true;
+            place[0] += out[0] * in;
+            place[1] += out[1] * in;
+        }
+        return wasIn;
+    }
+
+    // Metres to the rock behind a place or below it, whichever is less.
+    float clearOf(const Place &place) const
+    {
+        constexpr float Farthest = 8, Step = 0.25f;
+        const float above = std::max(place[1] - heightAt(place[0], place[2]), 0.0f);
+        float back = 0;
+        while (back < std::min(above, Farthest) && heightAt(place[0] - back, place[2]) < place[1])
+            back += Step;
+        return std::min(above, back);
+    }
+
+private:
+    const PlayfieldGround &m_ground;
+    std::array<float, 2> m_way;
+};
+
+constexpr float FilmOut = 0.15f; // metres out from the rock that water which slides on it lies
+constexpr float Rubs = 0.166f; // of its speed, for each metre that it slides at a metre a second
+
+FallPath pathFrom(const Rock &rock, float lip, const LipFlow &start, float bottom, float farthest)
+{
+    constexpr float Seconds = 1.0f / 240, Longest = 20;
+    constexpr float AtRest = 0.3f; // metres a second
+    FallPath path;
+    Rock::Place at{lip, start.level, start.across};
+    std::array<float, 2> speed{std::max(start.along, Slowest), 0};
+    path.points.push_back({at});
+    float since = 0; // metres from the last point
+    constexpr float Climbs = 0.4f; // metres at the most
+    float lowest = start.level;
+    bool isInBank = false;
+    for (float time = 0; time < Longest && at[1] > bottom && at[0] < farthest; time += Seconds) {
+        const Rock::Place before = at;
+        speed[1] -= 9.81f * Seconds;
+        at[0] += speed[0] * Seconds;
+        at[1] += speed[1] * Seconds;
+        const bool isIn = at[1] < rock.heightAt(at[0], at[2]);
+        isInBank = isIn && (isInBank || rock.isBankAt(at));
+        if (!isInBank && rock.pushOut(at, FilmOut)) {
+            // Only what runs along the rock is left of its speed, and the rock slows that.
+            const std::array<float, 2> out = rock.outAt(at);
+            const float into = std::min(speed[0] * out[0] + speed[1] * out[1], 0.0f);
+            speed = {speed[0] - into * out[0], speed[1] - into * out[1]};
+            const float fast = std::hypot(speed[0], speed[1]);
+            for (float &part : speed)
+                part *= std::max(1 - Rubs * fast * Seconds, 0.0f);
+            // Nor does it climb over what it lands against.
+            lowest = std::min(lowest, at[1]);
+            if ((time > 1 && fast < AtRest) || at[1] > lowest + Climbs)
+                break;
+        }
+        const float moved = std::hypot(at[0] - before[0], at[1] - before[1]);
+        for (float to = FallPath::Spacing - since; to <= moved; to += FallPath::Spacing) {
+            const float part = to / moved;
+            path.points.push_back({.place = {std::lerp(before[0], at[0], part),
+                                             std::lerp(before[1], at[1], part), at[2]},
+                                   .isInBank = isInBank});
+        }
+        since = std::fmod(since + moved, FallPath::Spacing);
+    }
+    return path;
+}
+
+// Moves all that runs in the open out of the rock.
+void settle(const Rock &rock, std::vector<FallPath> &paths)
+{
+    for (FallPath &path : paths) {
+        for (FallPath::Point &point : path.points) {
+            if (point.runs && !point.isInBank)
+                rock.pushOut(point.place, FilmOut);
+        }
+    }
+}
+
+} // namespace
+
+std::vector<FallPath> fallPaths(const PlayfieldGround &ground, std::array<float, 2> way, float lip,
+                                std::span<const LipFlow> starts, float bottom, float farthest)
+{
+    constexpr int Passes = 40; // times they are evened out across
+    constexpr int PushedEach = 8; // passes
+    const Rock rock(ground, way);
+    std::vector<FallPath> paths;
+    std::size_t most = 0;
+    for (const LipFlow &start : starts) {
+        paths.push_back(pathFrom(rock, lip, start, bottom, farthest));
+        most = std::max(most, paths.back().points.size());
+    }
+    for (FallPath &path : paths) {
+        while (path.points.size() < most) {
+            FallPath::Point next = path.points.back();
+            next.place[1] -= FallPath::Spacing;
+            next.runs = false;
+            path.points.push_back(next);
+        }
+    }
+    for (int pass = 0; pass < Passes; ++pass) {
+        // It settles over the rock, instead of being pushed into folds by it at the end.
+        if (pass % PushedEach == 0)
+            settle(rock, paths);
+        const std::vector<FallPath> before = paths;
+        for (std::size_t p = 1; p + 1 < paths.size(); ++p) {
+            // They don't start equally far apart, and keep the distances that they start at.
+            const float left = starts[p - 1].across, right = starts[p + 1].across;
+            const float part = right > left ? (starts[p].across - left) / (right - left) : 0.5f;
+            for (std::size_t i = 0; i < most; ++i) {
+                for (std::size_t axis = 0; axis < 2; ++axis)
+                    paths[p].points[i].place[axis] = 0.5f * before[p].points[i].place[axis]
+                            + 0.5f * std::lerp(before[p - 1].points[i].place[axis],
+                                               before[p + 1].points[i].place[axis], part);
+            }
+        }
+    }
+    settle(rock, paths);
+    for (FallPath &path : paths) {
+        for (FallPath::Point &point : path.points) {
+            if (!point.runs)
+                continue;
+            point.clear = rock.clearOf(point.place);
+            // Straight into the rock that it slides on, and back to the cliff from where it falls free.
+            constexpr float Free = 1.4f; // metres
+            const float free = std::min(point.clear / Free, 1.0f);
+            const Rock::Place facing = rock.facingAt(point.place);
+            Rock::Place &to = point.toRock;
+            for (std::size_t axis = 0; axis < 3; ++axis)
+                to[axis] = std::lerp(-facing[axis], axis == 0 ? -1.0f : 0.0f, free);
+            const float length = std::max(std::hypot(to[0], to[1], to[2]), 0.01f);
+            for (float &part : to)
+                part /= length;
+        }
+    }
+    return paths;
+}
+
 namespace {
 
 // The height that a fall's river is above, and the water it lands in below.
@@ -223,24 +513,33 @@ float middleOf(const FallGuide &fall)
     return (fall.profile.front()[1] + fall.profile.back()[1]) / 2;
 }
 
+} // namespace
+
+bool landsAt(const FallGuide &fall, float x, float z, float level)
+{
+    if (fall.profile.empty() || fall.widths.empty())
+        return false;
+    const float foot = fall.profile.back()[0];
+    const FallGuide::Width &wide = fall.widths.back();
+    const float along = fall.way[0] * x + fall.way[1] * z;
+    const float across = -fall.way[1] * x + fall.way[0] * z;
+    return level < middleOf(fall) && along >= foot - LandsBefore && along <= foot + LandsPast
+            && across >= wide.left && across <= wide.right;
+}
+
+namespace {
+
 // The cells of the grid's own water that the fall comes down on. Where rivers run in terraces there
 // can be another one beside its foot that stands higher.
 std::vector<std::size_t> landingOf(const RiverGrid &grid, const FallGuide &fall)
 {
     std::vector<std::size_t> cells;
-    if (fall.profile.empty() || fall.widths.empty())
-        return cells;
-    const float foot = fall.profile.back()[0];
-    const FallGuide::Width &wide = fall.widths.back();
     for (std::uint32_t row = 0; row < grid.rows; ++row) {
         for (std::uint32_t column = 0; column < grid.columns; ++column) {
             const float x = grid.x + (float(column) + 0.5f) * grid.cellSize;
             const float z = grid.z + (float(row) + 0.5f) * grid.cellSize;
-            const float along = fall.way[0] * x + fall.way[1] * z;
-            const float across = -fall.way[1] * x + fall.way[0] * z;
             const std::size_t cell = grid.index(column, row);
-            if (grid.refilled[cell] < middleOf(fall) && along >= foot - LandsBefore
-                && along <= foot + LandsPast && across >= wide.left && across <= wide.right)
+            if (landsAt(fall, x, z, grid.refilled[cell])) // not if it's no number
                 cells.push_back(cell);
         }
     }
@@ -273,8 +572,25 @@ bool pourFall(RiverGrid &grid, const FallGuide &fall, double discharge)
 {
     const std::vector<std::size_t> cells = landingOf(grid, fall);
     const double area = double(cells.size()) * grid.cellSize * grid.cellSize;
-    for (const std::size_t cell : cells)
+    double striking = discharge;
+    if (grid.isClosed) {
+        striking = std::min(discharge * Gathers, MostStriking * area);
+        const auto own = std::ranges::count_if(grid.refilled, [](float level) { return !std::isnan(level); });
+        const double lost = double(own) * grid.cellSize * grid.cellSize * MostRise
+                * ShallowWater::Settings().refill;
+        discharge = std::min(discharge, lost);
+    } else if (!cells.empty()) {
+        // All of it runs on to where the body's water leaves: refilling must not take it away again.
+        for (std::size_t cell = 0; cell < grid.refilled.size(); ++cell) {
+            if (!std::isnan(grid.refilled[cell]))
+                grid.runs[cell] = 1;
+        }
+        leadToOutlets(grid, cells, discharge);
+    }
+    for (const std::size_t cell : cells) {
         grid.poured[cell] += float(discharge / area);
+        grid.striking[cell] += float(striking / area);
+    }
     return !cells.empty();
 }
 

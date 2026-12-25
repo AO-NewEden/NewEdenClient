@@ -50,7 +50,8 @@ layout(push_constant, std430) uniform Settings
 	uint quota; // of particles that come in this step: the river's steady flow
 } s;
 
-// Where each particle is in the game's coordinates, and in w whether it flows (1) or waits (0).
+// Where each particle is in the game's coordinates, and in w whether it flows (1, or 2 as spray) or
+// waits (0). After them come the pieces of mist (FallWaterMist), whose w is 3 or more in the air.
 layout(set = 0, binding = 0, std430) restrict buffer Positions { vec4 positions[]; };
 // Its displacement this step, in cells, and in w its liquid density (1 at rest).
 layout(set = 0, binding = 1, std430) restrict buffer Motions { vec4 motions[]; };
@@ -480,6 +481,60 @@ void main()
 			}
 		}
 	}
+}
+)glsl";
+
+// The mist, whose pieces lie past the water's particles in the same buffers: in a motion, a piece's
+// speed in metres a second and its age in seconds. Spray that has broken away sheds it. It's so
+// fine that the air stops its fall almost at once: from there it goes where the air takes it, and
+// is gone after some seconds. It carries none of the water, and no water feels it.
+inline constexpr const char *FallWaterMist = R"glsl(
+const float STARTS = 0.02; // the chance a step that a free piece looks for spray to come from
+const vec2 LASTS = vec2(4.0, 8.0); // seconds
+const float BRAKED = 0.25; // seconds in which the air takes most of its own speed
+const vec3 WIND = vec3(0.7, 0.0, -0.35); // metres a second, as lava_burst.gdshader's in Godot's world
+const float PUSHED = 0.6; // metres a second that the fall pushes the air away along its way
+const float RISES = 0.25; // metres a second that the air rises at beside the fall
+const float SWIRLS = 0.45; // metres a second that it eddies at
+const float OVER_GROUND = 0.3; // metres that it keeps above the ground and the pool
+
+void main()
+{
+	uint piece = gl_GlobalInvocationID.x;
+	uint i = s.count + piece;
+	if (i >= uint(positions.length()))
+		return;
+	float life = mix(LASTS.x, LASTS.y, random01(piece * 7919u + 17u));
+	if (positions[i].w < 0.5) {
+		uint seed = random(piece * 7919u + s.frame * 104729u);
+		if (random01(seed + 1u) > STARTS)
+			return;
+		uint from = random(seed + 2u) % s.count;
+		vec4 spray = positions[from];
+		if (spray.w < 1.5 || dot(spray.xz, way()) < s.lip || spray.y < s.pool)
+			return;
+		positions[i] = vec4(spray.xyz, 3.0);
+		motions[i] = vec4(motions[from].xyz * s.cell / s.dt, 0.0);
+		return;
+	}
+	vec3 game = positions[i].xyz;
+	vec3 speed = motions[i].xyz;
+	float age = motions[i].w + s.dt;
+	if (age >= life) {
+		positions[i].w = 0.0;
+		return;
+	}
+	// Eddies some metres across, which pieces near each other share.
+	float seconds = float(s.frame) * s.dt;
+	vec3 swirl = vec3(sin(game.y * 0.9 + seconds * 0.7) + sin(game.z * 0.5 - seconds * 0.4),
+			sin(game.x * 0.6 + seconds * 0.5) + sin(game.z * 0.8 + seconds * 0.8),
+			sin(game.x * 0.7 - seconds * 0.6) + sin(game.y * 0.6 + seconds * 0.3)) * 0.5;
+	vec3 air = WIND + vec3(way().x, 0.0, way().y) * PUSHED + vec3(0.0, RISES, 0.0) + swirl * SWIRLS;
+	speed += (air - speed) * (1.0 - exp(-s.dt / BRAKED));
+	game += speed * s.dt;
+	game.y = max(game.y, max(ground_at(game.xz), s.pool) + OVER_GROUND);
+	positions[i] = vec4(game, 3.0 + age / life);
+	motions[i] = vec4(speed, age);
 }
 )glsl";
 

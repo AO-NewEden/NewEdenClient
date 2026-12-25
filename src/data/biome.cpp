@@ -50,6 +50,8 @@ PlainWater plainWaterOf(std::uint32_t playfield)
     case 585: // Aegean
     case 586: // Wartorn Valley, with the end of the same river
         return PlainWater::Muddy;
+    case 670: // Clondyke
+        return PlainWater::Brown;
     case 565: // Newland Desert
     case 566: // Newland City, by the lake in Newland
     case 567: // Newland

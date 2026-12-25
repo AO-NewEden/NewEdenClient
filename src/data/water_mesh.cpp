@@ -20,6 +20,8 @@ constexpr float Film = 0.25f; // metres of water that are only a film where ther
 constexpr float SameLevel = 0.5f; // metres within which a lake's water joins a river's
 constexpr float FarAbove = 2; // metres that a river's water is above another's to be drawn over it
 constexpr float BesideCut = 8; // metres to each side of a cut that the river's surface ends there too
+constexpr float PastFoot = 12; // metres past a fall's foot that its river's planes may go on
+constexpr float BesidePool = 24; // and to each side of the fall
 constexpr float OnLine = 1e-3f; // metres
 constexpr float Finest = 1024; // vertices nearer than one part in this of a metre are the same
 
@@ -95,6 +97,17 @@ void addBefore(const WaterCut &cut, const Polygon &polygon, std::vector<Polygon>
     const auto isBeside = [&cut](float place) {
         return place >= cut.columns.front() - BesideCut && place <= cut.columns.back() + BesideCut;
     };
+    // Past the lip nothing joins the river's own water up there to the pool: only the fall does.
+    if (!cut.columns.empty() && cut.grid >= 0 && middle.grid == cut.grid) {
+        const auto [low, high] = std::ranges::minmax(polygon, {}, &Corner::level);
+        const float lip = cut.rows.empty() ? cut.along : cut.rows.back();
+        const float along = alongOf(cut, middle);
+        if (low.level < cut.above && high.level >= cut.above && high.level - low.level > FarAbove
+            && along > lip && along <= cut.end + BesidePool
+            && across >= cut.columns.front() - BesidePool
+            && across <= cut.columns.back() + BesidePool)
+            return;
+    }
     if (cut.columns.empty() || middle.level < cut.above || alongOf(cut, middle) > cut.end) {
         left.push_back(polygon);
         return;
@@ -184,19 +197,60 @@ float levelOf(const RiverGrid &grid, std::size_t cell)
 // Whether a cell has water that shows. A film doesn't, where some has run over the banks or is left
 // where the river has sunk: its surface would hang in the air over ground that falls away.
 bool isWet(const RiverGrid &grid, std::size_t cell)
-{    const float depth = levelOf(grid, cell) - grid.ground[cell];
+{
+    const float depth = levelOf(grid, cell) - grid.ground[cell];
     if (!std::isnan(grid.held[cell]))
         return depth > 0;
     const float full = grid.refilled[cell] - grid.ground[cell];
     return depth > (full > 0 ? std::min(full / 2, Film) : Film); // not if it's no number
 }
 
+// Takes away what a river has of water below its own fall, other than on its own course: it ran
+// around the fall and down the banks, while the fall already brings down all that the river has.
+void dryBelow(const WaterCut &cut, RiverGrid &grid, std::unordered_set<std::size_t> &dried)
+{
+    if (cut.columns.empty())
+        return;
+    const float lip = cut.rows.empty() ? cut.along : cut.rows.back();
+    for (std::uint32_t row = 0; row < grid.rows; ++row) {
+        for (std::uint32_t column = 0; column < grid.columns; ++column) {
+            const std::size_t cell = grid.index(column, row);
+            if (!std::isnan(grid.held[cell]) || std::isnan(grid.levels[cell]))
+                continue;
+            Corner middle;
+            middle.x = grid.x + (float(column) + 0.5f) * grid.cellSize;
+            middle.z = grid.z + (float(row) + 0.5f) * grid.cellSize;
+            const float along = alongOf(cut, middle), across = acrossOf(cut, middle);
+            const auto isWithin = [&](float beside) {
+                return across >= cut.columns.front() - beside && across <= cut.columns.back() + beside;
+            };
+            // The game's planes can go on past the lip, and the river's own water with them, before it
+            // finds its way out: that stands on the pool's bed there, high up in the fall. Or it runs
+            // down the cliff, already far below its plane.
+            const bool hasFallen = grid.refilled[cell] - grid.levels[cell] > FarAbove;
+            const bool isOverPool = grid.refilled[cell] >= cut.above
+                    && (grid.ground[cell] < cut.above || hasFallen)
+                    && along > lip + grid.cellSize && along <= cut.end + PastFoot
+                    && isWithin(BesidePool);
+            if (!isOverPool && (!std::isnan(grid.refilled[cell]) || !isWithin(BesideCut)))
+                continue;
+            // What stands higher only from the lip to the fall's foot: elsewhere the river still runs.
+            if (isOverPool || grid.levels[cell] < cut.above ? along > cut.along
+                                                            : along > lip && along <= cut.end + PastFoot) {
+                grid.levels[cell] = std::numeric_limits<float>::quiet_NaN();
+                dried.insert(cell);
+            }
+        }
+    }
+}
+
 class Builder
 {
 public:
     Builder(std::span<const WaterBody> bodies, const PlayfieldGround &ground,
-            std::span<const RiverGrid> grids, const SeaMap &sea)
-        : m_bodies(bodies), m_ground(ground), m_grids(grids), m_sea(sea),
+            std::span<const RiverGrid> grids,
+            std::span<const std::unordered_set<std::size_t>> dried, const SeaMap &sea)
+        : m_bodies(bodies), m_ground(ground), m_grids(grids), m_dried(dried), m_sea(sea),
           m_levels(bodies.size()), m_across(ground.gridWidth - 1), m_down(ground.gridHeight - 1),
           m_gridOf(std::size_t(m_across) * m_down, -1), m_also(grids.size())
     {
@@ -356,6 +410,32 @@ private:
         return m_bodies[found].type;
     }
 
+    // Whether a corner of a grid is so near to water that isn't drawn that it would get its level from
+    // that once it runs: RiverWaterPicture still has it there.
+    bool isByDried(std::size_t g, std::int64_t column, std::int64_t row) const
+    {
+        if (m_dried[g].empty())
+            return false;
+        const RiverGrid &grid = m_grids[g];
+        // As there: of the four cells at it, or only if those have no water, of those farther out.
+        for (const std::int64_t around : {std::int64_t(1), std::int64_t(IntoBank + 1)}) {
+            bool isAnyWet = false;
+            for (std::int64_t r = std::max<std::int64_t>(row - around, 0);
+                 r < std::min<std::int64_t>(row + around, grid.rows); ++r) {
+                for (std::int64_t c = std::max<std::int64_t>(column - around, 0);
+                     c < std::min<std::int64_t>(column + around, grid.columns); ++c) {
+                    const std::size_t cell = grid.index(std::uint32_t(c), std::uint32_t(r));
+                    if (m_dried[g].contains(cell))
+                        return true;
+                    isAnyWet = isAnyWet || isWet(grid, cell);
+                }
+            }
+            if (isAnyWet)
+                return false;
+        }
+        return false;
+    }
+
     void addRiver(std::size_t g, std::vector<Polygon> &found) const
     {
         const RiverGrid &grid = m_grids[g];
@@ -363,7 +443,8 @@ private:
         const auto rows = std::int64_t(grid.rows);
         // Of the cells around a corner of the grid that have water, the average level: of the four at
         // it, or else of those near enough for the surface to reach that corner, or within a cell of
-        // the ground.
+        // the ground. Of these only the water that is nearest: beside a fall there is also that below
+        // or above it, and no water stands in between.
         const auto reach = std::int64_t(std::lround(m_ground.cellSize / grid.cellSize));
         // Of the planes instead, where the simulated water isn't all shown.
         const auto cornerLevel = [&](std::int64_t column, std::int64_t row, bool ofPlanes) {
@@ -373,22 +454,48 @@ private:
             };
             float lowest = std::numeric_limits<float>::infinity();
             for (const std::int64_t around : {std::int64_t(1), std::max<std::int64_t>(reach, IntoBank + 1)}) {
-                float sum = 0;
-                int count = 0;
+                std::vector<float> levels;
+                float nearest = std::numeric_limits<float>::infinity(), ofNearest = 0;
                 for (std::int64_t r = std::max<std::int64_t>(row - around, 0);
                      r <= std::min(row + around, rows) - 1; ++r) {
                     for (std::int64_t c = std::max<std::int64_t>(column - around, 0);
                          c <= std::min(column + around, columns) - 1; ++c) {
                         const std::size_t cell = grid.index(std::uint32_t(c), std::uint32_t(r));
                         lowest = std::min(lowest, grid.ground[cell]);
-                        if (isWet(grid, cell)) {
-                            sum += levelAt(cell);
-                            ++count;
+                        if (!isWet(grid, cell))
+                            continue;
+                        levels.push_back(levelAt(cell));
+                        const float away = std::hypot(float(c - column) + 0.5f, float(r - row) + 0.5f);
+                        if (away < nearest) {
+                            nearest = away;
+                            ofNearest = levels.back();
                         }
                     }
                 }
+                float sum = 0;
+                int count = 0;
+                for (const float level : levels) {
+                    if (around > 1 && std::abs(level - ofNearest) > FarAbove)
+                        continue;
+                    sum += level;
+                    ++count;
+                }
                 if (count > 0)
                     return sum / float(count);
+            }
+            return lowest;
+        };
+        // The lowest ground of the four cells at a corner, if none of them has water.
+        const auto dryGround = [&](std::int64_t column, std::int64_t row) {
+            float lowest = std::numeric_limits<float>::infinity();
+            for (std::int64_t r = std::max<std::int64_t>(row - 1, 0); r <= std::min(row, rows - 1); ++r) {
+                for (std::int64_t c = std::max<std::int64_t>(column - 1, 0);
+                     c <= std::min(column, columns - 1); ++c) {
+                    const std::size_t cell = grid.index(std::uint32_t(c), std::uint32_t(r));
+                    if (isWet(grid, cell))
+                        return std::numeric_limits<float>::infinity();
+                    lowest = std::min(lowest, grid.ground[cell]);
+                }
             }
             return lowest;
         };
@@ -416,15 +523,23 @@ private:
                     continue;
                 const std::uint32_t type = typeAt(grid, x, z);
                 Polygon square;
+                std::size_t buried = 0;
                 for (const auto &[c, r] : {std::pair(column, row), std::pair(column + 1, row),
                                            std::pair(column + 1, row + 1), std::pair(column, row + 1)}) {
                     const float cornerX = grid.x + float(c) * grid.cellSize;
                     const float cornerZ = grid.z + float(r) * grid.cellSize;
-                    const float shown = shownAt(grid, cornerX, cornerZ);
-                    square.push_back({cornerX, cornerZ, cornerLevel(c, r, shown < 1), type,
-                                      std::int32_t(g), shown});
+                    const bool byDried = isByDried(g, c, r);
+                    const float shown = byDried ? 0 : shownAt(grid, cornerX, cornerZ);
+                    float level = cornerLevel(c, r, shown < 1);
+                    // Between the river above and the pool below, their average would stand out of the
+                    // bank beside the fall.
+                    if (const float bank = byDried ? dryGround(c, r) : level; bank < level) {
+                        level = bank;
+                        ++buried;
+                    }
+                    square.push_back({cornerX, cornerZ, level, type, std::int32_t(g), shown});
                 }
-                if (!isAllSea(square))
+                if (buried < square.size() && !isAllSea(square))
                     found.push_back(std::move(square));
             }
         }
@@ -461,10 +576,40 @@ private:
         return isInside(column, row) ? m_gridOf[cellAt(column, row)] : -1;
     }
 
+    // Whether a body's water at a cell of the ground that a grid draws is so far above that grid's own
+    // that nothing draws it yet: the lake that falls into a pool, whose grid reaches under it.
+    bool isFarAbove(std::size_t body, float level, std::int64_t column, std::int64_t row) const
+    {
+        const float size = m_ground.cellSize;
+        const float x = (float(column) + 0.5f) * size, z = (float(row) + 0.5f) * size;
+        for (const RiverGrid &grid : m_grids) {
+            if (grid.body == body && x >= grid.x && z >= grid.z
+                && x <= grid.x + float(grid.columns) * grid.cellSize
+                && z <= grid.z + float(grid.rows) * grid.cellSize)
+                return false; // its own grid does
+        }
+        const RiverGrid &over = m_grids[std::size_t(gridOver(column, row))];
+        const auto from = [size](std::int64_t cell, float origin, float cellSize) {
+            return std::max<std::int64_t>(std::lround((float(cell) * size - origin) / cellSize), 0);
+        };
+        const auto cells = std::max<std::int64_t>(std::lround(size / over.cellSize), 1);
+        const std::int64_t left = from(column, over.x, over.cellSize);
+        const std::int64_t low = from(row, over.z, over.cellSize);
+        for (std::int64_t r = low; r < std::min<std::int64_t>(low + cells, over.rows); ++r) {
+            for (std::int64_t c = left; c < std::min<std::int64_t>(left + cells, over.columns); ++c) {
+                const std::size_t cell = over.index(std::uint32_t(c), std::uint32_t(r));
+                if (over.held[cell] > over.ground[cell])
+                    return false; // that grid keeps it at its level, and draws it
+            }
+        }
+        const std::optional<float> below = levelNear(over, x, z);
+        return level > (below ? *below : m_bodies[over.body].level) + FarAbove;
+    }
+
     void addLakes(std::vector<Polygon> &found) const
     {
         const float size = m_ground.cellSize;
-        // The highest body that is wet at a corner of each cell that no river's grid draws.
+        // The highest body that is wet at a corner of each cell whose water there no river's grid draws.
         std::map<std::size_t, std::pair<float, std::size_t>> bodyOf;
         for (std::size_t b = 0; b < m_bodies.size(); ++b) {
             std::unordered_map<std::uint32_t, char> leaves;
@@ -477,7 +622,7 @@ private:
                 const std::int64_t row = point / m_ground.gridWidth;
                 for (const auto &[c, r] : {std::pair(column - 1, row - 1), std::pair(column, row - 1),
                                            std::pair(column - 1, row), std::pair(column, row)}) {
-                    if (!isInside(c, r) || gridOver(c, r) >= 0)
+                    if (!isInside(c, r) || (gridOver(c, r) >= 0 && !isFarAbove(b, level, c, r)))
                         continue;
                     const std::uint32_t first = std::uint32_t(r) * m_ground.gridWidth + std::uint32_t(c);
                     if (leaves.contains(first) || leaves.contains(first + 1)
@@ -566,6 +711,7 @@ private:
     std::span<const WaterBody> m_bodies;
     const PlayfieldGround &m_ground;
     std::span<const RiverGrid> m_grids;
+    std::span<const std::unordered_set<std::size_t>> m_dried; // of each grid, see dryBelow()
     const SeaMap &m_sea;
     std::vector<std::unordered_map<std::uint32_t, float>> m_levels; // of each body, by point
     std::uint32_t m_across; // cells of the ground
@@ -584,7 +730,13 @@ WaterMesh buildWaterMesh(std::span<const WaterBody> bodies, const PlayfieldGroun
     WaterMesh mesh;
     if (ground.gridWidth < 2 || ground.gridHeight < 2)
         return mesh;
-    std::vector<Polygon> polygons = Builder(bodies, ground, grids, sea).polygons();
+    std::vector<RiverGrid> rivers(grids.begin(), grids.end());
+    std::vector<std::unordered_set<std::size_t>> dried(rivers.size());
+    for (const WaterCut &cut : cuts) {
+        if (cut.grid >= 0 && std::size_t(cut.grid) < rivers.size())
+            dryBelow(cut, rivers[std::size_t(cut.grid)], dried[std::size_t(cut.grid)]);
+    }
+    std::vector<Polygon> polygons = Builder(bodies, ground, rivers, dried, sea).polygons();
     for (WaterCut &cut : cuts) {
         if (cut.columns.empty())
             continue;

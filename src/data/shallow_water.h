@@ -42,16 +42,29 @@ public:
         float foamSpreads = 1.5f; // square metres a second
         float foamFromPressing = 0.75f; // a second, where water is pressed together or pulled apart
         float foamFromSteepness = 0.75f; // a second, where its surface is steep
-        // A second, where shallow water runs up its bed by all of its depth in a second.
+        // A second, where shallow water runs up its bed by all of its depth in a second. A lake that
+        // is refilled (see refill()) makes none so: it only drifts over what rises in it.
         float foamFromRising = 3;
         // A second, where a metre of water a second falls into a cell. It goes by the square root of
         // that: four times the water makes twice the foam, so that small falls have some too.
         float foamFromPouring = 0.042f;
+        // A second, where water runs a metre a second against something that fills its cell. It goes
+        // by the square of that, as does how high the water runs up it.
+        float foamFromStriking = 0.1f;
         float foamFades = 0.035f; // of it, a second: it drifts a long way down even a slow river
         float refill = 0.2f; // of the way to its level that a refilled cell goes a second
+        // Metres that a river may stand above the level it's refilled to. A steep stretch brings more
+        // than a flat one below it can carry, which would stand over its banks.
+        float backsUp = 0.7f;
+        float drains = 4; // of what stands higher than that, a second
         // Metres a second that water leaves at, into an outlet. The surface of a river some metres
         // deep goes down by about 1 cm a metre on its way there with this.
         float leaves = 0.9f;
+        // Metres a second that a river runs along its course at the least, and how much of what it
+        // lacks of that a metre of depth gains in a second. The game's planes are level for kilometres
+        // in places, with nothing to run down.
+        float runsAt = 0.9f;
+        float hurries = 1;
     };
 
     // The level to hold a cell at that is an outlet: a dry cell that the water beside it runs out
@@ -95,10 +108,19 @@ public:
     // Draws a cell's water towards a level while it runs free, by Settings::refill of what it lacks
     // or has too much of a second: a lake that other water keeps full, whose waves calm down. For a
     // river it only adds: then as much runs on past a rise in the bed as came to it, backed up in
-    // front of it as high as that takes. That water must have somewhere to leave.
+    // front of it as high as that takes, but no higher than Settings::backsUp. That water must have
+    // somewhere to leave.
     void refill(std::uint32_t column, std::uint32_t row, float level, bool onlyAdds = false);
-    // Lets water fall into a cell from now on, so many metres of it a second. It foams there.
-    void pour(std::uint32_t column, std::uint32_t row, float rate);
+    // Has a cell's water run on by itself (see Settings::runsAt): the way that a river takes there, of
+    // length 1, or less where that counts less. None, as at the start, leaves it alone.
+    void lead(std::uint32_t column, std::uint32_t row, std::array<float, 2> way);
+    // Lets water fall into a cell from now on, so many metres of it a second. It foams there: by all
+    // that strikes it, where less than that stays.
+    void pour(std::uint32_t column, std::uint32_t row, float rate) { pour(column, row, rate, rate); }
+    void pour(std::uint32_t column, std::uint32_t row, float rate, float striking);
+    // Has something stand in a cell that is too thin for its ground, such as a bridge's pillar: it
+    // fills this share of the cell, from 0 to 1. The water runs on through, but foams against it.
+    void obstruct(std::uint32_t column, std::uint32_t row, float share);
 
     // Runs the water on by one step of some seconds. A step must not be longer than longestStep().
     void step(float seconds);
@@ -142,7 +164,10 @@ private:
     std::vector<float> m_held; // the level each cell is held at; NaN where it runs free
     std::vector<float> m_refilled; // the level each cell is refilled to; NaN where it isn't
     std::vector<char> m_onlyAdds; // whether that only adds water
-    std::vector<float> m_poured; // metres of water that fall into each cell a second
+    std::vector<std::array<float, 2>> m_ways; // the way a river takes there; 0 where it's no river's
+    std::vector<float> m_poured; // metres of water that fall into each cell a second, and stay
+    std::vector<float> m_striking; // and all that strike it
+    std::vector<float> m_obstructed; // the share of each cell that something thin fills
 };
 
 } // namespace neweden

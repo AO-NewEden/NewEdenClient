@@ -9,6 +9,7 @@
 #include "playfield_water.h"
 #include "river_grid.h"
 #include "rubi_ka_sky.h"
+#include "sea_map.h"
 #include "water_bodies.h"
 
 #include <godot_cpp/classes/node3d.hpp>
@@ -69,7 +70,8 @@ private:
 
     // These return false and set error if they can't.
     bool startRivers(std::span<const WaterBody> bodies, std::span<const PlacedModel> statics,
-                     std::vector<WaterFall> &falls, Rivers &rivers, std::string &error);
+                     const SeaMap &sea, std::vector<WaterFall> &falls, Rivers &rivers,
+                     std::string &error);
     bool startFalls(const Rivers &rivers, std::vector<WaterFall> falls,
                     std::vector<FallFoot> &feet, std::string &error);
 

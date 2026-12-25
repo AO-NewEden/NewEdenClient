@@ -30,7 +30,7 @@ layout(set = 0, binding = 0, std140) uniform Camera
 	vec4 sun_light; // rgb: its light, in the working space
 } c;
 
-// Where each particle is in the game's coordinates, and in w whether it flows.
+// Where each particle is in the game's coordinates, and in w whether it flows, or floats as mist.
 layout(set = 0, binding = 1, std430) restrict readonly buffer Positions { vec4 positions[]; };
 layout(set = 0, binding = 6, rgba16f) uniform restrict image2D picture;
 layout(set = 0, binding = 7, rgba16f) uniform restrict image2D behind;
@@ -68,21 +68,22 @@ bool inside(ivec2 pixel)
 layout(push_constant, std430) uniform Settings
 {
 	uint count; // of particles
-	uint unused_0;
-	uint unused_1;
-	uint unused_2;
+	uint draws_surface; // 1 if march.comp runs too
+	uvec2 unused;
+	uvec2 first; // pixel of the part of the screen that the fall and its mist can cover
+	uvec2 covers; // pixels across and down, that part
 } s;
 
 const float FAR = 1.0e9;
 
 ivec2 pixel_of(uint i)
 {
-	return ivec2(int(i % uint(c.size.x)), int(i / uint(c.size.x)));
+	return ivec2(s.first + uvec2(i % s.covers.x, i / s.covers.x));
 }
 
 bool on_screen(uint i)
 {
-	return i < uint(c.size.x) * uint(c.size.y);
+	return i < s.covers.x * s.covers.y;
 }
 
 // How far the scene is at a pixel, in metres.

@@ -26,6 +26,10 @@ using RD = godot::RenderingDevice;
 
 constexpr std::uint32_t GroupSize = 64; // as in the kernels
 constexpr float MostLeft = 0.1f; // seconds that may be left to run
+// Seconds between two times that the water runs on: a little less than a frame of a 60 Hz screen, so
+// that it runs on every one there. Quicker frames show it as it was.
+constexpr double Between = 0.013;
+constexpr int FirstSteps = 2; // that every advance() runs; the others only if time is left
 constexpr float Free = -1e30f; // as in the kernels: a cell that isn't held or refilled
 constexpr float Outlet = -2e30f; // as in the kernels: one that the water beside it leaves into
 
@@ -63,7 +67,13 @@ struct RiverWater::Settings
     float refill;
     float leaves;
     float foamFromRising;
-    float unused[3];
+    float backsUp;
+    float drains;
+    float foamFromStriking;
+    std::uint32_t decides;
+    float runsAt;
+    float hurries;
+    float unused;
 };
 
 void RiverWater::_bind_methods()
@@ -120,9 +130,10 @@ bool RiverWater::load(godot::RenderingDevice *device, const RiverGrid &grid,
     std::vector<std::array<float, 4>> refilled; // as the kernels have it
     for (std::size_t cell = 0; cell < grid.ground.size(); ++cell) {
         held.push_back(grid.held[cell] == ShallowWater::Outlet ? Outlet : orFree(grid.held[cell]));
-        refilled.push_back({orFree(grid.refilled[cell]), grid.runs[cell] ? 1.0f : 0.0f,
+        refilled.push_back({orFree(grid.refilled[cell]),
+                            (grid.runs[cell] ? 1.0f : 0.0f) + grid.obstructed[cell] / 2,
                             grid.poured[cell],
-                            std::sqrt(grid.poured[cell]) * ShallowWater::Settings().foamFromPouring});
+                            std::sqrt(grid.striking[cell]) *ShallowWater::Settings().foamFromPouring});
     }
 
     const auto buffer = [this](const godot::PackedByteArray &bytes) {
@@ -137,6 +148,13 @@ bool RiverWater::load(godot::RenderingDevice *device, const RiverGrid &grid,
     const godot::RID sidesBuffer = buffer(bytesOf(std::vector<float>(cells.size() * SidesFloats)));
     const godot::RID timeBuffer = buffer(bytesOf(std::vector<float>(4)));
     const godot::RID refilledBuffer = buffer(bytesOf(refilled));
+    const godot::RID waysBuffer = buffer(bytesOf(grid.ways));
+    const godot::PackedByteArray noGroups = bytesOf(std::vector<std::uint32_t>{0, 1, 1});
+    m_groups = m_device->storage_buffer_create(std::uint32_t(noGroups.size()), noGroups,
+                                               RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
+    m_buffers.push_back(m_groups);
+    // Not all rivers run on in the same frame, or that one would take much longer than the others.
+    m_waiting = Between * std::fmod(double(m_place[0] + m_place[1]) * 0.618034, 1.0);
 
     for (std::size_t kernel = 0; kernel < Kernels; ++kernel) {
         godot::Ref<godot::RDShaderSource> source;
@@ -157,9 +175,9 @@ bool RiverWater::load(godot::RenderingDevice *device, const RiverGrid &grid,
         m_shaders.push_back(shader);
         m_pipelines.push_back(m_device->compute_pipeline_create(shader));
         for (std::size_t flip = 0; flip < m_sets.size(); ++flip) {
-            const std::array<godot::RID, 7> storage{groundBuffer,      heldBuffer,  m_cells[flip],
+            const std::array<godot::RID, 8> storage{groundBuffer,      heldBuffer,  m_cells[flip],
                                                     m_cells[1 - flip], sidesBuffer, timeBuffer,
-                                                    refilledBuffer};
+                                                    refilledBuffer,    waysBuffer};
             godot::TypedArray<godot::Ref<godot::RDUniform>> uniforms;
             for (std::size_t binding = 0; binding < storage.size(); ++binding) {
                 godot::Ref<godot::RDUniform> uniform;
@@ -169,12 +187,13 @@ bool RiverWater::load(godot::RenderingDevice *device, const RiverGrid &grid,
                 uniform->add_id(storage[binding]);
                 uniforms.push_back(uniform);
             }
-            if (kernel == Picture) {
+            if (kernel == Picture || kernel == Plan) {
                 godot::Ref<godot::RDUniform> uniform;
                 uniform.instantiate();
-                uniform->set_uniform_type(RD::UNIFORM_TYPE_IMAGE);
+                uniform->set_uniform_type(kernel == Picture ? RD::UNIFORM_TYPE_IMAGE
+                                                            : RD::UNIFORM_TYPE_STORAGE_BUFFER);
                 uniform->set_binding(std::int32_t(storage.size()));
-                uniform->add_id(picture);
+                uniform->add_id(kernel == Picture ? picture : m_groups);
                 uniforms.push_back(uniform);
             }
             m_sets[flip].push_back(m_device->uniform_set_create(uniforms, shader, 0));
@@ -192,8 +211,12 @@ void RiverWater::_process(double seconds)
 {
     if (m_pipelines.empty())
         return;
+    m_waiting += seconds;
+    if (m_waiting < Between)
+        return;
     godot::RenderingServer::get_singleton()->call_on_render_thread(
-            callable_mp(this, &RiverWater::advance).bind(seconds));
+            callable_mp(this, &RiverWater::advance).bind(m_waiting));
+    m_waiting = 0;
 }
 
 void RiverWater::advance(double seconds)
@@ -220,9 +243,14 @@ void RiverWater::run(double seconds, bool draws)
     settings.foamFromPressing = water.foamFromPressing;
     settings.foamFromSteepness = water.foamFromSteepness;
     settings.foamFromRising = water.foamFromRising;
+    settings.foamFromStriking = water.foamFromStriking;
     settings.foamFades = water.foamFades;
     settings.refill = water.refill;
+    settings.backsUp = water.backsUp;
+    settings.drains = water.drains;
     settings.leaves = water.leaves;
+    settings.runsAt = water.runsAt;
+    settings.hurries = water.hurries;
     settings.place[0] = m_place[0];
     settings.place[1] = m_place[1];
     godot::PackedByteArray constants;
@@ -231,20 +259,27 @@ void RiverWater::run(double seconds, bool draws)
     const std::uint32_t groups = groupsFor(m_columns * m_rows);
 
     const std::int64_t list = m_device->compute_list_begin();
+    // For so many groups, or for as many as the plan has set if that's 0.
     const auto dispatch = [&](Kernel kernel, std::uint32_t count) {
         m_device->compute_list_bind_compute_pipeline(list, m_pipelines[kernel]);
         m_device->compute_list_bind_uniform_set(list, m_sets[m_flip][kernel], 0);
         m_device->compute_list_set_push_constant(list, constants, sizeof(Settings));
-        m_device->compute_list_dispatch(list, count, 1, 1);
+        if (count > 0)
+            m_device->compute_list_dispatch(list, count, 1, 1);
+        else
+            m_device->compute_list_dispatch_indirect(list, m_groups, 0);
         m_device->compute_list_add_barrier(list);
     };
+    static_assert((MostSteps - FirstSteps) % 2 == 0, "skipped, they have to leave m_flip as it was");
     for (int step = 0; step < MostSteps; ++step) {
         settings.added = step == 0 ? float(seconds) : 0;
+        settings.decides = step == FirstSteps - 1 ? 1 : 0;
         std::memcpy(constants.ptrw(), &settings, sizeof(Settings));
-        dispatch(Fastest, groups);
+        const std::uint32_t count = step < FirstSteps ? groups : 0;
+        dispatch(Fastest, count);
         dispatch(Plan, 1);
-        dispatch(Sides, groups);
-        dispatch(Change, groups);
+        dispatch(Sides, count);
+        dispatch(Change, count);
         m_flip = 1 - m_flip;
     }
     if (draws)
