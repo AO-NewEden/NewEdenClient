@@ -62,6 +62,8 @@ struct RiverWater::Settings
     std::uint32_t place[2];
     float refill;
     float leaves;
+    float foamFromRising;
+    float unused[3];
 };
 
 void RiverWater::_bind_methods()
@@ -119,7 +121,8 @@ bool RiverWater::load(godot::RenderingDevice *device, const RiverGrid &grid,
     for (std::size_t cell = 0; cell < grid.ground.size(); ++cell) {
         held.push_back(grid.held[cell] == ShallowWater::Outlet ? Outlet : orFree(grid.held[cell]));
         refilled.push_back({orFree(grid.refilled[cell]), grid.runs[cell] ? 1.0f : 0.0f,
-                            grid.poured[cell], 0});
+                            grid.poured[cell],
+                            std::sqrt(grid.poured[cell]) * ShallowWater::Settings().foamFromPouring});
     }
 
     const auto buffer = [this](const godot::PackedByteArray &bytes) {
@@ -216,6 +219,7 @@ void RiverWater::run(double seconds, bool draws)
     settings.foamSpreads = water.foamSpreads;
     settings.foamFromPressing = water.foamFromPressing;
     settings.foamFromSteepness = water.foamFromSteepness;
+    settings.foamFromRising = water.foamFromRising;
     settings.foamFades = water.foamFades;
     settings.refill = water.refill;
     settings.leaves = water.leaves;
@@ -263,10 +267,11 @@ void RiverWater::settle(double longest)
 {
     using Clock = std::chrono::steady_clock;
     const Clock::time_point started = Clock::now();
-    constexpr double Advance = 1.0 / 60; // seconds: a frame's, as foam depends on the steps' length
+    constexpr double Advance = 1.0 / 60; // seconds
     constexpr int Advances = 600; // between two looks at the water: ten seconds of it
     constexpr int MostLooks = 30; // a river that never comes to rest is shown as it is by then
     constexpr float Moved = 0.01f; // metres
+    constexpr float Foamed = 0.05f; // foam drifts on long after the water's level is at rest
     constexpr std::size_t StillMoving = 1000; // one wet cell in this many may still be moving
     // Cells moved on by one advance() that the device gets at a time: more would keep it from
     // drawing the desktop meanwhile, and the driver gives up on work that takes seconds.
@@ -286,7 +291,8 @@ void RiverWater::settle(double longest)
         std::size_t moving = 0;
         for (std::size_t i = 0; i < now.size(); ++i) {
             wet += now[i].depth > 0;
-            moving += std::abs(now[i].depth - before[i].depth) > Moved;
+            moving += std::abs(now[i].depth - before[i].depth) > Moved
+                    || std::abs(now[i].foam - before[i].foam) > Foamed;
         }
         if (moving * StillMoving <= wet
             || std::chrono::duration<double>(Clock::now() - started).count() >= longest)

@@ -346,6 +346,110 @@ TEST_CASE("Foam comes where running water is thrown about, not where it runs eve
     CHECK(atStep > 2 * upstream);
 }
 
+TEST_CASE("Water foams where a fall lands in it, and the current takes that along")
+{
+    // A river that runs evenly, with and without water that falls into it at columns 10 to 14.
+    const auto bed = [](int column, int) { return 10 - 0.02f * float(column); };
+    const auto foamAlong = [&bed](float poured) {
+        ShallowWater water = waterOver(60, 8, bed);
+        for (std::uint32_t row = 0; row < water.rows(); ++row) {
+            water.hold(0, row, bed(0, 0) + 1);
+            water.hold(59, row, bed(59, 0));
+            for (std::uint32_t column = 10; column <= 14; ++column)
+                water.pour(column, row, poured);
+        }
+        water.run(60);
+        checkSound(water);
+        std::vector<float> foam;
+        for (std::uint32_t column = 0; column < water.columns(); ++column)
+            foam.push_back(water.cell(column, 4).foam);
+        return foam;
+    };
+    const std::vector<float> without = foamAlong(0), with = foamAlong(0.2f);
+    CHECK(with[14] > 10 * without[14]);
+    CHECK(with[25] > 2 * without[25]); // well past where it lands
+    CHECK(with[25] < with[14]); // but it fades on the way
+    CHECK(with[50] < with[25]);
+}
+
+TEST_CASE("A slow river foams at an island and at a hill that all but reaches its surface")
+{
+    // A wide, slow river 3 metres deep, with a hill in the middle that rises by so many metres.
+    const auto foamWith = [](float height) {
+        ShallowWater water = waterOver(80, 30, [height](int column, int row) {
+            const float away = std::hypot(float(column) - 30, float(row) - 14.5f);
+            return std::max(height - 0.5f * away, 0.0f);
+        });
+        fillTo(water, 3);
+        for (std::uint32_t row = 0; row < water.rows(); ++row) {
+            for (std::uint32_t column = 0; column < 4; ++column)
+                water.hold(column, row, 3);
+            water.hold(79, row, ShallowWater::Outlet);
+        }
+        water.run(120);
+        checkSound(water);
+        CHECK(water.cell(12, 14).speed[0] < 1.5f);
+        CHECK(water.cell(12, 14).foam < 0.01f); // none before it comes there
+        float most = 0;
+        for (std::uint32_t row = 5; row < 25; ++row) {
+            for (std::uint32_t column = 20; column < 60; ++column)
+                most = std::max(most, water.cell(column, row).foam);
+        }
+        return most;
+    };
+    CHECK(foamWith(0) < 0.01f); // an even bed
+    CHECK(foamWith(1) < 0.08f); // deep under the water
+    CHECK(foamWith(2.8f) > 0.2f);
+    CHECK(foamWith(5) > 0.2f);
+}
+
+TEST_CASE("Deep water that runs up a gentle rise in its bed doesn't foam")
+{
+    // A deep lake, held at one end, whose bed comes up to a river 4 metres deep.
+    ShallowWater water = waterOver(80, 8, [](int column, int) {
+        return std::clamp(0.3f * float(column - 10), 0.0f, 10.0f);
+    });
+    fillTo(water, 14);
+    for (std::uint32_t row = 0; row < water.rows(); ++row) {
+        for (std::uint32_t column = 0; column < 4; ++column)
+            water.hold(column, row, 14);
+        water.hold(79, row, ShallowWater::Outlet);
+    }
+    water.run(120);
+    checkSound(water);
+    CHECK(water.cell(60, 4).speed[0] > 0.3f); // it runs
+    for (std::uint32_t column = 0; column < 75; ++column)
+        CHECK(water.cell(column, 4).foam < 0.01f);
+}
+
+TEST_CASE("There is as much foam however long the steps are")
+{
+    const auto bed = [](int column, int) {
+        return 10 - 0.05f * float(column) - (column >= 20 ? 2.0f : 0.0f);
+    };
+    // The foam on all of the water, after the same time in steps of a length.
+    const auto foamAfter = [&bed](float step) {
+        ShallowWater water = waterOver(40, 8, bed);
+        for (std::uint32_t row = 0; row < water.rows(); ++row) {
+            water.hold(0, row, bed(0, 0) + 1);
+            water.hold(39, row, bed(39, 0));
+        }
+        for (float left = 20; left > 0; left -= step) {
+            REQUIRE(step <= water.longestStep());
+            water.step(step);
+        }
+        float sum = 0;
+        for (std::uint32_t row = 0; row < water.rows(); ++row) {
+            for (std::uint32_t column = 0; column < water.columns(); ++column)
+                sum += water.cell(column, row).foam;
+        }
+        return sum;
+    };
+    const float slowFrames = foamAfter(1.0f / 60);
+    CHECK(slowFrames > 1);
+    CHECK(foamAfter(1.0f / 300) == Approx(slowFrames).epsilon(0.1));
+}
+
 TEST_CASE("Ground that is all but dry has no foam")
 {
     // Films of water, each too thin to count, run down a steep bank.

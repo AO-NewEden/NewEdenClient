@@ -13,6 +13,12 @@ namespace {
 // Theta of the slope limiter. With the original's 1.3, small waves grow by themselves in deep water.
 constexpr float Steepness = 1;
 constexpr float MostFoam = 10;
+constexpr float Unbroken = 0.12f; // foam a second that water would make but for not breaking up yet
+constexpr float Smooth = 0.02f; // of its depth a second that water can run up its bed and not break
+constexpr float MostRise = 1; // of its depth a second that counts, or films would be all foam
+constexpr float Shallowest = 0.1f; // metres that water counts as deep at least, for that
+constexpr float Unmoved = 2.5f; // metres of depth from which what the bed does isn't seen on top
+constexpr float MostSpread = 0.2f; // of the difference to a neighbour, a step, or it would swing
 constexpr float StepShare = 0.25f; // of what a wave crosses a cell in, that a step may take
 constexpr float Free = std::numeric_limits<float>::quiet_NaN();
 enum Side : std::size_t { Left, Right, Down, Up };
@@ -234,9 +240,11 @@ void ShallowWater::findSides(std::uint32_t column, std::uint32_t row, float seco
     m_sides[index(column, row)] = sides;
 
     // Its foam is what the water brings from where it came from, and what is made here: where
-    // the water is pressed together or pulled apart, and where its surface is steep. It spreads
-    // to its neighbours, and fades. A dry cell has none: the films left on it run fast, and would
-    // foam all along the banks. (The original foams there.)
+    // the water is pressed together or pulled apart, where its surface is steep, where it runs up a
+    // rock or a hill that comes near its surface, and where water falls into it. Water that runs
+    // all but evenly doesn't break up, and makes none: as foam lasts long, it would gather there. It
+    // spreads to its neighbours, and fades. A dry cell has none: the films left on it run fast, and
+    // would foam all along the banks. (The original foams there.)
     float &foam = m_next[index(column, row)].foam;
     foam = 0;
     if (isDry(here[Depth]))
@@ -256,12 +264,26 @@ void ShallowWater::findSides(std::uint32_t column, std::uint32_t row, float seco
                       std::lerp(foamAt(firstColumn, nextRow), foamAt(nextColumn, nextRow),
                                 shareColumn),
                       shareRow);
+    const float breaking =
+            m_settings.foamFromPressing * std::hypot(alongColumns[SpeedX], alongRows[SpeedY])
+            + m_settings.foamFromSteepness * std::hypot(alongColumns[Level], alongRows[Level])
+            - Unbroken;
+    // How fast the bed rises under the current, up to the water's surface.
+    const auto bedAt = [this, &here](std::uint32_t c, std::uint32_t r) {
+        return std::min(m_ground[index(c, r)], here[Level]);
+    };
+    const float rises = 0.5f * perMetre
+            * (here[SpeedX] * (bedAt(higherColumn, row) - bedAt(lowerColumn, row))
+               + here[SpeedY] * (bedAt(column, higherRow) - bedAt(column, lowerRow)));
+    const float runsUp = std::min(rises / std::max(here[Depth], Shallowest), MostRise) - Smooth;
+    const float shoals = std::max(runsUp, 0.0f) * std::max(1 - here[Depth] / Unmoved, 0.0f);
     float made = brought
-            + m_settings.foamFromPressing * std::hypot(alongColumns[SpeedX], alongRows[SpeedY])
-            + m_settings.foamFromSteepness * std::hypot(alongColumns[Level], alongRows[Level]);
-    made += m_settings.foamSpreads
+            + seconds
+                    * (std::max(breaking, 0.0f) + m_settings.foamFromRising * shoals
+                       + m_settings.foamFromPouring * std::sqrt(m_poured[index(column, row)]));
+    made += std::min(m_settings.foamSpreads * seconds * perMetre * perMetre, MostSpread)
             * (foamAt(lowerColumn, row) + foamAt(higherColumn, row) + foamAt(column, lowerRow)
-               + foamAt(column, higherRow) - 4 * made);
+               + foamAt(column, higherRow) - 4 * foamAt(column, row));
     made -= m_settings.foamFades * made * seconds;
     foam = std::clamp(made, 0.0f, MostFoam);
 }

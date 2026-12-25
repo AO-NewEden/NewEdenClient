@@ -124,6 +124,7 @@ LakeLook lakeLook(Biome biome, Water water)
 const LakeLook MuddyRiver{{0.34f, 0.28f, 0.17f}, {0.29f, 0.25f, 0.15f}, {0.25f, 0.25f, 0.15f},
                           {0.20f, 0.24f, 0.145f}, 0.06f};
 const godot::Vector4 MuddyDepths(1.2f, 2.8f, 3.8f, 5.0f); // metres; these rivers are shallow
+const godot::Color MuddyFoam(0.80f, 0.72f, 0.60f);
 
 // An oasis lake: olive at the bank, and then as blue as a clear sky.
 const LakeLook BlueLake{{0.19f, 0.22f, 0.14f}, {0.14f, 0.25f, 0.30f}, {0.11f, 0.23f, 0.32f},
@@ -179,6 +180,7 @@ void setLakeLooks(godot::ShaderMaterial &material, Biome biome, PlainWater plain
         material.set_shader_parameter("wave_light", 0.3f); // more would look like a bed of gravel
         material.set_shader_parameter("lake_depths", MuddyDepths);
         material.set_shader_parameter("river_colour", godot::Color(0.29f, 0.27f, 0.165f));
+        material.set_shader_parameter("foam_colour", MuddyFoam);
         material.set_shader_parameter("own_colour", 0.4f);
         material.set_shader_parameter("least_facing", 0.01f);
     }

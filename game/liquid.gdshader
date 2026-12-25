@@ -50,6 +50,10 @@ uniform float least_facing : hint_range(0.0, 0.1) = 0.08; // of clean water, see
 uniform float river_waves : hint_range(0.0, 1.0) = 0.27; // how steep they are where it runs fast
 uniform float wave_light : hint_range(0.0, 1.0) = 1.0; // how much the light on their sides shows
 uniform vec3 river_colour : source_color = vec3(0.09, 0.2, 0.24);
+uniform vec3 foam_colour : source_color = vec3(0.82, 0.86, 0.88);
+// How much foam begins to show, and how much more than that covers half of the water. No amount covers
+// all of it, so that the foam of a fall opens up little by little as it drifts away.
+uniform vec2 foam_shows = vec2(0.08, 0.2);
 // Falling water turns white where it stands this many metres clear of the rock: where that begins,
 // and where it's complete.
 uniform vec2 white_clear = vec2(1.4, 3.6);
@@ -72,6 +76,7 @@ varying float clear_of_rock; // CUSTOM0.z
 varying float inside_side; // CUSTOM0.w
 varying vec2 on_surface; // CUSTOM2.xy
 varying vec2 running; // metres a second
+varying float foam; // as river_picture has it, see foam_shows
 
 // As noise(), without its finest bumps, so that what is made of it has rounded edges. Pixel is how
 // much of the place one of the screen covers.
@@ -111,6 +116,7 @@ void vertex()
 	inside_side = CUSTOM0.w;
 	on_surface = CUSTOM2.xy;
 	running = vec2(0.0);
+	foam = 0.0;
 	if (has_rivers && CUSTOM1.z > 0.0) {
 		vec4 water = river_water_at(CUSTOM1.xy);
 		if (water.a >= 0.0) {
@@ -119,7 +125,10 @@ void vertex()
 			vec3 up = river_normal_at(CUSTOM1.xy, water.r, river_cell * exp2(doubled));
 			VERTEX.y += (water.r - CUSTOM1.w) * counts;
 			NORMAL = normalize(mix(NORMAL, up, counts));
-			running = water.gb * counts;
+			// A fall takes the river's speed and its foam along, all the way down.
+			float along = dot(way_down, way_down) > 0.01 ? 1.0 : counts;
+			running = water.gb * along;
+			foam = water.a * along;
 		}
 	}
 	world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -266,7 +275,7 @@ float toxic_light(vec2 place)
 
 // The small waves on the water at a place on its pattern, as how it tilts there. River is the part of
 // them that the current makes, where the water runs, from 0 in a lake to 1 where a river is fast.
-vec2 waves_at(vec2 place, vec2 current, float eye_distance, bool lake, bool mirrors, float wind,
+vec2 waves_at(vec2 place, vec2 current, vec3 fall, float eye_distance, bool lake, bool mirrors, float wind,
 		float runs, out vec2 river)
 {
 	vec2 tilt = ripple_tilt(place, eye_distance);
@@ -282,7 +291,7 @@ vec2 waves_at(vec2 place, vec2 current, float eye_distance, bool lake, bool mirr
 	}
 	river = vec2(0.0);
 	if (runs > 0.0) {
-		river = river_at(place, current).tilt;
+		river = river_at(place, current, fall).tilt;
 		tilt += river * river_waves * runs / (1.0 + eye_distance / 150.0);
 	}
 	return tilt;
@@ -327,10 +336,11 @@ void fragment()
 			: world.xz;
 	float wind = look == 0 ? max(mirror_wind, lake_wind) : mirror_wind;
 	// Down a fall's face it runs as fast as water falls from the river's level.
-	vec2 current = running + fall_way * sqrt(2.0 * 9.81 * fallen_by);
-	float runs = lake && look == 0 ? smoothstep(0.05, 0.9, length(current)) : 0.0;
+	float fast = sqrt(dot(running, running) + 2.0 * 9.81 * fallen_by);
+	vec3 fall = vec3(fall_way, fallen_by);
+	float runs = lake && look == 0 ? smoothstep(0.05, 0.9, fast) : 0.0;
 	vec2 river;
-	vec2 tilt = waves_at(place, current, eye_distance, lake, mirrors, wind, runs, river);
+	vec2 tilt = waves_at(place, running, fall, eye_distance, lake, mirrors, wind, runs, river);
 	// Its waves also show by the light on their sides, where the water mirrors little.
 	float glint = 1.0 + clamp((river.x + river.y) * 0.9 * wave_light, -0.75, 1.8) * runs;
 	vec4 weed = vec4(0.0);
@@ -340,7 +350,7 @@ void fragment()
 		weed = duckweed_at(world.xz, below, pixel);
 		vec4 pads = lily_pads_at(world, pixel);
 		weed = vec4(mix(weed.rgb, pads.rgb, pads.a), max(weed.a, pads.a));
-		weed.a *= 1.0 - smoothstep(0.0, 0.3, length(current)); // running water washes it away
+		weed.a *= 1.0 - smoothstep(0.0, 0.3, fast); // running water washes it away
 		// It holds small waves down, but the rings of bubbles rock it a little.
 		tilt = tilt * (1.0 - weed.a) + bubble_rings(world.xz, below) * mix(1.0, 0.3, weed.a);
 	}
@@ -420,6 +430,21 @@ void fragment()
 		EMISSION *= 1.0 - weed.a;
 		ROUGHNESS = mix(ROUGHNESS, 0.6, weed.a);
 		SPECULAR *= 1.0 - smoothstep(0.0, 0.4, weed.a) * 0.75; // no glint around every leaf
+	}
+	// Foam, where the current is thrown about or a fall lands, and on along it until it fades, over
+	// the next fall too. Ice has none, nor has water that scum or duckweed covers.
+	float over = lake && look < 3 ? max(foam - foam_shows.x, 0.0) : 0.0;
+	float thick = over / (over + foam_shows.y) * (1.0 - ice);
+	thick *= smoothstep(0.1, 0.8, thickness); // a film of water on the rock carries none
+	if (thick > 0.0) {
+		float bright;
+		float white = river_foam_at(place, running, fall, thick, bright);
+		ALBEDO = mix(ALBEDO, foam_colour * mix(0.45, 1.0, bright), white);
+		EMISSION *= 1.0 - white;
+		ROUGHNESS = mix(ROUGHNESS, 0.9, white);
+		SPECULAR *= 1.0 - white * 0.8;
+		if (mirrors)
+			RADIANCE.a *= 1.0 - white;
 	}
 	float snowy = 0.0;
 	if (ice > 0.0) {

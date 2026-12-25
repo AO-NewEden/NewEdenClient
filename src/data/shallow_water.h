@@ -19,8 +19,9 @@ namespace neweden {
 // structured grids over abrupt topography", Advances in Water Resources 127 (CC BY),
 // https://doi.org/10.1016/j.advwatres.2019.03.010. It differs in some things: water faster than
 // the fastest allowed is only slowed, where the original takes some of it away as well; the grid's
-// edge is a wall, which the original's water leaks through; dry cells have no foam; its slopes are
-// limited more; and cells can be refilled, or be outlets.
+// edge is a wall, which the original's water leaks through; dry cells have no foam, and it is made
+// and spread by time, not by the step; its slopes are limited more; and cells can be refilled, or
+// be outlets.
 //
 // RiverWater runs the same scheme on the GPU.
 class ShallowWater
@@ -38,10 +39,15 @@ public:
         float gravity = 9.81f;
         float roughness = 0.13f; // Manning's, of the bed: it holds back shallow, fast water most
         float fastest = 10; // metres a second
-        float foamSpreads = 0.1f; // of the difference to its neighbours, a step
-        float foamFromPressing = 0.03f; // where the water is pressed together or pulled apart
-        float foamFromSteepness = 0.03f; // where its surface is steep
-        float foamFades = 1; // of it, a second
+        float foamSpreads = 1.5f; // square metres a second
+        float foamFromPressing = 0.75f; // a second, where water is pressed together or pulled apart
+        float foamFromSteepness = 0.75f; // a second, where its surface is steep
+        // A second, where shallow water runs up its bed by all of its depth in a second.
+        float foamFromRising = 3;
+        // A second, where a metre of water a second falls into a cell. It goes by the square root of
+        // that: four times the water makes twice the foam, so that small falls have some too.
+        float foamFromPouring = 0.042f;
+        float foamFades = 0.035f; // of it, a second: it drifts a long way down even a slow river
         float refill = 0.2f; // of the way to its level that a refilled cell goes a second
         // Metres a second that water leaves at, into an outlet. The surface of a river some metres
         // deep goes down by about 1 cm a metre on its way there with this.
@@ -91,7 +97,7 @@ public:
     // river it only adds: then as much runs on past a rise in the bed as came to it, backed up in
     // front of it as high as that takes. That water must have somewhere to leave.
     void refill(std::uint32_t column, std::uint32_t row, float level, bool onlyAdds = false);
-    // Lets water fall into a cell from now on, so many metres of it a second.
+    // Lets water fall into a cell from now on, so many metres of it a second. It foams there.
     void pour(std::uint32_t column, std::uint32_t row, float rate);
 
     // Runs the water on by one step of some seconds. A step must not be longer than longestStep().

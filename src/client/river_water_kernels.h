@@ -15,6 +15,12 @@ inline constexpr char RiverWaterCommon[] = R"glsl(#version 450
 
 const float STEEPNESS = 1.0; // theta of the slope limiter
 const float MOST_FOAM = 10.0;
+const float UNBROKEN = 0.12; // foam a second that water would make but for not breaking up yet
+const float SMOOTH = 0.02; // of its depth a second that water can run up its bed and not break
+const float MOST_RISE = 1.0; // of its depth a second that counts, or films would be all foam
+const float SHALLOWEST = 0.1; // metres that water counts as deep at least, for that
+const float UNMOVED = 2.5; // metres of depth from which what the bed does isn't seen on top
+const float MOST_SPREAD = 0.2; // of the foam's difference to a neighbour, a step
 const float STEP_SHARE = 0.25; // of what a wave crosses a cell in, that a step may take
 const float DRY = 0.001; // metres below which a cell counts as dry
 const float FREE = -1e30; // as RiverWater has it: the level of a cell that isn't held or refilled
@@ -36,6 +42,10 @@ layout(push_constant, std430) uniform Settings {
 	uvec2 place; // of its first corner in the picture of all rivers
 	float refill;
 	float leaves; // metres a second that water leaves at, into an outlet
+	float foam_from_rising;
+	float unused_a;
+	float unused_b;
+	float unused_c;
 } s;
 
 // A cell's water at its four sides: left, right, down and up.
@@ -59,7 +69,8 @@ layout(set = 0, binding = 5, std430) buffer Time {
 	float taken; // by this step
 	float ran; // seconds, in all
 };
-// The level that a cell is refilled to, 1 if that only adds, and the metres that fall in a second.
+// The level that a cell is refilled to, 1 if that only adds, the metres that fall in a second, and
+// the foam that those make in one.
 layout(set = 0, binding = 6, std430) readonly buffer Refilled { vec4 refilled[]; };
 
 uint index_of(uint column, uint row)
@@ -203,8 +214,9 @@ void main()
 	sides_of[i] = sides;
 
 	// Its foam is what the water brings from where it came from, and what is made here: where the
-	// water is pressed together or pulled apart, and where its surface is steep. It spreads to its
-	// neighbours, and fades. A dry cell has none.
+	// water is pressed together or pulled apart, where its surface is steep, where it runs up a rock
+	// or a hill that comes near its surface, and where water falls into it; but none where it runs
+	// all but evenly. It spreads to its neighbours, and fades. A dry cell has none.
 	if (here.x < DRY) {
 		next[i].w = 0.0;
 		return;
@@ -216,12 +228,19 @@ void main()
 	vec2 part = from - vec2(first);
 	float brought = mix(mix(foam_at(first.x, first.y), foam_at(second.x, first.y), part.x),
 			mix(foam_at(first.x, second.y), foam_at(second.x, second.y), part.x), part.y);
-	float made = brought
-			+ s.foam_from_pressing * length(vec2(along_columns.y, along_rows.z))
-			+ s.foam_from_steepness * length(vec2(along_columns.w, along_rows.w));
-	made += s.foam_spreads
+	float breaking = s.foam_from_pressing * length(vec2(along_columns.y, along_rows.z))
+			+ s.foam_from_steepness * length(vec2(along_columns.w, along_rows.w)) - UNBROKEN;
+	// How fast the bed rises under the current, up to the water's surface.
+	vec4 beds = min(vec4(ground[index_of(lower_column, row)], ground[index_of(higher_column, row)],
+			ground[index_of(column, lower_row)], ground[index_of(column, higher_row)]), here.w);
+	float rises = 0.5 / s.cell * dot(here.yz, vec2(beds.y - beds.x, beds.w - beds.z));
+	float runs_up = min(rises / max(here.x, SHALLOWEST), MOST_RISE) - SMOOTH;
+	float shoals = max(runs_up, 0.0) * max(1.0 - here.x / UNMOVED, 0.0);
+	float made = brought + taken * (max(breaking, 0.0) + s.foam_from_rising * shoals + refilled[i].w);
+	made += min(s.foam_spreads * taken / (s.cell * s.cell), MOST_SPREAD)
 			* (foam_at(lower_column, row) + foam_at(higher_column, row)
-				+ foam_at(column, lower_row) + foam_at(column, higher_row) - 4.0 * made);
+				+ foam_at(column, lower_row) + foam_at(column, higher_row)
+				- 4.0 * foam_at(column, row));
 	made -= s.foam_fades * made * taken;
 	next[i].w = clamp(made, 0.0, MOST_FOAM);
 }

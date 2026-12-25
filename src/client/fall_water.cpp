@@ -1432,6 +1432,7 @@ godot::Array FallWater::buildSheet(std::uint32_t frame)
     float *place_on = places.ptrw();
     // As much higher or lower as the river's water stands now where the sheet begins, and less and
     // less as it falls. Not by its picture nearer to the lip: the drop has pulled it down there.
+    // Never quite 0, or liquid.gdshader wouldn't look up the foam that the river brings.
     const auto onRiver = [&](std::size_t r, std::size_t c) {
         const std::size_t i = r * across + c;
         const float fallen = std::max(lipAt[i] - grid[i][1], 0.0f);
@@ -1439,7 +1440,7 @@ godot::Array FallWater::buildSheet(std::uint32_t frame)
         return m_rivers.cornerOf(
                 {m_way[0] * along - m_way[1] * side, m_way[1] * along + m_way[0] * side, made[i], 0,
                  m_grid,
-                 r < belowLip ? 1.0f : std::clamp(1 - fallen / RiverEnds, 0.0f, 1.0f)});
+                 r < belowLip ? 1.0f : std::clamp(1 - fallen / RiverEnds, 0.001f, 1.0f)});
     };
     for (std::size_t i = 0; i < grid.size(); ++i)
         position[i] = place(grid[i]);

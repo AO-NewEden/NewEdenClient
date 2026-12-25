@@ -52,20 +52,35 @@ struct River
 	vec2 tilt; // of its waves
 };
 
+// How many metres farther than the river does water has come in some seconds, that has fallen that many
+// metres down a fall: it ran along with the river up to the lip, and has sped up since. That begins
+// with no jump at the lip, where the pattern of the two would come apart in a line.
+float river_fallen_ahead(float fallen, float seconds)
+{
+	const float gravity = 9.81;
+	const float at_lip = 2.5; // metres a second; if slower, the pattern would be drawn out into streaks
+	float fast = sqrt(at_lip * at_lip + 2.0 * gravity * fallen);
+	float falling = min(seconds, (fast - at_lip) / gravity);
+	return (fast - at_lip) * falling - 0.5 * gravity * falling * falling;
+}
+
 // Waterways' FlowUVW: where the waves are read in one of two phases, carried along by the current
 // for one phase and then started anew, jumped on so that they don't repeat; z is how much this
-// phase counts, so that each starts and ends unseen while the other covers for it.
-vec3 river_flow_uvw(vec2 place, vec2 speed, vec2 jump, float turn, float time, bool second)
+// phase counts, so that each starts and ends unseen while the other covers for it. Speed is the
+// river's; fall is the way that a fall runs in, and how many metres the water has fallen, or 0.
+vec3 river_flow_uvw(vec2 place, vec2 speed, vec3 fall, vec2 jump, float turn, float time, bool second)
 {
 	float offset = second ? 0.5 : 0.0;
 	float progress = fract(time + offset);
 	vec3 uvw;
 	uvw.xy = place - speed * turn * (progress - 0.5) + offset + (time - progress) * jump;
+	if (fall.z > 0.0)
+		uvw.xy -= fall.xy * river_fallen_ahead(fall.z, turn * progress);
 	uvw.z = 1.0 - abs(1.0 - 2.0 * progress);
 	return uvw;
 }
 
-River river_at(vec2 place, vec2 speed)
+River river_at(vec2 place, vec2 speed, vec3 fall)
 {
 	const float turn = 3.5; // seconds a phase lasts
 	const float wave = 3.3; // metres across the larger waves; the smaller are half that
@@ -76,15 +91,43 @@ River river_at(vec2 place, vec2 speed)
 	// Not everywhere at the same moment, or all of the river would pulse (Waterways' noise in the
 	// flow map's alpha).
 	float time = TIME / turn + texture(river_noise, place / 1900.0).r * 2.0;
-	vec3 a = river_flow_uvw(place, speed, vec2(0.24, 0.2083333) * wave, turn, time, false);
-	vec3 b = river_flow_uvw(place, speed, vec2(0.24, 0.2083333) * wave, turn, time, true);
+	vec3 a = river_flow_uvw(place, speed, fall, vec2(0.24, 0.2083333) * wave, turn, time, false);
+	vec3 b = river_flow_uvw(place, speed, fall, vec2(0.24, 0.2083333) * wave, turn, time, true);
 	// Two phases of different waves, weighted to add up to one, would be lower than one wave, and
 	// so would the two sizes mixed; each is raised back to a single wave's height.
 	vec2 level1 = (ripple(askew * a.xy / wave) * a.z + ripple(askew * b.xy / wave) * b.z)
 			/ length(vec2(a.z, b.z));
-	vec3 a2 = river_flow_uvw(place, speed, vec2(0.20, 0.25) * wave, turn, time, false);
-	vec3 b2 = river_flow_uvw(place, speed, vec2(0.20, 0.25) * wave, turn, time, true);
+	vec3 a2 = river_flow_uvw(place, speed, fall, vec2(0.20, 0.25) * wave, turn, time, false);
+	vec3 b2 = river_flow_uvw(place, speed, fall, vec2(0.20, 0.25) * wave, turn, time, true);
 	vec2 level2 = (ripple(askew * a2.xy * 2.0 / wave) * a2.z + ripple(askew * b2.xy * 2.0 / wave) * b2.z)
 			/ length(vec2(a2.z, b2.z));
 	return River((level1 * 0.65 + level2 * 0.35) / length(vec2(0.65, 0.35)) * WAVE_HEIGHT);
+}
+
+// The pattern of the foam, around 0: patches some metres wide, of threads around the bubbles' holes.
+float foam_lace(vec2 place)
+{
+	float patches = texture(river_noise, place / 19.0).r - 0.5;
+	float holes = texture(river_noise, place.yx / 5.7 + 0.31).r;
+	float fine = texture(river_noise, place / 2.3 + 0.67).r - 0.5;
+	float threads = 0.5 - smoothstep(0.0, 0.16, abs(holes - 0.5));
+	return patches * 0.9 + threads * 0.3 + fine * 0.35;
+}
+
+// How much of the water foam covers at a place, from 0 to 1, where it is as thick as that, from 0 to
+// 1. The current carries it along as it does the waves. Thick foam closes; as it thins out it opens
+// into threads, and then only the middles of its patches are left, which the water shows through.
+// Bright is how much light its bubbles catch there, from 0 to 1: less in the hollows between them.
+float river_foam_at(vec2 place, vec2 speed, vec3 fall, float thick, out float bright)
+{
+	const float turn = 3.5; // seconds a phase lasts, as for the waves
+	float time = TIME / turn + texture(river_noise, place / 1900.0).r * 2.0;
+	vec3 a = river_flow_uvw(place, speed, fall, vec2(3.1, 2.3), turn, time, false);
+	vec3 b = river_flow_uvw(place, speed, fall, vec2(3.1, 2.3), turn, time, true);
+	float lace = (foam_lace(a.xy) * a.z + foam_lace(b.xy) * b.z) / length(vec2(a.z, b.z));
+	float bubbles = texture(river_noise, a.xy / 0.9).r * a.z + texture(river_noise, b.xy / 0.9).r * b.z;
+	bright = clamp(0.5 + lace * 0.9 + (bubbles - 0.5) * 1.1, 0.0, 1.0);
+	float least = mix(0.45, -0.75, thick);
+	return smoothstep(least, least + 0.5, lace) * mix(0.3, 0.95, smoothstep(0.0, 0.5, thick))
+			* smoothstep(0.0, 0.1, thick);
 }
