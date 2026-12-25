@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
+#include "background_work.h"
 #include "fall_lip.h"
 #include "fluid_surface_effect.h"
 #include "liquid_shape.h"
@@ -12,6 +13,7 @@
 #include <godot_cpp/classes/mesh_instance3d.hpp>
 #include <godot_cpp/classes/node3d.hpp>
 #include <godot_cpp/classes/shader_material.hpp>
+#include <godot_cpp/variant/array.hpp>
 #include <godot_cpp/variant/rid.hpp>
 
 #include <array>
@@ -112,16 +114,21 @@ private:
     // down at a time if they fall freely.
     bool setUp(const WaterFall &fall, const std::shared_ptr<const FallKernels> &kernels,
                std::uint32_t playfield, std::uint32_t count, double inAir, std::string &error);
+    bool isInView() const;
     void step(double seconds);
     void run(int steps, bool draws);
     // Runs the water on until what the first step put there has gone by, or for about longest
     // seconds, or until it runs short of particles.
     void runOn(double longest);
     void freeAll();
-    // The density map, read back from the GPU on the render thread: hands it to buildSheet() on
-    // the main thread.
+    // The density map, read back from the GPU on the render thread: hands it to startSheet() on
+    // the main thread, which has buildSheet() run in the background.
     void densityRead(const godot::PackedByteArray &bytes);
-    void buildSheet(const godot::PackedByteArray &bytes);
+    void startSheet(const godot::PackedByteArray &bytes);
+    // The arrays of the sheet's mesh, by m_volumeBytes as it was at this step; empty if it has none.
+    // Changes only m_found, m_thick and m_foundFrame, and one runs at a time.
+    godot::Array buildSheet(std::uint32_t frame);
+    void showSheet(const godot::Array &arrays);
     // The water's volume at a place in the game's coordinates, in the map's units (630 full).
     float volumeAt(float x, float y, float z) const;
 
@@ -132,6 +139,7 @@ private:
     godot::Ref<FluidSurfaceEffect> m_surface;
     std::uint32_t m_count = 0; // of particles
     std::uint32_t m_frame = 0; // steps so far
+    double m_left = 0; // seconds that have passed since the last one
     std::uint32_t m_flip = 0; // which of the two grids the particles scattered into last
     float m_cell = 0; // metres between the grid's nodes
     std::array<std::uint32_t, 3> m_gridSize{};
@@ -179,7 +187,10 @@ private:
     std::vector<float> m_found;
     std::vector<float> m_thick;
     std::uint32_t m_foundFrame = 0;
-    std::atomic<bool> m_reading = false; // whether a read of the density map is on its way
+    // Whether a read of the density map is on its way, or the sheet from it.
+    std::atomic<bool> m_reading = false;
+    godot::Array m_sheetArrays; // from the last buildSheet() in the background
+    std::unique_ptr<BackgroundWork> m_sheetWork; // after all that it uses
 };
 
 } // namespace neweden

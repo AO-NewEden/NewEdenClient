@@ -3,6 +3,7 @@
 
 #include "fall_water_kernels.h"
 
+#include <godot_cpp/classes/camera3d.hpp>
 #include <godot_cpp/classes/light3d.hpp>
 #include <godot_cpp/classes/rd_shader_source.hpp>
 #include <godot_cpp/classes/rd_shader_spirv.hpp>
@@ -15,6 +16,7 @@
 #include <godot_cpp/classes/reflection_probe.hpp>
 #include <godot_cpp/classes/resource_loader.hpp>
 #include <godot_cpp/classes/texture2d.hpp>
+#include <godot_cpp/classes/viewport.hpp>
 #include <godot_cpp/variant/callable_method_pointer.hpp>
 #include <godot_cpp/variant/typed_array.hpp>
 
@@ -237,6 +239,7 @@ void FallWater::_bind_methods()
 
 FallWater::~FallWater()
 {
+    m_sheetWork.reset(); // waits for it, as it reads the others
     freeAll();
 }
 
@@ -650,10 +653,33 @@ void FallWater::runOn(double longest)
 
 void FallWater::_process(double seconds)
 {
-    if (m_sets.empty())
+    if (m_sheetWork && m_sheetWork->isFinished()) {
+        m_sheetWork.reset();
+        showSheet(m_sheetArrays);
+        m_reading = false;
+    }
+    // Out of view it waits as it is, or a playfield's falls would all cost as much as the one seen.
+    if (m_sets.empty() || !isInView())
         return;
     godot::RenderingServer::get_singleton()->call_on_render_thread(
             callable_mp(this, &FallWater::step).bind(seconds));
+}
+
+bool FallWater::isInView() const
+{
+    const godot::Camera3D *camera = get_viewport()->get_camera_3d();
+    if (!camera)
+        return true;
+    const godot::Vector3 size(float(m_gridSize[0]) * m_cell, float(m_gridSize[1]) * m_cell,
+                              float(m_gridSize[2]) * m_cell);
+    const godot::AABB box({m_corner[0], m_corner[1], -(m_corner[2] + size.z)}, size);
+    const godot::TypedArray<godot::Plane> sides = camera->get_frustum(); // they face out of it
+    for (std::int64_t i = 0; i < sides.size(); ++i) {
+        const godot::Plane side = sides[i];
+        if (side.is_point_over(box.get_support(-side.normal)))
+            return false; // all of the box is beyond this side
+    }
+    return true;
 }
 
 void FallWater::setLight(float daylight, const godot::Light3D *sun)
@@ -674,7 +700,13 @@ void FallWater::setLight(float daylight, const godot::Light3D *sun)
 
 void FallWater::step(double seconds)
 {
-    run(std::clamp(int(std::lround(seconds / StepSeconds)), 1, MostSteps), true);
+    // Quick frames leave the water as it is until its next step is due.
+    m_left += seconds;
+    const int due = int(m_left / StepSeconds);
+    if (due < 1)
+        return;
+    m_left = std::fmod(m_left, StepSeconds);
+    run(std::min(due, MostSteps), true);
     // The sheet follows the water: a read of the map, one at a time, without waiting for it.
     if (m_sheetNode && !m_reading.exchange(true))
         m_device->texture_get_data_async(m_map, 0, callable_mp(this, &FallWater::densityRead));
@@ -754,8 +786,16 @@ void FallWater::run(int steps, bool draws)
 
 void FallWater::densityRead(const godot::PackedByteArray &bytes)
 {
-    callable_mp(this, &FallWater::buildSheet).call_deferred(bytes);
-    m_reading = false;
+    callable_mp(this, &FallWater::startSheet).call_deferred(bytes);
+}
+
+void FallWater::startSheet(const godot::PackedByteArray &bytes)
+{
+    // Kept as it came: volumeAt() reads only the points it's asked for.
+    m_volumeBytes = bytes;
+    // Beside the frames, as it takes longer than one: _process() shows it once it's done.
+    m_sheetWork = std::make_unique<BackgroundWork>(
+            1, [this, frame = m_frame](std::size_t) { m_sheetArrays = buildSheet(frame); });
 }
 
 float FallWater::volumeAt(float x, float y, float z) const
@@ -877,16 +917,15 @@ void FallWater::drawAsSheet(const WaterCut &cut, const WaterMesh &mesh, const Ri
     m_probe->set_ambient_mode(godot::ReflectionProbe::AMBIENT_DISABLED); // only what it mirrors
     m_probe->set_cull_mask(0xfffff & ~LiquidLayer); // not the water itself
     // There from the first frame on.
-    buildSheet(m_device->texture_get_data(m_map, 0));
+    m_volumeBytes = m_device->texture_get_data(m_map, 0);
+    showSheet(buildSheet(m_frame));
 }
 
-void FallWater::buildSheet(const godot::PackedByteArray &bytes)
+godot::Array FallWater::buildSheet(std::uint32_t frame)
 {
     const std::size_t points = std::size_t(m_mapSize[0]) * m_mapSize[1] * m_mapSize[2];
-    if (!m_sheetNode || std::size_t(bytes.size()) < points * 4)
-        return;
-    // Kept as it came: volumeAt() reads only the points it's asked for.
-    m_volumeBytes = bytes;
+    if (std::size_t(m_volumeBytes.size()) < points * 4)
+        return {};
 
     // Rows on the river's surface, whose own heights liquid.gdshader adds, then down the fall to
     // the pool, each where the water's front lies at that height: found from beyond the fall back
@@ -983,12 +1022,12 @@ void FallWater::buildSheet(const godot::PackedByteArray &bytes)
     }
     const std::size_t rows = grid.size() / across;
     if (rows < 2 || across < 2)
-        return;
+        return {};
     // Where the drops are changes from one reading to the next, most of all at the sides, where they
     // are few: the sheet would twitch with it. It follows what is found there over SettleSeconds.
     if (m_found.size() == found.size()) {
         const float newer =
-                1 - std::exp(-float(double(m_frame - m_foundFrame) * StepSeconds) / SettleSeconds);
+                1 - std::exp(-float(double(frame - m_foundFrame) * StepSeconds) / SettleSeconds);
         for (std::size_t i = 0; i < found.size(); ++i) {
             found[i] = std::lerp(m_found[i], found[i], newer);
             thick[i] = std::lerp(m_thick[i], thick[i], newer);
@@ -997,7 +1036,7 @@ void FallWater::buildSheet(const godot::PackedByteArray &bytes)
     }
     m_found = found;
     m_thick = thick;
-    m_foundFrame = m_frame;
+    m_foundFrame = frame;
     // Falling water has no corners. Across each stretch that stands clear of the rock, its front
     // curves back to both sides, no more sharply than a parabola does that fits under it (an opening
     // by a parabola): to the rock where the water reaches that, or to its own back where it falls
@@ -1489,6 +1528,13 @@ void FallWater::buildSheet(const godot::PackedByteArray &bytes)
     arrays[godot::Mesh::ARRAY_CUSTOM1] = rivers;
     arrays[godot::Mesh::ARRAY_CUSTOM2] = places;
     arrays[godot::Mesh::ARRAY_INDEX] = indices;
+    return arrays;
+}
+
+void FallWater::showSheet(const godot::Array &arrays)
+{
+    if (arrays.is_empty())
+        return;
     godot::Ref<godot::ArrayMesh> mesh;
     mesh.instantiate();
     mesh->add_surface_from_arrays(godot::Mesh::PRIMITIVE_TRIANGLES, arrays, {}, {},
