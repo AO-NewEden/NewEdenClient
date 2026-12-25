@@ -709,7 +709,8 @@ void FallWater::step(double seconds)
     run(std::min(due, MostSteps), true);
     // The sheet follows the water: a read of the map, one at a time, without waiting for it.
     if (m_sheetNode && !m_reading.exchange(true))
-        m_device->texture_get_data_async(m_map, 0, callable_mp(this, &FallWater::densityRead));
+        m_device->texture_get_data_async(
+                m_map, 0, callable_mp_static(&FallWater::densityRead).bind(get_instance_id()));
 }
 
 void FallWater::run(int steps, bool draws)
@@ -784,9 +785,15 @@ void FallWater::run(int steps, bool draws)
     m_device->compute_list_end();
 }
 
-void FallWater::densityRead(const godot::PackedByteArray &bytes)
+void FallWater::densityRead(const godot::PackedByteArray &bytes, std::uint64_t fall)
 {
-    callable_mp(this, &FallWater::startSheet).call_deferred(bytes);
+    callable_mp_static(&FallWater::passOn).call_deferred(bytes, fall);
+}
+
+void FallWater::passOn(const godot::PackedByteArray &bytes, std::uint64_t fall)
+{
+    if (auto *water = godot::Object::cast_to<FallWater>(godot::ObjectDB::get_instance(fall)))
+        water->startSheet(bytes);
 }
 
 void FallWater::startSheet(const godot::PackedByteArray &bytes)

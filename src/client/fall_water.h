@@ -121,9 +121,11 @@ private:
     // seconds, or until it runs short of particles.
     void runOn(double longest);
     void freeAll();
-    // The density map, read back from the GPU on the render thread: hands it to startSheet() on
-    // the main thread, which has buildSheet() run in the background.
-    void densityRead(const godot::PackedByteArray &bytes);
+    // The density map, read back from the GPU on the render thread: handed to startSheet() on the
+    // main thread, which has buildSheet() run in the background. A reading can come in after its
+    // fall is gone, as when the client closes, so it only knows the fall's instance id.
+    static void densityRead(const godot::PackedByteArray &bytes, std::uint64_t fall);
+    static void passOn(const godot::PackedByteArray &bytes, std::uint64_t fall);
     void startSheet(const godot::PackedByteArray &bytes);
     // The arrays of the sheet's mesh, by m_volumeBytes as it was at this step; empty if it has none.
     // Changes only m_found, m_thick and m_foundFrame, and one runs at a time.
