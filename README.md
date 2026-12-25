@@ -91,7 +91,8 @@ it can at once, and 0 keeps it from falling. Where snow lies, no sand storms blo
 
 Lakes, rivers and waterfalls are simulated water, and need the Forward+ or Mobile renderer. Each
 waterfall carries what its river brings, in up to 4000 particles; `--fall-water=` sets another
-number.
+number. Where the water falls well clear of the rock it turns white and breaks apart on its way down;
+where it runs down the rock it looks as the river does.
 
 | Control | Action |
 | --- | --- |

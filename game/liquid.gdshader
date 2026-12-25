@@ -4,7 +4,9 @@
 // UV2.x is 1 for clean water, 2 for the oases of deserts, 3 for their brown water, 4 for their ponds
 // with scum, and 5 for swamps. It's 6 for toxic sludge, which glows day and night. UV2.y is 1 for
 // liquids that lie still, and 2 if they also mirror the land around them. On a fall's sheet, UV.y is
-// how many metres the water has fallen, and CUSTOM0.xy the direction it runs in across the map.
+// how many metres the water has fallen, CUSTOM0.xy the direction it runs in across the map, and
+// CUSTOM0.z how many metres the sheet stands clear of the rock behind it. CUSTOM0.w is how many
+// metres in from its side the place is, where the water falls free.
 // CUSTOM1 is for running water: its place in river_picture, how much of what that says counts here,
 // and the level that this corner was made at.
 //
@@ -45,6 +47,10 @@ uniform float least_facing : hint_range(0.0, 0.1) = 0.08; // of clean water, see
 uniform float river_waves : hint_range(0.0, 1.0) = 0.27; // how steep they are where it runs fast
 uniform float wave_light : hint_range(0.0, 1.0) = 1.0; // how much the light on their sides shows
 uniform vec3 river_colour : source_color = vec3(0.09, 0.2, 0.24);
+// Falling water turns white where it stands this many metres clear of the rock: where that begins,
+// and where it's complete.
+uniform vec2 white_clear = vec2(1.4, 3.6);
+uniform float white_speed = 6.5; // metres a second its clumps fall at
 
 // The mats of algae that float on ponds with scum, dark where they are thin.
 uniform sampler2D scum_noise : filter_linear_mipmap_anisotropic, repeat_enable;
@@ -58,11 +64,15 @@ varying vec3 world;
 varying vec3 surface;
 varying vec3 tint;
 varying vec2 way_down; // CUSTOM0.xy
+varying float clear_of_rock; // CUSTOM0.z
+varying float inside_side; // CUSTOM0.w
 varying vec2 running; // metres a second
 
 void vertex()
 {
 	way_down = CUSTOM0.xy;
+	clear_of_rock = CUSTOM0.z;
+	inside_side = CUSTOM0.w;
 	running = vec2(0.0);
 	if (has_rivers && CUSTOM1.z > 0.0) {
 		vec4 water = river_water_at(CUSTOM1.xy);
@@ -201,6 +211,29 @@ float toxic_light(vec2 place)
 	float grain = noise(bent / 60.0);
 	return 0.2 + 0.3 * smoothstep(0.25, 0.75, clouds)
 			+ 0.3 * thread * thread * smoothstep(0.2, 0.7, grain);
+}
+
+// As noise(), without its finest bumps, so that what is made of it has rounded edges.
+float soft_noise(vec2 place)
+{
+	vec2 pixel = fwidth(place) * vec2(textureSize(scum_noise, 0));
+	return textureLod(scum_noise, place, max(2.0, log2(max(pixel.x, pixel.y)))).r;
+}
+
+// The clumps that falling water breaks up into, from 0 between them to 1 in their middles, at a
+// place that is x metres across the fall and y metres down it. Rounded heads over a metre wide and
+// twice as long, with smaller ones among them that fall faster. Their paths sway from side to side,
+// so nothing in it is a straight line. The noise repeats every 1, with bumps about an eighth of
+// that apart.
+float falling_clumps(vec2 at)
+{
+	float down = at.y - white_speed * TIME;
+	float sway = (soft_noise(vec2(at.x / 31.0, down / 43.0)) - 0.5) * 4.0
+			+ (soft_noise(vec2(at.x / 13.0 + 0.61, down / 23.0)) - 0.5) * 1.5;
+	float large = soft_noise(vec2((at.x + sway) / 12.0, down / 25.0));
+	float small = soft_noise(vec2((at.x - sway * 0.6) / 5.3 + 0.37,
+			(down - 0.3 * white_speed * TIME) / 10.5));
+	return smoothstep(0.25, 0.75, large * 0.7 + small * 0.3);
 }
 
 void fragment()
@@ -391,8 +424,58 @@ void fragment()
 	}
 	ALPHA = smoothstep(0.0, 0.15, thickness); // metres, so that there is no hard line along the shore
 	ALPHA = mix(ALPHA, smoothstep(0.0, 0.03, thickness), ice); // ice is solid right up to the shore
-	if (ALPHA < 0.02)
-		discard; // what isn't there can't hide anything
+	// Water that falls free of the rock breaks up into white clumps. Water that runs down the rock
+	// keeps the river's look.
+	float free = toxic ? 0.0 : smoothstep(white_clear.x, white_clear.y, clear_of_rock);
+	if (free > 0.0) {
+		// Across the fall on its face, and along its way on its sides, which face across it.
+		vec2 across_way = vec2(-fall_way.y, fall_way.x);
+		float across = dot(world.xz, mix(across_way, fall_way,
+				smoothstep(0.6, 0.9, abs(dot(surface.xz, across_way)))));
+		vec2 at = vec2(across, fallen_by);
+		float clumps = falling_clumps(at);
+		// Fine spray, which roughens their edges and falls along with them.
+		float spray = noise(vec2(at.x / 3.1, (at.y - white_speed * 1.15 * TIME) / 4.7));
+		float torn = clumps + (spray - 0.5) * 0.7;
+		// The middles of the clumps turn white first, then all of it, thinner between them, so
+		// that the white has no edge of its own along the lip.
+		float least = mix(1.1, -0.25, free);
+		float white = smoothstep(least, least + 0.6, torn);
+		// The clumps stand out of the sheet by a hand's width or two.
+		vec2 beside = vec2(0.15, 0.3);
+		vec2 steep = 0.25 * white * vec2(falling_clumps(at + vec2(beside.x, 0.0)) - clumps,
+				falling_clumps(at + vec2(0.0, beside.y)) - clumps) / beside;
+		vec3 across_face = normalize(cross(vec3(0.0, 1.0, 0.0), surface) + vec3(1e-5, 0.0, 0.0));
+		across_face *= dot(across_face.xz, across_way) < 0.0 ? -1.0 : 1.0;
+		vec3 down_face = cross(across_face, surface);
+		down_face *= down_face.y > 0.0 ? -1.0 : 1.0;
+		vec3 lumpy = normalize(surface - across_face * steep.x - down_face * steep.y);
+		NORMAL = normalize(mix(NORMAL, facing_normal(lumpy, VIEW, VIEW_MATRIX, 0.08), white));
+		float lit = smoothstep(-0.1, 1.1, torn);
+		ALBEDO = mix(ALBEDO, mix(vec3(0.42, 0.53, 0.62), vec3(0.95), lit), white);
+		// Water full of air passes the daylight on through it: it's bright in the shade too.
+		EMISSION = mix(EMISSION, vec3(0.85, 0.92, 1.0) * mix(0.06, 0.22, lit) * daylight, white);
+		ROUGHNESS = mix(ROUGHNESS, 0.9, white);
+		SPECULAR *= 1.0 - white * 0.8;
+		// It breaks apart as it falls: the farther down, the more of the thin water between the
+		// clumps opens, and what is behind the fall shows through the gaps.
+		float apart = mix(-0.6, 0.25, smoothstep(2.0, 14.0, fallen_by) * free);
+		ALPHA = max(ALPHA, white) * smoothstep(apart - 0.25, apart + 0.1, torn);
+	}
+	// Its sides fray into clumps too, where it falls free. Nothing is left of the strip in which the
+	// sheet folds back to the rock beside it.
+	float side = toxic ? 0.0 : (1.0 - smoothstep(0.7, 2.0, inside_side))
+			* step(0.01, dot(way_down, way_down));
+	vec2 sideways = vec2(-fall_way.y, fall_way.x);
+	side = max(side, free * smoothstep(0.75, 0.95, abs(dot(surface.xz, sideways))));
+	if (side > 0.0) {
+		float across = dot(world.xz, sideways);
+		ALPHA *= smoothstep(side * 1.4 - 0.35, side * 1.4, falling_clumps(vec2(across, fallen_by)));
+	}
+	// What isn't there can't hide anything, nor can the thin edges of white clumps: the mist behind
+	// them would be missing along a dark line.
+	if (ALPHA < mix(0.02, 0.4, max(free, side)))
+		discard;
 	ALBEDO = working(ALBEDO);
 	EMISSION = working(EMISSION);
 	if (mirrors)

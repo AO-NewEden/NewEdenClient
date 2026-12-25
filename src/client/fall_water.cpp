@@ -74,6 +74,12 @@ constexpr float FilmOnRock = 0.15f; // metres out from the rock that the sheet l
 constexpr std::size_t BrinkRows = 6; // rows past the lip that the sheet's bend over it reaches
 constexpr int BrinkPasses = 8; // times the rows around the lip are evened out
 constexpr int FrontPasses = 6; // times the sheet's distance from the cliff is evened out
+constexpr int ClearPasses = 8; // times how far the sheet stands clear of the rock is evened out
+constexpr float FreeOfRock = 1.4f; // metres clear of it from which it falls free, as white_clear.x
+constexpr float SharpestFold = 1.5f; // metres out for each across, of a sheet that still faces outwards
+constexpr float WidestSide = 2; // metres in from its side that water which falls free can fray
+constexpr float FrayedPart = 0.15f; // of its width, at the most, on each side
+constexpr float SheetThick = 0.5f; // metres that its sides go back where it stands clear of the rock
 constexpr float RiverEnds = 1.5f; // metres fallen, over which the river's own heights stop counting
 
 // A half float's value.
@@ -808,7 +814,7 @@ void FallWater::buildSheet(const godot::PackedByteArray &bytes)
     const float far = m_beyond + Margin * m_cell;
     // Each search starts where the row above ended: the rock's surface only moves out going down,
     // and the water's front only a little from one row to the next.
-    std::vector<float> rockLeft, rockRight; // along, for each row below the lip
+    std::vector<float> rockBehind; // along, for each point below the lip
     std::vector<float> rock(across, lip);
     std::vector<float> water(across, lip);
     const float step = m_mapCell * 0.5f;
@@ -841,11 +847,7 @@ void FallWater::buildSheet(const godot::PackedByteArray &bytes)
             }
             water[c] = front;
             grid.push_back({front, height, columns[c]});
-            // The rock behind its two sides, which its sides are closed against.
-            if (c == 0)
-                rockLeft.push_back(rock[c]);
-            if (c + 1 == across)
-                rockRight.push_back(rock[c]);
+            rockBehind.push_back(rock[c]);
         }
     }
     const std::size_t rows = grid.size() / across;
@@ -882,6 +884,76 @@ void FallWater::buildSheet(const godot::PackedByteArray &bytes)
         }
     }
 
+    // How many metres the sheet stands clear of the rock behind it, for liquid.gdshader's white
+    // water: none up to the lip. Evened out, as the rock goes out in steps from ledge to ledge.
+    std::vector<float> clear(grid.size(), 0.0f);
+    const std::size_t belowLip = m_flatRows.size();
+    for (std::size_t i = 0; i < rockBehind.size(); ++i)
+        clear[belowLip * across + i] =
+                std::max(grid[belowLip * across + i][0] - rockBehind[i], 0.0f);
+    const auto evenOut = [&](std::vector<float> &values) {
+        for (int pass = 0; pass < ClearPasses; ++pass) {
+            const std::vector<float> before = values;
+            for (std::size_t r = belowLip; r < rows; ++r) {
+                for (std::size_t c = 0; c < across; ++c) {
+                    const std::size_t left = c > 0 ? c - 1 : c;
+                    const std::size_t right = c + 1 < across ? c + 1 : c;
+                    const std::size_t below = std::min(r + 1, rows - 1);
+                    values[r * across + c] = 0.2f
+                            * (before[r * across + c] + before[(r - 1) * across + c]
+                               + before[below * across + c] + before[r * across + left]
+                               + before[r * across + right]);
+                }
+            }
+        }
+    };
+    // How many metres in from the side of the water that falls free each point is, for the white
+    // water to fray there; more in a narrow fall, which frays less far in. Beside it the sheet
+    // swings back to the rock: that strip counts as its side too. Water that isn't free, or is far
+    // from any that is, has no such side.
+    std::vector<float> inside(grid.size(), WidestSide);
+    for (std::size_t r = belowLip; r < rows; ++r) {
+        // The first and the last point across that fall free, without the sharp folds there in
+        // which the sheet starts back to the rock. Those further in are the water's own shape.
+        const auto isClear = [&](std::size_t c) { return clear[r * across + c] > FreeOfRock; };
+        const auto isFolded = [&](std::size_t c, std::size_t next) {
+            return std::abs(grid[r * across + next][0] - grid[r * across + c][0])
+                    > SharpestFold * std::abs(columns[next] - columns[c]);
+        };
+        std::size_t first = 0, last = across - 1;
+        while (first < last && !isClear(first))
+            ++first;
+        while (last > first && !isClear(last))
+            --last;
+        // A narrow fall frays less far in, so that most of it stays whole.
+        const float left = columns[first], right = columns[last];
+        const float reach = std::clamp((right - left) * FrayedPart, m_mapCell, WidestSide);
+        for (std::size_t c = first; c < last && columns[c] - left < reach; ++c) {
+            if (isFolded(c, c + 1))
+                first = c + 1;
+        }
+        for (std::size_t c = last; c > first && right - columns[c] < reach; --c) {
+            if (isFolded(c, c - 1))
+                last = c - 1;
+        }
+        const auto isFree = [&](std::size_t c) { return isClear(c) && c >= first && c <= last; };
+        for (std::size_t c = 0; c < across; ++c) {
+            // To the nearest point across that is the other kind.
+            float nearest = isFree(c) ? std::min(columns[c] - columns.front(),
+                                                 columns.back() - columns[c])
+                                      : std::numeric_limits<float>::max();
+            for (std::size_t other = 0; other < across; ++other) {
+                if (isFree(other) != isFree(c))
+                    nearest = std::min(nearest, std::abs(columns[other] - columns[c]));
+            }
+            inside[r * across + c] = std::clamp(
+                    isFree(c) ? nearest / reach * WidestSide : nearest - WidestSide, 0.0f,
+                    WidestSide);
+        }
+    }
+    evenOut(clear);
+    evenOut(inside);
+
     // In Godot's world; each corner's normal from its neighbours, facing up and out.
     const auto place = [this](const std::array<float, 3> &point) {
         const auto &[along, height, side] = point;
@@ -890,10 +962,11 @@ void FallWater::buildSheet(const godot::PackedByteArray &bytes)
     };
     const godot::Vector3 out(m_way[0], 0, -m_way[1]);
     // One vertex for each point of the grid, written straight into the arrays; and four more for
-    // each row below the lip, for its two sides: the water is a volume, from its front back to the
-    // rock behind it, so each side runs from the front's edge to the rock's surface.
-    const std::size_t fallRows = rockLeft.size();
-    const std::size_t flatRows = rows - fallRows;
+    // each row below the lip, for its two sides: the water is a volume, so each side runs from the
+    // front's edge back to the rock's surface, or as far as falling water is thick where it stands
+    // clear of the rock.
+    const std::size_t flatRows = belowLip;
+    const std::size_t fallRows = rows - flatRows;
     const std::int64_t count = std::int64_t(rows * across + fallRows * 4);
     godot::PackedVector3Array positions, normals;
     godot::PackedColorArray colours;
@@ -943,8 +1016,8 @@ void FallWater::buildSheet(const godot::PackedByteArray &bytes)
             kind[i] = m_vertexLook.kind;
             flow[i * 4] = m_way[0];
             flow[i * 4 + 1] = -m_way[1];
-            flow[i * 4 + 2] = 0;
-            flow[i * 4 + 3] = 0;
+            flow[i * 4 + 2] = clear[i];
+            flow[i * 4 + 3] = inside[i];
             std::ranges::copy(onRiver(grid[i]), river + i * 4);
         }
     }
@@ -964,7 +1037,9 @@ void FallWater::buildSheet(const godot::PackedByteArray &bytes)
         const std::size_t r = flatRows + k;
         for (std::size_t side = 0; side < 2; ++side) {
             const std::size_t edge = r * across + (side == 0 ? 0 : across - 1);
-            const float behind = std::min(side == 0 ? rockLeft[k] : rockRight[k], grid[edge][0]);
+            const float rockThere = rockBehind[k * across + (side == 0 ? 0 : across - 1)];
+            const float behind =
+                    std::min(std::max(rockThere, grid[edge][0] - SheetThick), grid[edge][0]);
             for (std::size_t back = 0; back < 2; ++back) {
                 const std::size_t i = rows * across + k * 4 + side * 2 + back;
                 position[i] = back ? place({behind, grid[edge][1], grid[edge][2]}) : position[edge];
@@ -974,8 +1049,8 @@ void FallWater::buildSheet(const godot::PackedByteArray &bytes)
                 kind[i] = m_vertexLook.kind;
                 flow[i * 4] = m_way[0];
                 flow[i * 4 + 1] = -m_way[1];
-                flow[i * 4 + 2] = 0;
-                flow[i * 4 + 3] = 0;
+                flow[i * 4 + 2] = clear[edge];
+                flow[i * 4 + 3] = inside[edge];
                 std::copy_n(river + edge * 4, 4, river + i * 4);
             }
         }
