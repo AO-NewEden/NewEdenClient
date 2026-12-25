@@ -5,6 +5,7 @@
 #include "placed_objects.h"
 #include "model_changes.h"
 
+#include <godot_cpp/classes/array_mesh.hpp>
 #include <godot_cpp/classes/node3d.hpp>
 #include <godot_cpp/classes/omni_light3d.hpp>
 #include <godot_cpp/classes/standard_material3d.hpp>
@@ -36,6 +37,16 @@ struct ObjectsToDraw
 // read are left out, with a warning.
 ObjectsToDraw readObjectModels(const ResourceDatabase &database, std::vector<PlacedObject> objects,
                                const ModelChanges &changes);
+
+// The meshes that an object is drawn with by day, with their materials: first the model's own, then
+// one for each of its separate parts. Empty if it has nothing to draw. Textures has to hold every
+// texture that objects lists.
+std::vector<godot::Ref<godot::ArrayMesh>> createObjectMeshes(
+        const PlacedObject &object, const ObjectsToDraw &objects,
+        const std::unordered_map<std::uint32_t, godot::Ref<godot::Texture2D>> &textures);
+
+// Where those meshes stand in the playfield.
+godot::Transform3D objectPlace(const PlacedObject &object);
 
 // Draws a playfield's placed objects. Copies of a model that stand near each other are drawn
 // together, and disappear together in the distance: the bigger the model, the farther away. Those

@@ -21,6 +21,7 @@ add_executable(neweden-data-tests
     misplaced_test.cpp
     model_changes_test.cpp
     model_test.cpp
+    name_table_test.cpp
     object_archive_test.cpp
     object_layout_test.cpp
     original_texture_test.cpp

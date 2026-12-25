@@ -39,6 +39,8 @@ add_library(neweden-data STATIC
     model.h
     model_changes.cpp
     model_changes.h
+    name_table.cpp
+    name_table.h
     object_archive.cpp
     object_archive.h
     object_layout.cpp

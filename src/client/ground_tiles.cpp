@@ -136,6 +136,7 @@ std::optional<GroundTextures> GroundTiles::textures(std::string &error) const
         }
         result.arrays.push_back(array);
     }
+    result.layers = std::move(groups);
     return result;
 }
 

@@ -26,7 +26,8 @@ std::uint32_t formatNumber(TextureUse use)
 
 // The file's mark, its main header, and the extension that newer formats such as BC7 need.
 std::vector<std::byte> makeHeader(std::uint32_t width, std::uint32_t height, std::uint32_t count,
-                                  std::uint32_t firstSize, TextureUse use)
+                                  std::uint32_t firstSize, TextureUse use,
+                                  std::uint32_t layers = 1)
 {
     constexpr std::uint32_t Mark = 0x20534444; // "DDS "
     constexpr std::uint32_t Dx10 = 0x30315844; // "DX10"
@@ -42,7 +43,7 @@ std::vector<std::byte> makeHeader(std::uint32_t width, std::uint32_t height, std
             0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // unused
             32, FourCharacterFormat, Dx10, 0, 0, 0, 0, 0, // pixel format
             Caps, 0, 0, 0, 0,
-            formatNumber(use), FlatTexture, 0, 1, 0, // one texture, not an array
+            formatNumber(use), FlatTexture, 0, layers, 0,
     };
     std::vector<std::byte> header;
     for (const std::uint32_t value : values) {
@@ -81,6 +82,25 @@ std::vector<std::byte> makeDds(std::span<const TextureImage> mipmaps, TextureUse
                               std::uint32_t(blocks.size()), use);
         file.insert(file.end(), blocks.begin(), blocks.end());
     }
+    return file;
+}
+
+std::vector<std::byte> makeDdsArray(std::uint32_t width, std::uint32_t height,
+                                    std::uint32_t mipmaps,
+                                    std::span<const std::span<const std::byte>> layers,
+                                    TextureUse use)
+{
+    if (layers.empty() || layers.front().empty()
+        || std::ranges::any_of(layers, [&](std::span<const std::byte> layer) {
+               return layer.size() != layers.front().size();
+           }))
+        return {};
+    const std::uint32_t blockSize = use == TextureUse::HeightMap ? 8 : 16; // of 4 by 4 pixels
+    std::vector<std::byte> file = makeHeader(width, height, mipmaps,
+                                             (width + 3) / 4 * ((height + 3) / 4) * blockSize, use,
+                                             std::uint32_t(layers.size()));
+    for (const std::span<const std::byte> layer : layers)
+        file.insert(file.end(), layer.begin(), layer.end());
     return file;
 }
 

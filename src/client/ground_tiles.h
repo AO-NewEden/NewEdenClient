@@ -31,6 +31,7 @@ struct GroundTextures
     };
 
     std::vector<godot::Ref<godot::Texture2DArray>> arrays;
+    std::vector<std::vector<godot::Ref<godot::Image>>> layers; // what each of them was made of
     std::vector<Place> places; // of each tile
 };
 

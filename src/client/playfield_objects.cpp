@@ -448,6 +448,34 @@ ObjectsToDraw readObjectModels(const ResourceDatabase &database, std::vector<Pla
     return result;
 }
 
+std::vector<godot::Ref<godot::ArrayMesh>> createObjectMeshes(const PlacedObject &object,
+                                                             const ObjectsToDraw &objects,
+                                                             const TextureMap &textures)
+{
+    const Model &model = objects.models.at(object.model);
+    std::vector<godot::Ref<godot::StandardMaterial3D>> lampCovers; // dark, as by day
+    const auto create = [&](std::optional<std::size_t> onlyPart) {
+        return createMesh(object.model, model, object.textures, textures, objects.glowingTextures,
+                          object.beforeWater, lampCovers, nullptr, onlyPart);
+    };
+    std::vector<godot::Ref<godot::ArrayMesh>> result;
+    const auto whole = create(std::nullopt);
+    if (whole.is_null())
+        return result;
+    result.push_back(whole);
+    for (std::size_t i = 0; i < model.parts.size(); ++i) {
+        const auto part = model.parts[i].isSeparate ? create(i) : godot::Ref<godot::ArrayMesh>();
+        if (part.is_valid())
+            result.push_back(part);
+    }
+    return result;
+}
+
+godot::Transform3D objectPlace(const PlacedObject &object)
+{
+    return transformOf(object, {});
+}
+
 void PlayfieldObjects::_bind_methods()
 {
 }

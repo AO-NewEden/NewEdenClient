@@ -6,6 +6,7 @@
 #include "fly_camera.h"
 #include "frame_rate_label.h"
 #include "liquid_surface.h"
+#include "playfield_importer.h"
 #include "playfield_objects.h"
 #include "playfield_terrain.h"
 #include "playfield_test.h"
@@ -33,6 +34,7 @@ void initialize_neweden(godot::ModuleInitializationLevel level)
     GDREGISTER_RUNTIME_CLASS(neweden::FlyCamera);
     GDREGISTER_RUNTIME_CLASS(neweden::FrameRateLabel);
     GDREGISTER_RUNTIME_CLASS(neweden::LiquidSurface);
+    GDREGISTER_RUNTIME_CLASS(neweden::PlayfieldImporter);
     GDREGISTER_RUNTIME_CLASS(neweden::PlayfieldObjects);
     GDREGISTER_RUNTIME_CLASS(neweden::PlayfieldTerrain);
     GDREGISTER_RUNTIME_CLASS(neweden::PlayfieldTest);

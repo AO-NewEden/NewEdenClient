@@ -189,6 +189,35 @@ TEST_CASE("DDS files name the format for each use")
     }
 }
 
+TEST_CASE("A texture array holds its layers one behind the other")
+{
+    const auto red = makeDds(makeMipmaps(fill(8, 4, {200, 0, 0, 255}), TextureUse::Color),
+                             TextureUse::Color);
+    const auto blue = makeDds(makeMipmaps(fill(8, 4, {0, 0, 200, 255}), TextureUse::Color),
+                              TextureUse::Color);
+    const std::size_t header = 148;
+    const std::vector<std::span<const std::byte>> layers{std::span(red).subspan(header),
+                                                         std::span(blue).subspan(header)};
+    const auto file = makeDdsArray(8, 4, 4, layers, TextureUse::Color);
+    REQUIRE(file.size() == header + layers[0].size() + layers[1].size());
+    CHECK(little32(file, 140) == 2); // layers
+    // Otherwise it has the header of a single one.
+    for (std::size_t place = 0; place < header; place += 4) {
+        CAPTURE(place);
+        CHECK((place == 140 || little32(file, place) == little32(red, place)));
+    }
+    CHECK(std::ranges::equal(std::span(file).subspan(header, layers[0].size()), layers[0]));
+    CHECK(std::ranges::equal(std::span(file).subspan(header + layers[0].size()), layers[1]));
+}
+
+TEST_CASE("Layers of different lengths make no texture array")
+{
+    const std::vector<std::byte> bytes(32);
+    const std::vector<std::span<const std::byte>> layers{bytes, std::span(bytes).first(16)};
+    CHECK(makeDdsArray(4, 4, 1, layers, TextureUse::Color).empty());
+    CHECK(makeDdsArray(4, 4, 1, {}, TextureUse::Color).empty());
+}
+
 TEST_CASE("Incomplete mipmaps make no DDS file")
 {
     auto mipmaps = makeMipmaps(fill(8, 8, {1, 2, 3, 255}), TextureUse::Color);

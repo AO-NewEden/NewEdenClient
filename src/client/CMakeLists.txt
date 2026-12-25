@@ -21,6 +21,8 @@ add_library(neweden SHARED
     liquid_surface.h
     object_textures.cpp
     object_textures.h
+    playfield_importer.cpp
+    playfield_importer.h
     playfield_objects.cpp
     playfield_objects.h
     playfield_terrain.cpp

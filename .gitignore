@@ -5,6 +5,9 @@
 /game/bin/
 /game/.godot/
 
+# What the importer makes from the player's own installation
+/game/imported/
+
 # Local agent notes and graphs
 .claude/
 graphify-out/

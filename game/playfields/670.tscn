@@ -1,0 +1,9 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/670.scn" id="scenery"]
+
+[node name="Clondyke" type="Node3D"]
+
+[node name="Scenery" parent="." instance=ExtResource("scenery")]
+
+[editable path="Scenery"]
