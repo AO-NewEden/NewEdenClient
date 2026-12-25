@@ -155,22 +155,30 @@ private:
     float m_mapCell = 0; // metres between its points
     std::array<std::uint32_t, 3> m_mapSize{};
 
-    // Its sheet: rows along the river's surface from the cut to the lip, then down the fall.
+    // Its sheet: rows along the river's surface from the cut to the lip, then down the fall, where
+    // the water has a front and a back.
     struct EdgeVertex // of the water's mesh, on the cut
     {
         godot::Vector3 place;
         std::array<float, 4> river{}; // CUSTOM1
     };
-    WaterCut m_cut; // its columns are the sheet's
-    std::vector<float> m_flatRows; // along
-    float m_level = 0; // of the water at the lip
+    WaterCut m_cut; // its columns are the sheet's, and its rows those before the lip
+    std::vector<LipFlow> m_flow; // the water that comes over the lip
+    std::vector<float> m_lipLevels; // of that water, for each column
+    float m_level = 0; // of all of it, on the whole
     std::int32_t m_grid = -1; // of WaterFall
     RiverPicture m_rivers;
-    std::vector<std::optional<EdgeVertex>> m_edge; // for each column, where the mesh reaches it
+    // For each point of the sheet before the lip, row by row, where it has a vertex of the mesh's.
+    std::vector<std::optional<EdgeVertex>> m_edge;
     WaterVertexLook m_vertexLook; // of the river's water
     godot::MeshInstance3D *m_sheetNode = nullptr;
     godot::ReflectionProbe *m_probe = nullptr; // what the water mirrors of the gorge around it
     godot::PackedByteArray m_volumeBytes; // the density map, as read back last
+    // For each point of the sheet below the lip, as evened out over time: metres from the rock to the
+    // water's front, and from there to its back. And the step that they are from.
+    std::vector<float> m_found;
+    std::vector<float> m_thick;
+    std::uint32_t m_foundFrame = 0;
     std::atomic<bool> m_reading = false; // whether a read of the density map is on its way
 };
 

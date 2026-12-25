@@ -63,7 +63,8 @@ struct RiverNetwork
 };
 
 // A body's water runs from where it comes in (where a body above spills into it, or else from its
-// far end) to every place it leaves. Widest is how many metres from bank to bank a river may be:
+// far end) to every place it leaves; if it leaves nowhere but its planes slope, to where they are
+// lowest. Widest is how many metres from bank to bank a river may be:
 // wider water is lake, unless its planes' level has begun to fall below the body's highest, which
 // is running water however wide. A reach is cut where it comes into lake, and only reaches that
 // lead to a place where the water leaves, by themselves or through others, are waterways: the

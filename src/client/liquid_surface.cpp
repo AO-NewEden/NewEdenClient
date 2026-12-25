@@ -162,9 +162,9 @@ void setLakeLooks(godot::ShaderMaterial &material, Biome biome, PlainWater plain
         material.set_shader_parameter("mirror_wind", 0.24f);
         material.set_shader_parameter("mirror_strength", 0.9f);
     }
-    if (biome == Biome::Green) { // smooth, with a breath of wind here and there
-        material.set_shader_parameter("mirror_ripples", 0.035f);
-        material.set_shader_parameter("mirror_wind", 0.015f);
+    if (biome == Biome::Green) { // small ripples all over it, whether it runs or not
+        material.set_shader_parameter("mirror_ripples", 0.1f);
+        material.set_shader_parameter("mirror_wind", 0.12f);
         material.set_shader_parameter("own_colour", 0.0f);
         material.set_shader_parameter("least_facing", 0.01f);
     } else { // rivers keep the colour of the lakes
@@ -595,9 +595,11 @@ std::array<float, 4> RiverPicture::cornerOf(const WaterMesh::Vertex &vertex) con
 {
     if (vertex.grid < 0 || std::size_t(vertex.grid) >= places.size())
         return {0, 0, 0, vertex.level};
-    const auto &[x, z, column, row] = places[std::size_t(vertex.grid)];
-    return {float(column) + (vertex.x - x) / cellSize, float(row) + (vertex.z - z) / cellSize, 1,
-            vertex.level};
+    const auto &[x, z, column, row, coarser] = places[std::size_t(vertex.grid)];
+    const float cell = std::ldexp(cellSize, coarser);
+    // How much counts, from 0 to 1, on top of twice how often the cells are doubled.
+    return {float(column) + (vertex.x - x) / cell, float(row) + (vertex.z - z) / cell,
+            float(2 * coarser) + vertex.shown, vertex.level};
 }
 
 WaterLook waterLookOf(std::uint32_t still, std::uint32_t playfield)

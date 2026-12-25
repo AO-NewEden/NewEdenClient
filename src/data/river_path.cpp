@@ -14,7 +14,9 @@ namespace neweden {
 
 namespace {
 
-constexpr float Infinite = std::numeric_limits<float>::infinity();constexpr int SmoothPasses = 4; // times the line through the ground's points is evened out
+constexpr float Infinite = std::numeric_limits<float>::infinity();
+constexpr float RunsDown = 0.5f; // metres that the level of water that spills nowhere falls by if it runs
+constexpr int SmoothPasses = 4; // times the line through the ground's points is evened out
 constexpr float BankSteps = 8; // looks for the bank this many times in a ground cell
 constexpr float AlongNetwork = 0.01f; // of a step's cost, where the network already runs
 constexpr int NoIsland = -1;
@@ -330,15 +332,22 @@ RiverNetwork findRiverNetwork(std::span<const WaterBody> bodies, const Playfield
             water.indexOf.emplace(body.points[i], i);
 
         // Where its water leaves it: at each spill.
-        std::vector<std::size_t> ends, endSpills;
+        std::vector<std::size_t> ends;
+        std::vector<std::optional<std::size_t>> endSpills;
         for (std::size_t s = 0; s < body.spills.size(); ++s) {
             if (body.spills[s].empty())
                 continue;
             ends.push_back(nearestTo(water, body.spills[s]));
             endSpills.push_back(s);
         }
-        if (ends.empty())
-            continue;
+        // Water that spills nowhere still runs if its planes slope: to where they are lowest.
+        if (ends.empty()) {
+            const auto [lowest, highest] = std::ranges::minmax_element(body.levels);
+            if (*highest - *lowest < RunsDown)
+                continue;
+            ends.push_back(std::size_t(lowest - body.levels.begin()));
+            endSpills.push_back(std::nullopt);
+        }
         findShores(water);
         // Where it comes in: where a body above spills into it. With none, it comes from the
         // body's far end, and from the lake there if the body is one.
@@ -422,6 +431,7 @@ RiverNetwork findRiverNetwork(std::span<const WaterBody> bodies, const Playfield
             return nodeOf.emplace(index, network.nodes.size() - 1).first->second;
         };
         std::vector<RiverPath> found; // the body's channels, of which some are still water
+        std::vector<char> runs; // whether each leads to where the water leaves or is lowest
         for (std::size_t first = 0; first < body.points.size(); ++first) {
             if (!onNetwork[first] || !isNode(first))
                 continue;
@@ -506,19 +516,22 @@ RiverNetwork findRiverNetwork(std::span<const WaterBody> bodies, const Playfield
                         piece.to = last + 1 == all.size() ? node(line.back())
                                                            : cut(piece.points.back());
                         const auto end = std::ranges::find(ends, line.back());
-                        if (last + 1 == all.size() && end != ends.end()) {
-                            const std::size_t spill = endSpills[std::size_t(end - ends.begin())];
-                            piece.spill = spill;
-                            piece.into = body.spillsInto[spill];
+                        const bool isLast = last + 1 == all.size() && end != ends.end();
+                        if (isLast) {
+                            piece.spill = endSpills[std::size_t(end - ends.begin())];
                             piece.end = RiverPath::End::Level;
+                            if (piece.spill)
+                                piece.into = body.spillsInto[*piece.spill];
                             if (piece.into) {
                                 piece.drop = std::max(
-                                        body.spillLevels[spill] - bodies[*piece.into].level, 0.0f);
+                                        body.spillLevels[*piece.spill] - bodies[*piece.into].level,
+                                        0.0f);
                                 if (piece.drop >= largeDrop)
                                     piece.end = RiverPath::End::Drop;
                             }
                         }
                         found.push_back(std::move(piece));
+                        runs.push_back(isLast);
                     }
                     begin = last + 1;
                 }
@@ -528,9 +541,6 @@ RiverNetwork findRiverNetwork(std::span<const WaterBody> bodies, const Playfield
         // A waterway is where water runs: a reach that leads to where the water leaves the body,
         // by itself or through others. Channels that lead into wide water, such as those between
         // a lake's islands, are part of the lake.
-        std::vector<char> runs(found.size(), 0);
-        for (std::size_t i = 0; i < found.size(); ++i)
-            runs[i] = found[i].spill.has_value();
         for (bool changed = true; changed;) {
             changed = false;
             for (std::size_t i = 0; i < found.size(); ++i) {

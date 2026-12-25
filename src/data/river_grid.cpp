@@ -18,9 +18,9 @@ namespace {
 constexpr float None = std::numeric_limits<float>::quiet_NaN();
 constexpr float Margin = 2; // of the ground's cells, around the waterways
 
-// What a wet point of the body is: part of a lake, of a waterway's channel, or of the head of a
-// waterway that nothing runs into.
-enum class Kind : char { Lake, Channel, Head };
+constexpr float LakeReach = 80; // metres that a grid goes into the lake at the head of a river
+constexpr float Higher = 0.5f; // metres above a body from which another's water is not beside it
+constexpr float Fades = 40; // metres from a cut within which the simulated water shows less and less
 
 std::uint32_t nearestPoint(const PlayfieldGround &ground, float x, float z)
 {
@@ -204,16 +204,40 @@ std::vector<RiverGrid> findRiverGrids(const RiverNetwork &network,
                                       const PlayfieldGround &ground, float cellSize,
                                       std::span<const PlacedModel> statics)
 {
+    return findRiverGrids(network, bodies, ground, std::vector<float>(bodies.size(), cellSize),
+                          statics);
+}
+
+std::vector<RiverGrid> findRiverGrids(const RiverNetwork &network,
+                                      std::span<const WaterBody> bodies,
+                                      const PlayfieldGround &ground,
+                                      std::span<const float> cellSizes,
+                                      std::span<const PlacedModel> statics)
+{
     std::vector<RiverGrid> grids;
     const float step = ground.cellSize;
-    // The level of every body's water at the ground's points under it.
-    std::vector<std::unordered_map<std::uint32_t, float>> levelsOf(bodies.size());
+    const std::size_t points = std::size_t(ground.gridWidth) * ground.gridHeight;
+    // The highest water at each of the ground's points, and the highest of any other body there.
+    struct Highest
+    {
+        float level = None;
+        std::size_t body = 0;
+        float next = None;
+    };
+    std::vector<Highest> highest(points);
     for (std::size_t b = 0; b < bodies.size(); ++b) {
-        for (std::size_t i = 0; i < bodies[b].points.size(); ++i)
-            levelsOf[b].emplace(bodies[b].points[i], bodies[b].levels[i]);
+        for (std::size_t i = 0; i < bodies[b].points.size(); ++i) {
+            Highest &here = highest[bodies[b].points[i]];
+            const float level = bodies[b].levels[i];
+            if (!(level <= here.level))
+                here = {level, b, here.level};
+            else if (!(level <= here.next))
+                here.next = level;
+        }
     }
     for (std::size_t b = 0; b < bodies.size(); ++b) {
         const WaterBody &body = bodies[b];
+        const float cellSize = cellSizes[b];
         std::vector<const RiverPath *> reaches;
         for (const RiverPath &reach : network.reaches) {
             if (reach.body == b && !reach.points.empty())
@@ -222,12 +246,14 @@ std::vector<RiverGrid> findRiverGrids(const RiverNetwork &network,
         if (reaches.empty())
             continue;
 
-        std::unordered_map<std::uint32_t, std::size_t> indexOf;
+        // The body's level at each of the ground's points that its water is over.
+        std::vector<float> levelOf(points, None);
         for (std::size_t i = 0; i < body.points.size(); ++i)
-            indexOf.emplace(body.points[i], i);
+            levelOf[body.points[i]] = body.levels[i];
 
-        // The wet points between the banks of a reach are its channel; the others are lake.
-        std::vector<Kind> kinds(body.points.size(), Kind::Lake);
+        // The box is around the wet points between the banks of a reach, which are its channel, and
+        // those of the lake near its head.
+        std::vector<char> channel(points, 0);
         float lowestX = std::numeric_limits<float>::infinity(), lowestZ = lowestX;
         float highestX = -lowestX, highestZ = -lowestX;
         const auto include = [&](float x, float z) {
@@ -240,6 +266,15 @@ std::vector<RiverGrid> findRiverGrids(const RiverNetwork &network,
             const bool hasHead = std::ranges::none_of(network.reaches, [reach](const RiverPath &other) {
                 return other.to == reach->from;
             });
+            if (hasHead) {
+                const RiverPath::Point &head = reach->points.front();
+                for (const std::uint32_t point : body.points) {
+                    const float x = float(point % ground.gridWidth) * step;
+                    const float z = float(point / ground.gridWidth) * step;
+                    if (std::hypot(x - head.x, z - head.z) <= LakeReach)
+                        include(x, z);
+                }
+            }
             for (std::size_t k = 0; k < reach->points.size(); ++k) {
                 const RiverPath::Point &point = reach->points[k];
                 const float around = std::max(point.left, point.right) + 2 * step;
@@ -251,10 +286,8 @@ std::vector<RiverGrid> findRiverGrids(const RiverNetwork &network,
                      row <= std::min(lastRow, long(ground.gridHeight) - 1); ++row) {
                     for (long column = std::max(firstColumn, 0l);
                          column <= std::min(lastColumn, long(ground.gridWidth) - 1); ++column) {
-                        const auto found =
-                                indexOf.find(std::uint32_t(row) * ground.gridWidth
-                                             + std::uint32_t(column));
-                        if (found == indexOf.end())
+                        const std::size_t place = std::size_t(row) * ground.gridWidth + column;
+                        if (std::isnan(levelOf[place]))
                             continue;
                         const float dx = float(column) * step - point.x;
                         const float dz = float(row) * step - point.z;
@@ -263,57 +296,22 @@ std::vector<RiverGrid> findRiverGrids(const RiverNetwork &network,
                         if (std::abs(along) > 0.75f * step || across > point.left + step
                             || across < -point.right - step)
                             continue;
-                        Kind &kind = kinds[found->second];
-                        if (k == 0 && hasHead)
-                            kind = Kind::Head;
-                        else if (kind == Kind::Lake)
-                            kind = Kind::Channel;
+                        channel[place] = 1;
                         include(float(column) * step, float(row) * step);
                     }
                 }
             }
         }
 
-        // A lake feeds a river at its head. Wet points that no head joins to are the river's own,
-        // beside its course: a bay, or a corner of it at the edge that it falls over. Kept at a
-        // level, they would be a spring there.
-        std::vector<std::size_t> joined;
-        for (std::size_t i = 0; i < kinds.size(); ++i) {
-            if (kinds[i] == Kind::Head)
-                joined.push_back(i);
-        }
-        std::vector<bool> isFed(kinds.size());
-        while (!joined.empty()) {
-            const std::uint32_t point = body.points[joined.back()];
-            joined.pop_back();
-            const long column = point % ground.gridWidth, row = point / ground.gridWidth;
-            for (long r = std::max(row - 1, 0l); r <= std::min(row + 1, long(ground.gridHeight) - 1); ++r) {
-                for (long c = std::max(column - 1, 0l);
-                     c <= std::min(column + 1, long(ground.gridWidth) - 1); ++c) {
-                    const auto found = indexOf.find(std::uint32_t(r) * ground.gridWidth
-                                                    + std::uint32_t(c));
-                    if (found == indexOf.end() || kinds[found->second] != Kind::Lake
-                        || isFed[found->second])
-                        continue;
-                    isFed[found->second] = true;
-                    joined.push_back(found->second);
-                }
-            }
-        }
-        for (std::size_t i = 0; i < kinds.size(); ++i) {
-            if (kinds[i] == Kind::Lake && !isFed[i])
-                kinds[i] = Kind::Channel;
-        }
-
-        // Where the water leaves: the points of each spill that a reach ends at, with the level
-        // of the water it runs into there, or none at a drop.
+        // Where the water leaves: the points of each spill that a reach ends at, with the level it
+        // leaves at: that of the water it runs into there, or an outlet at a drop.
         std::unordered_map<std::uint32_t, float> leaves;
         for (const RiverPath *reach : reaches) {
             if (!reach->spill)
                 continue;
             const float level = reach->end == RiverPath::End::Level && reach->into
                     ? bodies[*reach->into].level
-                    : -std::numeric_limits<float>::infinity();
+                    : ShallowWater::Outlet;
             for (const std::uint32_t point : body.spills[*reach->spill]) {
                 leaves[point] = level;
                 include(float(point % ground.gridWidth) * step,
@@ -336,6 +334,9 @@ std::vector<RiverGrid> findRiverGrids(const RiverNetwork &network,
         grid.ground.resize(count);
         grid.levels.assign(count, None);
         grid.held.assign(count, None);
+        grid.refilled.assign(count, None);
+        grid.runs.assign(count, 0);
+        grid.poured.assign(count, 0);
         // The body's level between the points of the ground around a place that it has water at. The
         // nearest point's alone would go down a sloping surface in steps as wide as the ground's cells.
         const auto levelAt = [&](float x, float z) {
@@ -346,24 +347,13 @@ std::vector<RiverGrid> findRiverGrids(const RiverNetwork &network,
                                                 std::tuple(1u, 0u, east * (1 - north)),
                                                 std::tuple(0u, 1u, (1 - east) * north),
                                                 std::tuple(1u, 1u, east * north)}) {
-                const auto found = indexOf.find((row + dr) * ground.gridWidth + column + dc);
-                if (found == indexOf.end())
+                const std::size_t point = std::size_t(row + dr) * ground.gridWidth + column + dc;
+                if (point >= points || std::isnan(levelOf[point]))
                     continue;
-                sum += body.levels[found->second] * share;
+                sum += levelOf[point] * share;
                 shares += share;
             }
             return sum / shares;
-        };
-        // The highest water of the other bodies at a point of the ground; nothing where none is.
-        const auto elsewhereAt = [&levelsOf, b](std::uint32_t point) {
-            float level = None;
-            for (std::size_t other = 0; other < levelsOf.size(); ++other) {
-                const auto found = levelsOf[other].find(point);
-                if (other != b && found != levelsOf[other].end()
-                    && !(found->second <= level))
-                    level = found->second;
-            }
-            return level;
         };
         for (std::uint32_t row = 0; row < grid.rows; ++row) {
             for (std::uint32_t column = 0; column < grid.columns; ++column) {
@@ -381,26 +371,37 @@ std::vector<RiverGrid> findRiverGrids(const RiverNetwork &network,
                 const float height = grid.ground[cell];
                 const std::uint32_t point = nearestPoint(ground, x, z);
                 if (const auto left = leaves.find(point); left != leaves.end()) {
-                    grid.held[cell] = std::max(left->second, height);
-                    if (left->second > height)
-                        grid.levels[cell] = left->second;
+                    const float level = left->second;
+                    grid.held[cell] = level == ShallowWater::Outlet ? level : std::max(level, height);
+                    if (level > height)
+                        grid.levels[cell] = level;
                     continue;
                 }
-                const auto found = indexOf.find(point);
-                if (found == indexOf.end()) {
+                if (std::isnan(levelOf[point])) {
                     // Another body's water is not this grid's to run: it's kept as it is.
-                    const float other = elsewhereAt(point);
-                    if (other > height) {
+                    const float other = highest[point].body == b ? highest[point].next
+                                                                 : highest[point].level;
+                    const bool atEdge = row == 0 || column == 0 || row + 1 == grid.rows
+                            || column + 1 == grid.columns;
+                    // What has run over the banks as far as the edge runs on, out of the grid; but
+                    // not beside the body's own water, which goes on past the edge.
+                    const bool runsOut = atEdge && !(other > height) && std::isnan(levelAt(x, z));
+                    if (other > body.highest + Higher || runsOut) {
+                        grid.held[cell] = height;
+                    } else if (other > height) {
                         grid.held[cell] = other;
                         grid.levels[cell] = other;
                     }
                     continue;
                 }
                 const float level = levelAt(x, z);
-                if (kinds[found->second] != Kind::Channel)
-                    grid.held[cell] = std::max(level, height);
-                if (level > height)
+                if (level > height) {
                     grid.levels[cell] = level;
+                    grid.refilled[cell] = level;
+                    grid.runs[cell] = !leaves.empty() && channel[point];
+                    if (row == 0 || column == 0 || row + 1 == grid.rows || column + 1 == grid.columns)
+                        grid.cuts.push_back({x, z});
+                }
             }
         }
         grids.push_back(std::move(grid));
@@ -418,9 +419,22 @@ ShallowWater startWater(const RiverGrid &grid)
                 water.hold(column, row, grid.held[cell]);
             else if (!std::isnan(grid.levels[cell]))
                 water.fill(column, row, grid.levels[cell]);
+            if (!std::isnan(grid.refilled[cell]))
+                water.refill(column, row, grid.refilled[cell], grid.runs[cell]);
+            water.pour(column, row, grid.poured[cell]);
         }
     }
     return water;
+}
+
+float shownAt(const RiverGrid &grid, float x, float z)
+{
+    float nearest = Fades;
+    for (const auto &[cutX, cutZ] : grid.cuts)
+        nearest = std::min(nearest, std::hypot(cutX - x, cutZ - z));
+    // The nearest water beyond the edge is up to a cell of the ground away from the cut.
+    const float share = std::clamp((nearest - grid.cellSize) / (Fades - grid.cellSize), 0.0f, 1.0f);
+    return share * share * (3 - 2 * share);
 }
 
 void setLevels(RiverGrid &grid, std::span<const ShallowWater::Cell> water)

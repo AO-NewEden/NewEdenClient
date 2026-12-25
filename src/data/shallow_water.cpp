@@ -10,7 +10,8 @@ namespace neweden {
 
 namespace {
 
-constexpr float Steepness = 1.3f; // theta of the slope limiter
+// Theta of the slope limiter. With the original's 1.3, small waves grow by themselves in deep water.
+constexpr float Steepness = 1;
 constexpr float MostFoam = 10;
 constexpr float StepShare = 0.25f; // of what a wave crosses a cell in, that a step may take
 constexpr float Free = std::numeric_limits<float>::quiet_NaN();
@@ -96,6 +97,9 @@ ShallowWater::ShallowWater(std::uint32_t columns, std::uint32_t rows, float cell
     m_next.resize(m_ground.size());
     m_sides.resize(m_ground.size());
     m_held.assign(m_ground.size(), Free);
+    m_refilled.assign(m_ground.size(), Free);
+    m_onlyAdds.assign(m_ground.size(), 0);
+    m_poured.assign(m_ground.size(), 0);
 }
 
 void ShallowWater::fill(std::uint32_t column, std::uint32_t row, float level)
@@ -112,6 +116,17 @@ void ShallowWater::hold(std::uint32_t column, std::uint32_t row, float level)
 void ShallowWater::release(std::uint32_t column, std::uint32_t row)
 {
     m_held[index(column, row)] = Free;
+}
+
+void ShallowWater::refill(std::uint32_t column, std::uint32_t row, float level, bool onlyAdds)
+{
+    m_refilled[index(column, row)] = level;
+    m_onlyAdds[index(column, row)] = onlyAdds;
+}
+
+void ShallowWater::pour(std::uint32_t column, std::uint32_t row, float rate)
+{
+    m_poured[index(column, row)] = rate;
 }
 
 double ShallowWater::volume() const
@@ -156,8 +171,12 @@ void ShallowWater::findSides(std::uint32_t column, std::uint32_t row, float seco
         return Four{cell.depth, cell.speed[0], cell.speed[1], cell.depth + m_ground[index(c, r)]};
     };
     const Four here = waterAt(column, row);
-    const Four left = waterAt(lowerColumn, row), right = waterAt(higherColumn, row);
-    const Four down = waterAt(column, lowerRow), up = waterAt(column, higherRow);
+    // Towards an outlet the water goes on as it is, not down to the empty cell there.
+    const auto beside = [&](std::uint32_t c, std::uint32_t r) {
+        return m_held[index(c, r)] == Outlet ? here : waterAt(c, r);
+    };
+    const Four left = beside(lowerColumn, row), right = beside(higherColumn, row);
+    const Four down = beside(column, lowerRow), up = beside(column, higherRow);
 
     const float perMetre = 1 / m_cellSize;
     Four alongColumns = slopes(left, here, right, perMetre);
@@ -254,22 +273,31 @@ std::array<float, 3> ShallowWater::change(std::uint32_t column, std::uint32_t ro
     const Sides &here = m_sides[index(column, row)];
     // The grid's edge is a wall: beyond it the water is the cell's own in a mirror, coming back
     // as fast as it goes out, so that nothing flows across. (The original has the cell itself
-    // there, through which water comes and goes.)
-    const auto mirrored = [&here](Side one, Side other, std::size_t axis) {
-        Sides beyond = here;
-        std::swap(beyond.speed[one], beyond.speed[other]);
-        std::swap(beyond.depth[one], beyond.depth[other]);
-        std::swap(beyond.level[one], beyond.level[other]);
-        std::swap(beyond.bed[one], beyond.bed[other]);
-        for (std::array<float, 2> &speed : beyond.speed)
-            speed[axis] = -speed[axis];
-        return beyond;
+    // there, through which water comes and goes.) An outlet is the same, but for the speed halfway
+    // between the two, which is what the water leaves at: no faster than a wave runs in it, or
+    // shallow water would be torn away.
+    const auto beyond = [&](bool isInside, std::size_t beside, Side side, Side other) {
+        const bool isOutlet = isInside && m_held[beside] == Outlet;
+        if (isInside && !isOutlet)
+            return m_sides[beside];
+        Sides mirrored = here;
+        std::swap(mirrored.speed[side], mirrored.speed[other]);
+        std::swap(mirrored.depth[side], mirrored.depth[other]);
+        std::swap(mirrored.level[side], mirrored.level[other]);
+        std::swap(mirrored.bed[side], mirrored.bed[other]);
+        const float wave = std::sqrt(m_settings.gravity * std::max(here.depth[side], 0.0f));
+        const float leaves = isOutlet ? std::min(m_settings.leaves, wave) : 0.0f;
+        const std::size_t axis = side == Left || side == Right ? 0 : 1;
+        const float outwards = side == Right || side == Up ? 1.0f : -1.0f;
+        for (std::array<float, 2> &speed : mirrored.speed)
+            speed[axis] = 2 * outwards * leaves - speed[axis];
+        return mirrored;
     };
-    const Sides left = column > 0 ? m_sides[index(column - 1, row)] : mirrored(Left, Right, 0);
-    const Sides right =
-            column + 1 < m_columns ? m_sides[index(column + 1, row)] : mirrored(Left, Right, 0);
-    const Sides down = row > 0 ? m_sides[index(column, row - 1)] : mirrored(Down, Up, 1);
-    const Sides up = row + 1 < m_rows ? m_sides[index(column, row + 1)] : mirrored(Down, Up, 1);
+    const std::size_t i = index(column, row);
+    const Sides left = beyond(column > 0, i - 1, Left, Right);
+    const Sides right = beyond(column + 1 < m_columns, i + 1, Right, Left);
+    const Sides down = beyond(row > 0, i - m_columns, Down, Up);
+    const Sides up = beyond(row + 1 < m_rows, i + m_columns, Up, Down);
 
     // The bed at each side, between this cell and its neighbour there, and the depths over it.
     const float bedLeft = std::min(std::max(here.bed[Left], left.bed[Right]),
@@ -374,12 +402,21 @@ void ShallowWater::step(float seconds)
                     : m_settings.gravity * sq(m_settings.roughness)
                               * std::pow(now.depth, -4.0f / 3.0f)
                               * std::hypot(now.speed[0], now.speed[1]);
-            const float depth = now.depth + seconds * rate[0];
+            const float depth = std::max(now.depth + seconds * rate[0], 0.0f);
+            next.depth = depth;
+            // What refills it runs along with the water that is there.
+            if (!std::isnan(m_refilled[i])) {
+                const float full = std::max(m_refilled[i] - m_ground[i], 0.0f);
+                const float share = seconds * m_settings.refill;
+                if (full > depth || !m_onlyAdds[i])
+                    next.depth = (depth + share * full) / (1 + share);
+            }
+            next.depth += seconds * m_poured[i];
             if (depth <= 0) {
-                next = {};
+                next.speed = {};
+                next.foam = 0;
                 continue;
             }
-            next.depth = depth;
             for (std::size_t axis = 0; axis < 2; ++axis)
                 next.speed[axis] = (now.depth * now.speed[axis] + seconds * rate[1 + axis])
                         / (1 + seconds * held) / depth;

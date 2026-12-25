@@ -45,6 +45,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <numeric>
 #include <span>
@@ -57,6 +58,8 @@ namespace {
 
 constexpr std::int64_t NewlandDesert = 565;
 constexpr float StartHeight = 40; // metres above the ground
+// Metres that water runs down as a river, no higher than findRiverNetwork() lets it.
+constexpr float RunsDown = 3;
 
 godot::String text(const std::string &utf8)
 {
@@ -77,6 +80,11 @@ std::optional<AuroraKind> auroraKindNamed(const godot::String &name)
             return AuroraKind(i);
     }
     return std::nullopt;
+}
+
+float heightOf(const FallGuide &fall)
+{
+    return fall.profile.front()[1] - fall.profile.back()[1];
 }
 
 // Whether the river's water stands at the top of a fall, in its middle.
@@ -304,27 +312,54 @@ PlayfieldTest::~PlayfieldTest()
     godot::RenderingServer::get_singleton()->get_rendering_device()->free_rid(picture);
 }
 
-// Simulates the rivers' water, from the lakes they leave to where they fall.
+// Simulates the rivers' water, from the lakes they leave to where they fall. The falls then start
+// from the edges that a river comes to.
 bool PlayfieldTest::startRivers(std::span<const WaterBody> bodies,
-                                std::span<const PlacedModel> statics, Rivers &rivers,
-                                std::string &error)
+                                std::span<const PlacedModel> statics, std::vector<WaterFall> &falls,
+                                Rivers &rivers, std::string &error)
 {
-    // Cells of 1 metre, or as many times that as keeps all of them together to about this many.
+    // Cells of 1 metre, but coarser ones for the largest rivers until all of them together are no
+    // more than about this many.
     constexpr std::size_t MostCells = 600'000;
     constexpr float Coarsest = 4; // metres
     const RiverNetwork network = findRiverNetwork(bodies, m_ground);
     const float coarsest = std::min(Coarsest, m_ground.cellSize);
-    std::size_t cells = 0;
-    for (const RiverGrid &grid : findRiverGrids(network, bodies, m_ground, coarsest))
-        cells += grid.ground.size();
-    if (cells == 0)
-        return true;
-    float size = coarsest;
-    while (size / 2 >= 1 && cells * 4 <= MostCells) {
-        size /= 2;
-        cells *= 4;
+    float finest = coarsest;
+    int finer = 0; // how many times the coarsest cells are halved
+    while (finest / 2 >= 1) {
+        finest /= 2;
+        ++finer;
     }
-    rivers.grids = findRiverGrids(network, bodies, m_ground, size, statics);
+    struct Size
+    {
+        std::size_t body = 0;
+        std::size_t cells = 0;
+        int coarser = 0; // how many times the finest cells are doubled
+    };
+    std::vector<Size> sizes;
+    std::size_t cells = 0;
+    for (const RiverGrid &grid : findRiverGrids(network, bodies, m_ground, coarsest)) {
+        sizes.push_back({grid.body, grid.ground.size() << (2 * finer), 0});
+        cells += sizes.back().cells;
+    }
+    if (sizes.empty())
+        return true;
+    while (cells > MostCells) {
+        Size *largest = nullptr;
+        for (Size &size : sizes) {
+            if (size.coarser < finer && (!largest || size.cells > largest->cells))
+                largest = &size;
+        }
+        if (!largest)
+            break;
+        cells -= largest->cells - largest->cells / 4;
+        largest->cells /= 4;
+        ++largest->coarser;
+    }
+    std::vector<float> cellSizes(bodies.size(), finest);
+    for (const Size &size : sizes)
+        cellSizes[size.body] = std::ldexp(finest, size.coarser);
+    rivers.grids = findRiverGrids(network, bodies, m_ground, cellSizes, statics);
 
     auto *server = godot::RenderingServer::get_singleton();
     godot::RenderingDevice *device = server->get_rendering_device();
@@ -355,59 +390,79 @@ bool PlayfieldTest::startRivers(std::span<const WaterBody> bodies,
     m_riverTexture.instantiate();
     m_riverTexture->set_texture_rd_rid(picture);
     rivers.picture.texture = m_riverTexture;
-    rivers.picture.cellSize = size;
+    rivers.picture.cellSize = finest;
 
-    std::vector<RiverWater *> waters;
+    std::size_t left = 0; // cells of the rivers that aren't running yet
     for (std::size_t i = 0; i < rivers.grids.size(); ++i) {
         const RiverGrid &grid = rivers.grids[i];
+        rivers.picture.places.push_back(
+                {grid.x, grid.z, atlas.places[i][0], atlas.places[i][1], sizes[i].coarser});
+        left += grid.ground.size();
+    }
+    // Before the first frame that shows them: the rivers have been running all along. The highest
+    // first, as what falls from it runs on in those below. Each has a share of the time by its size,
+    // and of what those before it left.
+    constexpr double LongestWait = 5; // seconds, for all of them
+    std::vector<std::size_t> order(rivers.grids.size());
+    std::iota(order.begin(), order.end(), std::size_t(0));
+    std::ranges::sort(order, std::greater(),
+                      [&](std::size_t i) { return bodies[rivers.grids[i].body].highest; });
+    const auto started = std::chrono::steady_clock::now();
+    for (const std::size_t i : order) {
+        RiverGrid &grid = rivers.grids[i];
         auto *river = memnew(RiverWater);
         add_child(river);
         if (!river->load(device, grid, picture, atlas.places[i], error))
             return false;
-        waters.push_back(river);
-        rivers.picture.places.push_back({grid.x, grid.z, atlas.places[i][0], atlas.places[i][1]});
-    }
-    // Before the first frame that shows them: the rivers have been running all along. The small ones
-    // first, which are soon at rest, so that the largest get the time that's left.
-    constexpr double LongestWait = 5; // seconds, for all of them
-    std::vector<std::size_t> order(waters.size());
-    std::iota(order.begin(), order.end(), std::size_t(0));
-    std::ranges::sort(order, {}, [&](std::size_t i) { return rivers.grids[i].ground.size(); });
-    rivers.water.resize(waters.size());
-    const auto started = std::chrono::steady_clock::now();
-    for (const std::size_t i : order) {
         const std::chrono::duration<double> waited = std::chrono::steady_clock::now() - started;
-        server->call_on_render_thread(
-                callable_mp(waters[i], &RiverWater::settle).bind(LongestWait - waited.count()));
-        rivers.water[i] = waters[i]->cells();
-        setLevels(rivers.grids[i], rivers.water[i]);
+        const double share = double(grid.ground.size()) / double(left);
+        left -= grid.ground.size();
+        server->call_on_render_thread(callable_mp(river, &RiverWater::settle)
+                                              .bind((LongestWait - waited.count()) * share));
+        const std::vector<ShallowWater::Cell> water = river->cells();
+        setLevels(grid, water);
+        for (WaterFall &fall : falls) {
+            if (fall.grid >= 0 || heightOf(fall.guide) < RunsDown)
+                continue;
+            const auto lip = findFallLip(fall.guide, grid, water);
+            if (!lip)
+                continue;
+            fall.guide = fallFrom(fall.guide, *lip);
+            fall.grid = std::int32_t(i);
+            fall.flow = lip->flow;
+            for (RiverGrid &below : rivers.grids) {
+                if (&below != &grid && pourFall(below, fall.guide, dischargeOf(fall.flow)))
+                    break;
+            }
+        }
     }
     return true;
 }
 
-// Simulates each fall's water, from the edge that a river comes to, if one does.
-bool PlayfieldTest::startFalls(const Rivers &rivers, std::vector<FallFoot> &feet,
-                               std::string &error)
+// Simulates the water of each fall that isn't a river's after all.
+bool PlayfieldTest::startFalls(const Rivers &rivers, std::vector<WaterFall> falls,
+                               std::vector<FallFoot> &feet, std::string &error)
 {
-    // Metres that water runs down as a river, no higher than findRiverNetwork() lets it.
-    constexpr float RunsDown = 3;
-    std::vector<WaterFall> falls = FallWater::findFalls(m_water, m_ground);
-    std::erase_if(falls, [&](WaterFall &fall) {
-        const FallGuide game = fall.guide;
-        const float height = game.profile.front()[1] - game.profile.back()[1];
-        bool isRiver = false;
-        for (std::size_t i = 0; i < rivers.grids.size() && fall.grid < 0 && !isRiver; ++i) {
-            if (height < RunsDown) {
-                isRiver = isWetAt(rivers.grids[i], game);
-            } else if (const auto lip = findFallLip(game, rivers.grids[i], rivers.water[i])) {
-                fall.guide = fallFrom(game, *lip);
-                fall.grid = std::int32_t(i);
-                fall.flow = lip->flow;
-            }
+    // What comes down from a river lands in the water that runs below, however high that stands now.
+    std::vector<WaterFall> kept;
+    for (WaterFall &fall : falls) {
+        std::optional<PoolLevel> pool;
+        for (std::size_t i = 0; i < rivers.grids.size() && fall.grid >= 0 && !pool; ++i) {
+            if (std::int32_t(i) != fall.grid)
+                pool = poolUnder(rivers.grids[i], fall.guide);
         }
+        if (pool)
+            fall.guide.poolLevel = pool->average;
+        const float height = heightOf(fall.guide);
+        const bool isRiver = fall.grid < 0 && height < RunsDown
+                && std::ranges::any_of(rivers.grids, [&](const RiverGrid &grid) {
+                       return isWetAt(grid, fall.guide);
+                   });
         if (fall.guide.poolLevel) {
             const auto &way = fall.guide.way;
-            const float along = fall.guide.profile.back()[0], level = *fall.guide.poolLevel;
+            // The mist rises from the highest of it: lower down the water would cut through it.
+            const float along = fall.guide.profile.back()[0];
+            const float level = pool ? pool->highest : *fall.guide.poolLevel;
             const auto at = [&](float across) {
                 return std::array<float, 3>{way[0] * along - way[1] * across, level,
                                             way[1] * along + way[0] * across};
@@ -415,8 +470,10 @@ bool PlayfieldTest::startFalls(const Rivers &rivers, std::vector<FallFoot> &feet
             feet.push_back({at(fall.guide.widths.back().left), at(fall.guide.widths.back().right),
                             way, height, level});
         }
-        return isRiver;
-    });
+        if (!isRiver)
+            kept.push_back(std::move(fall));
+    }
+    falls = std::move(kept);
     if (falls.empty())
         return true;
     const std::shared_ptr<const FallKernels> kernels = FallKernels::create(m_ground, error);
@@ -475,10 +532,11 @@ godot::String PlayfieldTest::finish()
     if (!underwater->load(bodies, m_ground, id, error))
         return godot::vformat("Can't draw playfield %d: %s", m_playfield, text(error));
     Rivers rivers;
-    if (!startRivers(bodies, statics, rivers, error))
+    std::vector<WaterFall> falls = FallWater::findFalls(m_water, m_ground);
+    if (!startRivers(bodies, statics, falls, rivers, error))
         return godot::vformat("Can't simulate the rivers' water: %s", text(error));
     std::vector<FallFoot> feet;
-    if (!startFalls(rivers, feet, error))
+    if (!startFalls(rivers, std::move(falls), feet, error))
         return godot::vformat("Can't simulate the falls' water: %s", text(error));
     // Each fall's water is drawn into the lit scene, before the display transform.
     godot::TypedArray<godot::CompositorEffect> withWater;

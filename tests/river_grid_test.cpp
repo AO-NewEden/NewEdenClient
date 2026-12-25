@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "river_grid.h"
 
+#include "fall_lip.h"
 #include "model.h"
 
 #include <catch2/catch_approx.hpp>
@@ -198,7 +199,7 @@ TEST_CASE("A river's grid starts with the channel full to the planes' level, and
     }
 }
 
-TEST_CASE("A lake in a river's grid is kept at its plane's level")
+TEST_CASE("A lake in a river's grid runs free, and is refilled to its plane's level")
 {
     const Scene scene = sceneOf(10);
     REQUIRE(scene.grids.size() == 1);
@@ -212,14 +213,32 @@ TEST_CASE("A lake in a river's grid is kept at its plane's level")
         const auto cell = cellAt(grid, place[0], place[1]);
         if (!cell)
             continue;
-        CHECK(grid.held[*cell] == Approx(body.levels[i]));
+        CHECK(std::isnan(grid.held[*cell]));
+        CHECK(grid.refilled[*cell] == Approx(body.levels[i]));
         CHECK(grid.levels[*cell] == Approx(body.levels[i]));
+        CHECK(!grid.runs[*cell]); // it's kept from standing too high as well
         ++kept;
     }
     CHECK(kept > 0);
 }
 
-TEST_CASE("A river's bay is no lake: its water runs free")
+TEST_CASE("None of a body's own water is held still in its river's grid")
+{
+    for (const float poolLevel : {10.0f, 28.5f}) {
+        const Scene scene = sceneOf(poolLevel);
+        REQUIRE(!scene.grids.empty());
+        for (const RiverGrid &grid : scene.grids) {
+            const WaterBody &body = scene.bodies[grid.body];
+            for (const std::uint32_t point : body.points) {
+                const auto place = placeOf(scene.ground, point, grid.cellSize);
+                if (const auto cell = cellAt(grid, place[0], place[1]))
+                    CHECK(std::isnan(grid.held[*cell]));
+            }
+        }
+    }
+}
+
+TEST_CASE("A river's bay runs free too")
 {
     // Beside the channel, behind a wall, with its mouth at column 17.
     const auto isBay = [](int column, int row) {
@@ -241,10 +260,93 @@ TEST_CASE("A river's bay is no lake: its water runs free")
         CHECK(grids[0].levels[*cell] == Approx(30));
         CHECK(std::isnan(grids[0].held[*cell]));
     }
-    // The lake still is one.
-    const auto lake = cellAt(grids[0], 13 * Cell + 0.25f, 9 * Cell + 0.25f);
-    REQUIRE(lake);
-    CHECK(grids[0].held[*lake] == Approx(30));
+}
+
+TEST_CASE("What shows of a river's water fades to nothing where its grid cuts the lake")
+{
+    RiverGrid grid;
+    grid.cellSize = 1;
+    CHECK(shownAt(grid, 5, 5) == 1); // nothing is cut
+    grid.cuts = {{0.5f, 0.5f}, {0.5f, 1.5f}};
+    CHECK(shownAt(grid, 0, 1) == 0);
+    CHECK(shownAt(grid, 500, 1) == 1);
+    float before = 0;
+    for (float x = 0; x < 100; x += 1) {
+        const float shown = shownAt(grid, x, 1);
+        CHECK(shown >= before);
+        CHECK(shown - before < 0.1f); // no line anywhere
+        before = shown;
+    }
+}
+
+TEST_CASE("A river that spills nowhere has a grid too, and runs down its planes")
+{
+    // One long basin whose plane falls from column 1 to column 57.
+    const PlayfieldGround ground = groundOf([](int column, int row) {
+        return row >= 7 && row <= 12 && column >= 1 && column <= 57 ? 25 - float(column) * 0.02f : 40.0f;
+    });
+    const float x0 = 1 * Cell, x1 = 57 * Cell, z0 = 7 * Cell, z1 = 12 * Cell;
+    std::vector<WaterTriangle> water;
+    water.push_back({StillLiquid::Plain, {{{x0, 28, z0}, {x1, 27, z0}, {x1, 27, z1}}}});
+    water.push_back({StillLiquid::Plain, {{{x0, 28, z0}, {x1, 27, z1}, {x0, 28, z1}}}});
+    const std::vector<WaterBody> bodies = findWaterBodies(water, ground);
+    const RiverNetwork network = findRiverNetwork(bodies, ground);
+    const auto grids = findRiverGrids(network, bodies, ground, 1);
+    REQUIRE(grids.size() == 1);
+    ShallowWater solver = startWater(grids[0]);
+    solver.run(30);
+    for (const RiverPath &reach : network.reaches) {
+        CHECK(!reach.spill);
+        const RiverPath::Point &middle = reach.points[reach.points.size() / 2];
+        const auto cell = cellAt(grids[0], middle.x, middle.z);
+        REQUIRE(cell);
+        const auto column = std::uint32_t(*cell % grids[0].columns);
+        const auto row = std::uint32_t(*cell / grids[0].columns);
+        CHECK(solver.cell(column, row).speed[0] > 0.1f);
+        CHECK(solver.levelAt(column, row) == Approx(middle.level).margin(0.3f));
+    }
+}
+
+TEST_CASE("The water of a fall sets the river that it lands in running")
+{
+    // One long basin whose plane hardly falls, and a fall that lands at its start.
+    const PlayfieldGround ground = groundOf([](int column, int row) {
+        return row >= 7 && row <= 12 && column >= 1 && column <= 57 ? 25.0f : 40.0f;
+    });
+    const float x0 = 1 * Cell, x1 = 57 * Cell, z0 = 7 * Cell, z1 = 12 * Cell;
+    std::vector<WaterTriangle> water;
+    water.push_back({StillLiquid::Plain, {{{x0, 28, z0}, {x1, 27.4f, z0}, {x1, 27.4f, z1}}}});
+    water.push_back({StillLiquid::Plain, {{{x0, 28, z0}, {x1, 27.4f, z1}, {x0, 28, z1}}}});
+    const std::vector<WaterBody> bodies = findWaterBodies(water, ground);
+    const auto grids = findRiverGrids(findRiverNetwork(bodies, ground), bodies, ground, 1);
+    REQUIRE(grids.size() == 1);
+
+    FallGuide fall;
+    fall.way = {1, 0};
+    fall.profile = {{4, 38}, {8, 28}};
+    fall.widths = {{4, z0, z1}, {8, z0, z1}};
+    RiverGrid poured = grids[0];
+    const double discharge = 40;
+    REQUIRE(pourFall(poured, fall, discharge));
+    double sum = 0;
+    for (const float rate : poured.poured)
+        sum += double(rate) * poured.cellSize * poured.cellSize;
+    CHECK(sum == Approx(discharge));
+
+    ShallowWater still = startWater(grids[0]), running = startWater(poured);
+    still.run(30);
+    running.run(30);
+    const auto cell = cellAt(poured, 30, 9.5f * Cell);
+    REQUIRE(cell);
+    const auto column = std::uint32_t(*cell % poured.columns), row = std::uint32_t(*cell / poured.columns);
+    CHECK(running.cell(column, row).speed[0] > 2 * still.cell(column, row).speed[0]);
+    CHECK(running.cell(column, row).speed[0] > 0.3f);
+
+    // One that lands elsewhere leaves the river as it is.
+    fall.profile = {{-200, 38}, {-190, 28}};
+    RiverGrid other = grids[0];
+    CHECK_FALSE(pourFall(other, fall, discharge));
+    CHECK(other.poured == grids[0].poured);
 }
 
 TEST_CASE("Another body's water in a river's grid is kept at its level")
@@ -278,10 +380,10 @@ TEST_CASE("A river that nothing runs into is kept full at its head")
     const RiverPath::Point &head = scene.network.reaches[0].points.front();
     const auto cell = cellAt(grid, head.x, head.z);
     REQUIRE(cell);
-    CHECK(grid.held[*cell] == Approx(head.level));
+    CHECK(grid.refilled[*cell] == Approx(head.level));
 }
 
-TEST_CASE("Where a river ends at a drop its water leaves the grid: the cells there are kept empty")
+TEST_CASE("Where a river ends at a drop its water leaves the grid: the cells there are outlets")
 {
     const Scene scene = sceneOf(10);
     REQUIRE(scene.grids.size() == 1);
@@ -295,9 +397,39 @@ TEST_CASE("Where a river ends at a drop its water leaves the grid: the cells the
         const auto place = placeOf(scene.ground, point, grid.cellSize);
         const auto cell = cellAt(grid, place[0], place[1]);
         REQUIRE(cell);
-        CHECK(grid.held[*cell] == grid.ground[*cell]);
+        CHECK(grid.held[*cell] == ShallowWater::Outlet);
         CHECK(std::isnan(grid.levels[*cell]));
     }
+}
+
+TEST_CASE("Water that runs over the banks leaves the grid at its edge, and doesn't pile up there")
+{
+    // The lake's long banks are just over its water, and fall away behind.
+    Scene scene = sceneOf(20);
+    PlayfieldGround &ground = scene.ground;
+    for (std::uint32_t column = 0; column <= 14; ++column) {
+        for (const std::uint32_t row : {0u, 1u, Rows - 2, Rows - 1})
+            ground.heights[std::size_t(row) * ground.gridWidth + column] =
+                    row == 0 || row == Rows - 1 ? 20.0f : 30.2f;
+    }
+    RiverGrid grid = findRiverGrids(scene.network, scene.bodies, ground, 1).front();
+    for (std::size_t cell = 0; cell < grid.poured.size(); ++cell) {
+        if (!std::isnan(grid.refilled[cell]))
+            grid.poured[cell] = 0.3f;
+    }
+    ShallowWater water = startWater(grid);
+    water.run(10);
+    int behind = 0;
+    for (const std::uint32_t row : {0u, grid.rows - 1}) {
+        for (std::uint32_t column = 0; column < grid.columns; ++column) {
+            const std::size_t cell = grid.index(column, row);
+            if (!std::isnan(grid.refilled[cell]) || grid.ground[cell] > 30)
+                continue;
+            ++behind;
+            CHECK(water.cell(column, row).depth < 0.01f);
+        }
+    }
+    CHECK(behind > 0);
 }
 
 TEST_CASE("Where a river ends on water a little below, the cells there are kept at that level")
@@ -463,8 +595,10 @@ TEST_CASE("Run on, a river's water stays full at the lake and runs towards its d
             REQUIRE(std::isfinite(now.depth));
             REQUIRE(std::isfinite(now.speed[0]));
             REQUIRE(std::isfinite(now.speed[1]));
-            // What is kept stays as it was.
-            if (!std::isnan(grid.held[cell]))
+            // What is kept stays as it was, and an outlet empty.
+            if (grid.held[cell] == ShallowWater::Outlet)
+                CHECK(now.depth == 0);
+            else if (!std::isnan(grid.held[cell]))
                 CHECK(water.levelAt(column, row) == Approx(grid.held[cell]));
         }
     }

@@ -13,11 +13,12 @@ namespace neweden {
 
 inline constexpr char RiverWaterCommon[] = R"glsl(#version 450
 
-const float STEEPNESS = 1.3; // theta of the slope limiter
+const float STEEPNESS = 1.0; // theta of the slope limiter
 const float MOST_FOAM = 10.0;
 const float STEP_SHARE = 0.25; // of what a wave crosses a cell in, that a step may take
 const float DRY = 0.001; // metres below which a cell counts as dry
-const float FREE = -1e30; // as RiverWater has it: the level of a cell that isn't held
+const float FREE = -1e30; // as RiverWater has it: the level of a cell that isn't held or refilled
+const float OUTLET = -2e30; // and of one that the water beside it leaves into
 
 layout(push_constant, std430) uniform Settings {
 	uint columns;
@@ -33,7 +34,8 @@ layout(push_constant, std430) uniform Settings {
 	float foam_from_steepness;
 	float foam_fades;
 	uvec2 place; // of its first corner in the picture of all rivers
-	uvec2 unused;
+	float refill;
+	float leaves; // metres a second that water leaves at, into an outlet
 } s;
 
 // A cell's water at its four sides: left, right, down and up.
@@ -57,6 +59,8 @@ layout(set = 0, binding = 5, std430) buffer Time {
 	float taken; // by this step
 	float ran; // seconds, in all
 };
+// The level that a cell is refilled to, 1 if that only adds, and the metres that fall in a second.
+layout(set = 0, binding = 6, std430) readonly buffer Refilled { vec4 refilled[]; };
 
 uint index_of(uint column, uint row)
 {
@@ -115,6 +119,12 @@ vec4 water_at(uint column, uint row)
 	return vec4(now[i].xyz, now[i].x + ground[i]);
 }
 
+// Towards an outlet the water goes on as it is, not down to the empty cell there.
+vec4 water_beside(uint column, uint row, vec4 here)
+{
+	return held[index_of(column, row)] == OUTLET ? here : water_at(column, row);
+}
+
 vec4 slopes(vec4 lower, vec4 here, vec4 higher)
 {
 	return minmod(STEEPNESS * (here - lower), 0.5 * (higher - lower), STEEPNESS * (higher - here))
@@ -150,10 +160,10 @@ void main()
 	uint lower_row = row > 0u ? row - 1u : 0u;
 	// Depth, the two speeds, and level.
 	vec4 here = water_at(column, row);
-	vec4 left_water = water_at(lower_column, row);
-	vec4 right_water = water_at(higher_column, row);
-	vec4 down_water = water_at(column, lower_row);
-	vec4 up_water = water_at(column, higher_row);
+	vec4 left_water = water_beside(lower_column, row, here);
+	vec4 right_water = water_beside(higher_column, row, here);
+	vec4 down_water = water_beside(column, lower_row, here);
+	vec4 up_water = water_beside(column, higher_row, here);
 
 	vec4 along_columns = slopes(left_water, here, right_water);
 	vec4 along_rows = slopes(down_water, here, up_water);
@@ -249,7 +259,8 @@ vec3 flow_across(vec3 lower, vec3 higher)
 }
 
 // Beyond the grid's edge, which is a wall: the cell's own water in a mirror, coming back as fast
-// as it goes out, so that nothing flows across.
+// as it goes out, so that nothing flows across. An outlet is the same, but for the speed halfway
+// between the two, which is what the water leaves at (see leaving()).
 Sides across_columns(Sides sides)
 {
 	sides.speed_x = -sides.speed_x.yxzw;
@@ -268,6 +279,13 @@ Sides across_rows(Sides sides)
 	sides.level = sides.level.xywz;
 	sides.bed = sides.bed.xywz;
 	return sides;
+}
+
+// Twice the speed that water of a depth leaves at, into an outlet: no faster than a wave runs in it,
+// or shallow water would be torn away.
+float leaving(float depth)
+{
+	return 2.0 * min(s.leaves, sqrt(s.gravity * max(depth, 0.0)));
 }
 
 // What a cell beside a held one adds to its speed, and in z that it does.
@@ -318,14 +336,30 @@ void main()
 	Sides right_sides = left_sides;
 	Sides down_sides = across_rows(here);
 	Sides up_sides = down_sides;
-	if (column > 0u)
-		left_sides = sides_of[i - 1u];
-	if (column + 1u < s.columns)
-		right_sides = sides_of[i + 1u];
-	if (row > 0u)
-		down_sides = sides_of[i - s.columns];
-	if (row + 1u < s.rows)
-		up_sides = sides_of[i + s.columns];
+	if (column > 0u) {
+		if (held[i - 1u] == OUTLET)
+			left_sides.speed_x -= leaving(here.depth.x);
+		else
+			left_sides = sides_of[i - 1u];
+	}
+	if (column + 1u < s.columns) {
+		if (held[i + 1u] == OUTLET)
+			right_sides.speed_x += leaving(here.depth.y);
+		else
+			right_sides = sides_of[i + 1u];
+	}
+	if (row > 0u) {
+		if (held[i - s.columns] == OUTLET)
+			down_sides.speed_y -= leaving(here.depth.z);
+		else
+			down_sides = sides_of[i - s.columns];
+	}
+	if (row + 1u < s.rows) {
+		if (held[i + s.columns] == OUTLET)
+			up_sides.speed_y += leaving(here.depth.w);
+		else
+			up_sides = sides_of[i + s.columns];
+	}
 
 	// The neighbours' water at the sides they share with this cell: left, right, down and up. The
 	// bed there, between the two, and the depths over it.
@@ -359,9 +393,18 @@ void main()
 	vec3 rate = from_bed - (across_right - across_left) / s.cell - (across_up - across_down) / s.cell;
 
 	vec4 water = now[i];
-	float depth = water.x + taken * rate.x;
+	float depth = max(water.x + taken * rate.x, 0.0);
+	// What refills it runs along with the water that is there.
+	float full_depth = depth;
+	if (refilled[i].x != FREE) {
+		float share = taken * s.refill;
+		float full = max(refilled[i].x - ground[i], 0.0);
+		if (full > depth || refilled[i].y == 0.0)
+			full_depth = (depth + share * full) / (1.0 + share);
+	}
+	full_depth += taken * refilled[i].z;
 	if (depth <= 0.0) {
-		next[i] = vec4(0.0);
+		next[i] = vec4(full_depth, 0.0, 0.0, 0.0);
 		return;
 	}
 	// The bed holds the water back, the more the shallower and faster it is; taken into account at
@@ -373,7 +416,7 @@ void main()
 	float fast = length(speed);
 	if (fast > s.fastest)
 		speed *= s.fastest / fast;
-	next[i].xyz = vec3(depth, speed);
+	next[i].xyz = vec3(full_depth, speed);
 }
 )glsl";
 
@@ -382,7 +425,7 @@ void main()
 inline constexpr char RiverWaterPicture[] = R"glsl(
 layout(local_size_x = 64) in;
 
-layout(set = 0, binding = 6, rgba32f) uniform writeonly image2D picture;
+layout(set = 0, binding = 7, rgba32f) uniform writeonly image2D picture;
 
 const float STANDING = 0.01; // metres of water that count
 

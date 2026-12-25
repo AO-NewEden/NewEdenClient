@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <map>
 #include <set>
 #include <utility>
@@ -178,6 +179,114 @@ TEST_CASE("All of a body's water has a surface")
     CHECK_FALSE(covers(mesh, 40.3f, 4.1f)); // on the land beside the channel
 }
 
+TEST_CASE("Where two rivers' grids overlap, each has a surface wherever its own water is")
+{
+    // A second river's grid over the same ground, whose water is the pool under the cliff.
+    Scene all = scene();
+    const RiverGrid upper = all.grids.front();
+    RiverGrid lower = upper;
+    lower.body = upper.body == 0 ? 1 : 0;
+    constexpr float None = std::numeric_limits<float>::quiet_NaN();
+    std::ranges::fill(lower.held, None);
+    std::ranges::fill(lower.refilled, None);
+    for (std::size_t cell = 0; cell < lower.ground.size(); ++cell)
+        lower.levels[cell] = lower.ground[cell] < 10 ? 10 : None;
+    // Whichever of them comes first.
+    for (const auto &grids : {std::vector{upper, lower}, std::vector{lower, upper}}) {
+        all.grids = grids;
+        const WaterMesh mesh = meshOf(all);
+        for (std::size_t g = 0; g < grids.size(); ++g) {
+            WaterMesh own; // that river's part of it
+            own.vertices = mesh.vertices;
+            for (std::size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
+                if (mesh.vertices[mesh.indices[i]].grid == std::int32_t(g))
+                    own.indices.insert(own.indices.end(), {mesh.indices[i], mesh.indices[i + 1],
+                                                           mesh.indices[i + 2]});
+            }
+            const RiverGrid &grid = grids[g];
+            int wet = 0, missing = 0;
+            for (std::uint32_t row = 0; row < grid.rows; ++row) {
+                for (std::uint32_t column = 0; column < grid.columns; ++column) {
+                    const std::size_t cell = grid.index(column, row);
+                    if (!std::isnan(grid.held[cell]) || !(grid.levels[cell] > grid.ground[cell]))
+                        continue;
+                    ++wet;
+                    missing += !covers(own, grid.x + (float(column) + 0.4f) * grid.cellSize,
+                                       grid.z + (float(row) + 0.3f) * grid.cellSize);
+                }
+            }
+            INFO("river " << g << " of the two, the first of body " << grids.front().body);
+            CHECK(wet > 0);
+            CHECK(missing == 0);
+        }
+    }
+}
+
+TEST_CASE("A film of water that has run over the banks has no surface")
+{
+    Scene all = scene();
+    const WaterMesh before = meshOf(all);
+    int wetted = 0;
+    for (RiverGrid &grid : all.grids) {
+        for (std::size_t cell = 0; cell < grid.levels.size(); ++cell) {
+            if (std::isnan(grid.levels[cell]) && std::isnan(grid.held[cell])) {
+                grid.levels[cell] = grid.ground[cell] + 0.05f;
+                ++wetted;
+            }
+        }
+    }
+    CHECK(wetted > 0);
+    CHECK(meshOf(all).indices.size() == before.indices.size());
+}
+
+TEST_CASE("Beside a fall's surface the river goes on to the lip, and shares its sides")
+{
+    const Scene all = scene();
+    WaterCut cut;
+    cut.way = {1, 0};
+    cut.along = 56.4f;
+    cut.end = 66;
+    cut.above = 20;
+    // Narrower than the river, which is 8 metres wide there.
+    for (float across = 17.1f; across <= 20.9f; across += 0.3f)
+        cut.columns.push_back(across);
+    for (int i = 0; i <= 4; ++i)
+        cut.rows.push_back(cut.along + 0.5f * float(i));
+    const WaterMesh mesh = meshOf(all, {&cut, 1});
+    CHECK(covers(mesh, 57.3f, 16.4f));
+    CHECK(covers(mesh, 57.3f, 21.6f));
+    CHECK_FALSE(covers(mesh, 57.3f, 19.1f)); // the fall's own
+    CHECK(std::ranges::is_sorted(cut.rows));
+    for (const float side : {cut.columns.front(), cut.columns.back()}) {
+        for (const float row : cut.rows) {
+            INFO("the side at " << side << ", " << row << " along");
+            CHECK(std::ranges::any_of(mesh.vertices, [&](const WaterMesh::Vertex &vertex) {
+                return std::abs(vertex.x - row) < 0.01f && std::abs(vertex.z - side) < 0.01f;
+            }));
+        }
+    }
+}
+
+TEST_CASE("The water that a fall lands in stands as high as its own river has it")
+{
+    Scene all = scene();
+    RiverGrid pool = all.grids.front();
+    std::ranges::fill(pool.refilled, 10.0f);
+    for (std::size_t cell = 0; cell < pool.ground.size(); ++cell)
+        pool.levels[cell] = pool.ground[cell] < 10 ? 11.0f : std::numeric_limits<float>::quiet_NaN();
+    const auto level = poolUnder(pool, guide());
+    REQUIRE(level);
+    CHECK(level->average == Approx(11));
+    CHECK(level->highest >= level->average);
+    std::ranges::fill(pool.levels, std::numeric_limits<float>::quiet_NaN());
+    CHECK_FALSE(poolUnder(pool, guide())); // dry
+    // A river that runs beside the fall's foot, higher than its lip, is no pool of it.
+    std::ranges::fill(pool.refilled, 35.0f);
+    std::ranges::fill(pool.levels, 45.0f);
+    CHECK_FALSE(poolUnder(pool, guide()));
+    CHECK_FALSE(pourFall(pool, guide(), 10));
+}
+
 TEST_CASE("A river comes to its fall lower than the lake it leaves, at the ground's own edge")
 {
     const Scene all = scene();
@@ -198,6 +307,77 @@ TEST_CASE("A river comes to its fall lower than the lake it leaves, at the groun
     }
 }
 
+TEST_CASE("A river goes over its fall with its whole depth, however the drop pulls its last cell down")
+{
+    Scene all = scene();
+    const RiverGrid &grid = all.grids.front();
+    const auto before = findFallLip(guide(), grid, all.water);
+    REQUIRE(before);
+    const auto edge = std::uint32_t((before->along - grid.x) / grid.cellSize);
+    double deepest = 0;
+    for (std::uint32_t row = 0; row < grid.rows; ++row) {
+        deepest = std::max(deepest, double(all.water[grid.index(edge - 1, row)].depth));
+        // Faster and shallower, as it is right at the edge: as much runs through.
+        ShallowWater::Cell &last = all.water[grid.index(edge, row)];
+        last.depth /= 3;
+        last.speed[0] *= 3;
+    }
+    const auto lip = findFallLip(guide(), grid, all.water);
+    REQUIRE(lip);
+    CHECK(lip->along == Approx(before->along));
+    CHECK(lip->level == Approx(before->level).margin(0.1));
+    CHECK(std::ranges::max(lip->flow, {}, &LipFlow::depth).depth == Approx(deepest).epsilon(0.25));
+}
+
+TEST_CASE("A film on the rock beside a river is no part of its fall, and doesn't raise it")
+{
+    Scene all = scene();
+    const RiverGrid &grid = all.grids.front();
+    const auto before = findFallLip(guide(), grid, all.water);
+    REQUIRE(before);
+    REQUIRE(std::ranges::any_of(before->flow, [](const LipFlow &strip) { return strip.depth > 1; }));
+    // All the dry ground near the river above the fall.
+    const auto edge = std::uint32_t((before->along - grid.x) / grid.cellSize);
+    for (std::uint32_t row = 0; row < grid.rows; ++row) {
+        for (std::uint32_t column = 0; column <= edge; ++column) {
+            ShallowWater::Cell &cell = all.water[grid.index(column, row)];
+            if (ShallowWater::isDry(cell.depth))
+                cell.depth = 0.2f;
+        }
+    }
+    const auto lip = findFallLip(guide(), grid, all.water);
+    REQUIRE(lip);
+    CHECK(lip->left == Approx(before->left).margin(1));
+    CHECK(lip->right == Approx(before->right).margin(1));
+    CHECK(lip->level <= before->level + 0.1f);
+}
+
+TEST_CASE("Water in the lee of a rock beside a river is no part of its fall")
+{
+    Scene all = scene();
+    RiverGrid &grid = all.grids.front();
+    const auto before = findFallLip(guide(), grid, all.water);
+    REQUIRE(before);
+    // Deep water at the edge itself on both sides of the channel, with rock before it that stands
+    // well out of the river.
+    const auto edge = std::uint32_t((before->along - grid.x) / grid.cellSize);
+    for (std::uint32_t row = 0; row < grid.rows; ++row) {
+        const float middle = grid.z + (float(row) + 0.5f) * grid.cellSize;
+        if (middle > before->left - grid.cellSize && middle < before->right + grid.cellSize)
+            continue;
+        for (std::uint32_t column = 0; column < edge; ++column) {
+            grid.ground[grid.index(column, row)] = before->level + 6;
+            all.water[grid.index(column, row)] = {};
+        }
+        grid.ground[grid.index(edge, row)] = before->level - 2;
+        all.water[grid.index(edge, row)] = {.depth = 2, .speed = {0.4f, 0}};
+    }
+    const auto lip = findFallLip(guide(), grid, all.water);
+    REQUIRE(lip);
+    CHECK(lip->left >= before->left - grid.cellSize);
+    CHECK(lip->right <= before->right + grid.cellSize);
+}
+
 TEST_CASE("All the water that a river brings comes over its fall's lip")
 {
     const Scene all = scene();
@@ -214,8 +394,8 @@ TEST_CASE("All the water that a river brings comes over its fall's lip")
         CHECK(strip.depth >= 0);
         CHECK(strip.along >= 0);
     }
-    // What runs through a line across the channel, well before the edge.
-    const auto column = std::uint32_t((50 - grid.x) / grid.cellSize);
+    // What runs through a line across the channel, just before the edge: it's refilled all along.
+    const auto column = std::uint32_t((lip->along - 2 - grid.x) / grid.cellSize);
     double brought = 0;
     for (std::uint32_t row = 0; row < grid.rows; ++row) {
         const ShallowWater::Cell &cell = all.water[grid.index(column, row)];

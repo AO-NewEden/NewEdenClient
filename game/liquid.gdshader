@@ -6,9 +6,12 @@
 // liquids that lie still, and 2 if they also mirror the land around them. On a fall's sheet, UV.y is
 // how many metres the water has fallen, CUSTOM0.xy the direction it runs in across the map, and
 // CUSTOM0.z how many metres the sheet stands clear of the rock behind it. CUSTOM0.w is how many
-// metres in from its side the place is, where the water falls free.
+// metres in from its side the place is, where its front and its back meet.
+// CUSTOM2.xy is where on the fall's surface the place is, in metres along that surface: around it, and
+// down it, going on from where the river's surface is across the map.
 // CUSTOM1 is for running water: its place in river_picture, how much of what that says counts here,
-// and the level that this corner was made at.
+// from 0 to 1, on top of twice how often its cells are doubled from river_cell, and the level that
+// this corner was made at.
 //
 // Still water is calm, clear at its edge, and changes colour as it gets deeper. The biome of the
 // playfield decides its looks, see lakeLook(). Slime and the like only get darker.
@@ -51,6 +54,7 @@ uniform vec3 river_colour : source_color = vec3(0.09, 0.2, 0.24);
 // and where it's complete.
 uniform vec2 white_clear = vec2(1.4, 3.6);
 uniform float white_speed = 6.5; // metres a second its clumps fall at
+uniform float clump_height = 0.9; // metres from between the clumps to the middles of them
 
 // The mats of algae that float on ponds with scum, dark where they are thin.
 uniform sampler2D scum_noise : filter_linear_mipmap_anisotropic, repeat_enable;
@@ -61,29 +65,76 @@ uniform vec2 scum_cover = vec2(0.72, 0.28); // the share it covers by the shore,
 uniform vec3 toxic_glow : source_color = vec3(0.22, 1.0, 0.08);
 
 varying vec3 world;
-varying vec3 surface;
+varying vec3 corner_normal;
 varying vec3 tint;
 varying vec2 way_down; // CUSTOM0.xy
 varying float clear_of_rock; // CUSTOM0.z
 varying float inside_side; // CUSTOM0.w
+varying vec2 on_surface; // CUSTOM2.xy
 varying vec2 running; // metres a second
+
+// As noise(), without its finest bumps, so that what is made of it has rounded edges. Pixel is how
+// much of the place one of the screen covers.
+float soft_noise(vec2 place, vec2 pixel)
+{
+	pixel *= vec2(textureSize(scum_noise, 0));
+	return textureLod(scum_noise, place, max(2.0, log2(max(max(pixel.x, pixel.y), 1e-6)))).r;
+}
+
+// The clumps that falling water breaks up into, from 0 between them to 1 in their middles, at a
+// place that is x metres across the fall and y metres down it; pixel is how many metres of that one
+// of the screen covers. Rounded heads over a metre wide and twice as long, with smaller ones among
+// them that fall faster. Their paths sway from side to side, so nothing in it is a straight line.
+// The noise repeats every 1, with bumps about an eighth of that apart.
+float falling_clumps(vec2 at, vec2 pixel)
+{
+	float down = at.y - white_speed * TIME;
+	float sway = (soft_noise(vec2(at.x / 31.0, down / 43.0), pixel / vec2(31.0, 43.0)) - 0.5) * 4.0
+			+ (soft_noise(vec2(at.x / 13.0 + 0.61, down / 23.0), pixel / vec2(13.0, 23.0)) - 0.5) * 1.5;
+	float large = soft_noise(vec2((at.x + sway) / 12.0, down / 25.0), pixel / vec2(12.0, 25.0));
+	float small = soft_noise(vec2((at.x - sway * 0.6) / 5.3 + 0.37,
+			(down - 0.3 * white_speed * TIME) / 10.5), pixel / vec2(5.3, 10.5));
+	return smoothstep(0.25, 0.75, large * 0.7 + small * 0.3);
+}
+
+// How much of falling water has broken up: none at the lip, and more the farther it has fallen
+// free of the rock.
+float broken_up(float clear, float fallen)
+{
+	return smoothstep(white_clear.x, white_clear.y, clear) * smoothstep(0.3, 5.0, fallen);
+}
 
 void vertex()
 {
 	way_down = CUSTOM0.xy;
 	clear_of_rock = CUSTOM0.z;
 	inside_side = CUSTOM0.w;
+	on_surface = CUSTOM2.xy;
 	running = vec2(0.0);
 	if (has_rivers && CUSTOM1.z > 0.0) {
 		vec4 water = river_water_at(CUSTOM1.xy);
 		if (water.a >= 0.0) {
-			VERTEX.y += (water.r - CUSTOM1.w) * CUSTOM1.z;
-			NORMAL = normalize(mix(NORMAL, river_normal_at(CUSTOM1.xy, water.r), CUSTOM1.z));
-			running = water.gb * CUSTOM1.z;
+			float doubled = floor(CUSTOM1.z * 0.5);
+			float counts = CUSTOM1.z - 2.0 * doubled;
+			vec3 up = river_normal_at(CUSTOM1.xy, water.r, river_cell * exp2(doubled));
+			VERTEX.y += (water.r - CUSTOM1.w) * counts;
+			NORMAL = normalize(mix(NORMAL, up, counts));
+			running = water.gb * counts;
 		}
 	}
 	world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	surface = normalize(MODEL_NORMAL_MATRIX * NORMAL);
+	corner_normal = normalize(MODEL_NORMAL_MATRIX * NORMAL);
+	// Falling water is no flat sheet: its clumps stand out of it in front and at the back, and what
+	// is between them lies deeper. Its sides stay where they are, or they would come apart.
+	float broken = UV2.x > 5.5 ? 0.0 : broken_up(clear_of_rock, UV.y);
+	if (broken > 0.0 && dot(way_down, way_down) > 0.01) {
+		float clumps = falling_clumps(vec2(on_surface.x, UV.y),
+				vec2(0.4)); // smooth enough for the sheet's vertices to follow
+		vec3 out_of_it = corner_normal * (clumps - 0.4) * clump_height * broken
+				* smoothstep(0.0, 1.5, inside_side);
+		world += out_of_it;
+		VERTEX += out_of_it; // the falls' sheets aren't turned or scaled
+	}
 	tint = pow(COLOR.rgb, vec3(2.2));
 }
 
@@ -213,27 +264,41 @@ float toxic_light(vec2 place)
 			+ 0.3 * thread * thread * smoothstep(0.2, 0.7, grain);
 }
 
-// As noise(), without its finest bumps, so that what is made of it has rounded edges.
-float soft_noise(vec2 place)
+// The small waves on the water at a place on its pattern, as how it tilts there. River is the part of
+// them that the current makes, where the water runs, from 0 in a lake to 1 where a river is fast.
+vec2 waves_at(vec2 place, vec2 current, float eye_distance, bool lake, bool mirrors, float wind,
+		float runs, out vec2 river)
 {
-	vec2 pixel = fwidth(place) * vec2(textureSize(scum_noise, 0));
-	return textureLod(scum_noise, place, max(2.0, log2(max(pixel.x, pixel.y)))).r;
+	vec2 tilt = ripple_tilt(place, eye_distance);
+	if (lake)
+		tilt *= mirrors ? mirror_ripples : lake_ripples;
+	if (mirrors && wind > 0.0) {
+		// Short waves with long crests, stronger where a gust touches the water.
+		vec2 waves = ripple(place / vec2(9.0, 3.6) + TIME * vec2(0.01, 0.07))
+				+ ripple(place / vec2(4.1, 1.9) + TIME * vec2(-0.02, 0.11)) * 0.7;
+		float gust = 0.7 + 0.6 * ripple(place / 160.0 + TIME * 0.003).x;
+		tilt += waves * vec2(0.5, 1.0) * wind * max(gust, 0.2)
+				/ (1.0 + eye_distance / 90.0);
+	}
+	river = vec2(0.0);
+	if (runs > 0.0) {
+		river = river_at(place, current).tilt;
+		tilt += river * river_waves * runs / (1.0 + eye_distance / 150.0);
+	}
+	return tilt;
 }
 
-// The clumps that falling water breaks up into, from 0 between them to 1 in their middles, at a
-// place that is x metres across the fall and y metres down it. Rounded heads over a metre wide and
-// twice as long, with smaller ones among them that fall faster. Their paths sway from side to side,
-// so nothing in it is a straight line. The noise repeats every 1, with bumps about an eighth of
-// that apart.
-float falling_clumps(vec2 at)
+// What a tilt adds to the surface's normal. It is along the surface, which way its pattern runs on it
+// (a cotangent frame, from how both change across the screen): across the map on level water, down
+// the face on a fall.
+vec3 tilted(vec3 surface, vec3 there_x, vec3 there_y, vec2 place_x, vec2 place_y, vec2 tilt)
 {
-	float down = at.y - white_speed * TIME;
-	float sway = (soft_noise(vec2(at.x / 31.0, down / 43.0)) - 0.5) * 4.0
-			+ (soft_noise(vec2(at.x / 13.0 + 0.61, down / 23.0)) - 0.5) * 1.5;
-	float large = soft_noise(vec2((at.x + sway) / 12.0, down / 25.0));
-	float small = soft_noise(vec2((at.x - sway * 0.6) / 5.3 + 0.37,
-			(down - 0.3 * white_speed * TIME) / 10.5));
-	return smoothstep(0.25, 0.75, large * 0.7 + small * 0.3);
+	vec3 dp2perp = cross(there_y, surface);
+	vec3 dp1perp = cross(surface, there_x);
+	vec3 along_u = dp2perp * place_x.x + dp1perp * place_y.x;
+	vec3 along_v = dp2perp * place_x.y + dp1perp * place_y.y;
+	float scale = inversesqrt(max(max(dot(along_u, along_u), dot(along_v, along_v)), 1e-12));
+	return (along_u * tilt.x + along_v * tilt.y) * scale;
 }
 
 void fragment()
@@ -241,6 +306,7 @@ void fragment()
 	if (has_sea && UV.x > 0.5 && is_sea(world.xz))
 		discard; // sea.gdshader draws it
 
+	vec3 surface = corner_normal;
 	float eye_distance = length(VERTEX);
 	bool toxic = UV2.x > 5.5;
 	bool lake = UV2.x > 0.5 && !toxic && UV2.y > 0.5;
@@ -250,38 +316,23 @@ void fragment()
 	// How much of it is ice: water that lies flat, not that of a fall.
 	float ice = frozen && UV2.x > 0.5 && !toxic
 			? smoothstep(0.88, 0.97, surface.y) * (1.0 - smoothstep(0.0, 0.2, UV.y)) : 0.0;
-	// Where on the water's own pattern it is. A fall's sheet (FallWater) carries in UV.y how far it
-	// has fallen below the river's level: going down its face moves on along the way it runs, as
-	// going along the river does, so that it looks the same from the side as from above. Where it
-	// hasn't fallen, that is the place across the map, as the river's surface has it.
-	vec2 fall_way = dot(way_down, way_down) > 0.01 ? normalize(way_down) : vec2(0.0);
+	// Where on the water's own pattern it is: the place across the map, and on a fall's sheet
+	// (FallWater) the one along its surface. Going down its face moves on along the way it runs, as
+	// going along the river does, and going around to its side moves on across that, so that it looks
+	// the same from every side as from above.
+	bool falls = dot(way_down, way_down) > 0.01;
+	vec2 fall_way = falls ? normalize(way_down) : vec2(0.0);
 	float fallen_by = max(UV.y, 0.0);
-	vec2 place = world.xz + fall_way * fallen_by;
-	vec2 tilt = ripple_tilt(place, eye_distance);
-	if (lake)
-		tilt *= mirrors ? mirror_ripples : lake_ripples;
+	vec2 place = falls ? vec2(-fall_way.y, fall_way.x) * on_surface.x + fall_way * on_surface.y
+			: world.xz;
 	float wind = look == 0 ? max(mirror_wind, lake_wind) : mirror_wind;
-	if (mirrors && wind > 0.0) {
-		// Short waves with long crests, stronger where a gust touches the water.
-		vec2 waves = ripple(place / vec2(9.0, 3.6) + TIME * vec2(0.01, 0.07))
-				+ ripple(place / vec2(4.1, 1.9) + TIME * vec2(-0.02, 0.11)) * 0.7;
-		float gust = 0.7 + 0.6 * ripple(place / 160.0 + TIME * 0.003).x;
-		tilt += waves * vec2(0.5, 1.0) * wind * max(gust, 0.2)
-				/ (1.0 + eye_distance / 90.0);
-	}
-	River river = River(vec2(0.0));
-	float runs = 0.0; // from 0 in a lake to 1 where a river is fast
 	// Down a fall's face it runs as fast as water falls from the river's level.
 	vec2 current = running + fall_way * sqrt(2.0 * 9.81 * fallen_by);
-	if (lake && look == 0) {
-		runs = smoothstep(0.05, 0.9, length(current));
-		if (runs > 0.0) {
-			river = river_at(place, current);
-			tilt += river.tilt * river_waves * runs / (1.0 + eye_distance / 150.0);
-		}
-	}
+	float runs = lake && look == 0 ? smoothstep(0.05, 0.9, length(current)) : 0.0;
+	vec2 river;
+	vec2 tilt = waves_at(place, current, eye_distance, lake, mirrors, wind, runs, river);
 	// Its waves also show by the light on their sides, where the water mirrors little.
-	float glint = 1.0 + clamp((river.tilt.x + river.tilt.y) * 0.9 * wave_light, -0.75, 1.8) * runs;
+	float glint = 1.0 + clamp((river.x + river.y) * 0.9 * wave_light, -0.75, 1.8) * runs;
 	vec4 weed = vec4(0.0);
 	if (swamp) {
 		float pixel = max(length(dFdx(world.xz)), length(dFdy(world.xz)));
@@ -294,22 +345,14 @@ void fragment()
 		tilt = tilt * (1.0 - weed.a) + bubble_rings(world.xz, below) * mix(1.0, 0.3, weed.a);
 	}
 	tilt *= 1.0 - ice;
-	// The tilt is along the surface, which way its pattern runs on it (a cotangent frame, from how
-	// both change across the screen): across the map on level water, down the face on a fall.
-	vec3 normal;
-	{
-		vec3 dp1 = dFdx(world);
-		vec3 dp2 = dFdy(world);
-		vec2 duv1 = dFdx(place);
-		vec2 duv2 = dFdy(place);
-		vec3 dp2perp = cross(dp2, surface);
-		vec3 dp1perp = cross(surface, dp1);
-		vec3 along_u = dp2perp * duv1.x + dp1perp * duv2.x;
-		vec3 along_v = dp2perp * duv1.y + dp1perp * duv2.y;
-		float scale = inversesqrt(max(max(dot(along_u, along_u), dot(along_v, along_v)), 1e-12));
-		normal = normalize(surface + (along_u * tilt.x + along_v * tilt.y) * scale);
-	}
-	NORMAL = facing_normal(normal, VIEW, VIEW_MATRIX, look == 0 ? least_facing : 0.08);
+	vec3 normal = normalize(surface
+			+ tilted(surface, dFdx(world), dFdy(world), dFdx(place), dFdy(place), tilt));
+	// Which of its sides the eye sees, from how the surface itself lies: a slope or a fall that rises
+	// above the eye is still seen from its front.
+	vec3 seen_side = cross(dFdx(world), dFdy(world));
+	seen_side *= dot(seen_side, (INV_VIEW_MATRIX * vec4(VIEW, 0.0)).xyz) < 0.0 ? -1.0 : 1.0;
+	bool from_behind = dot(seen_side, surface) < 0.0;
+	NORMAL = facing_normal(normal, from_behind, VIEW, VIEW_MATRIX, look == 0 ? least_facing : 0.08);
 
 	// The water is a volume, from its surface to the ground below or behind it: how far the eye
 	// looks through it is the way from the surface to what lies behind it there, on a lake as on
@@ -426,55 +469,53 @@ void fragment()
 	ALPHA = mix(ALPHA, smoothstep(0.0, 0.03, thickness), ice); // ice is solid right up to the shore
 	// Water that falls free of the rock breaks up into white clumps. Water that runs down the rock
 	// keeps the river's look.
-	float free = toxic ? 0.0 : smoothstep(white_clear.x, white_clear.y, clear_of_rock);
+	float free = toxic ? 0.0 : broken_up(clear_of_rock, fallen_by);
+	vec2 metres = vec2(max(length(dFdx(world)), length(dFdy(world)))); // that a pixel covers
 	if (free > 0.0) {
-		// Across the fall on its face, and along its way on its sides, which face across it.
-		vec2 across_way = vec2(-fall_way.y, fall_way.x);
-		float across = dot(world.xz, mix(across_way, fall_way,
-				smoothstep(0.6, 0.9, abs(dot(surface.xz, across_way)))));
-		vec2 at = vec2(across, fallen_by);
-		float clumps = falling_clumps(at);
+		vec2 at = vec2(on_surface.x, fallen_by);
+		float clumps = falling_clumps(at, metres);
 		// Fine spray, which roughens their edges and falls along with them.
 		float spray = noise(vec2(at.x / 3.1, (at.y - white_speed * 1.15 * TIME) / 4.7));
 		float torn = clumps + (spray - 0.5) * 0.7;
 		// The middles of the clumps turn white first, then all of it, thinner between them, so
 		// that the white has no edge of its own along the lip.
 		float least = mix(1.1, -0.25, free);
-		float white = smoothstep(least, least + 0.6, torn);
-		// The clumps stand out of the sheet by a hand's width or two.
+		float white = smoothstep(least, least + 0.8, torn) * smoothstep(0.0, 0.4, free);
+		// It breaks apart as it falls: the farther down, the more of the thin water between the
+		// clumps opens, and what is behind the fall shows through the gaps. Their edges are white.
+		float apart = mix(-0.6, 0.25, smoothstep(2.0, 14.0, fallen_by) * free);
+		float whole = smoothstep(apart - 0.25, apart + 0.1, torn);
+		// Through the gaps in its front the eye sees the dark of the water inside, not its far side.
+		// At its sides it's too thin to have an inside, and is white all round.
+		white *= from_behind ? mix(1.0, 0.15, smoothstep(0.8, 1.2, inside_side)) : 1.0;
+		white = max(white, (1.0 - whole) * free);
+		// The light falls on the clumps as they stand out of the sheet, see vertex().
 		vec2 beside = vec2(0.15, 0.3);
-		vec2 steep = 0.25 * white * vec2(falling_clumps(at + vec2(beside.x, 0.0)) - clumps,
-				falling_clumps(at + vec2(0.0, beside.y)) - clumps) / beside;
+		vec2 steep = 0.4 * clump_height * free * vec2(falling_clumps(at + vec2(beside.x, 0.0), metres) - clumps,
+				falling_clumps(at + vec2(0.0, beside.y), metres) - clumps) / beside;
 		vec3 across_face = normalize(cross(vec3(0.0, 1.0, 0.0), surface) + vec3(1e-5, 0.0, 0.0));
-		across_face *= dot(across_face.xz, across_way) < 0.0 ? -1.0 : 1.0;
+		across_face *= dot(surface.xz, fall_way) < 0.0 ? 1.0 : -1.0; // the way that at.x grows
 		vec3 down_face = cross(across_face, surface);
 		down_face *= down_face.y > 0.0 ? -1.0 : 1.0;
 		vec3 lumpy = normalize(surface - across_face * steep.x - down_face * steep.y);
-		NORMAL = normalize(mix(NORMAL, facing_normal(lumpy, VIEW, VIEW_MATRIX, 0.08), white));
+		NORMAL = normalize(mix(NORMAL, facing_normal(lumpy, from_behind, VIEW, VIEW_MATRIX, 0.08), white));
 		float lit = smoothstep(-0.1, 1.1, torn);
 		ALBEDO = mix(ALBEDO, mix(vec3(0.42, 0.53, 0.62), vec3(0.95), lit), white);
 		// Water full of air passes the daylight on through it: it's bright in the shade too.
 		EMISSION = mix(EMISSION, vec3(0.85, 0.92, 1.0) * mix(0.06, 0.22, lit) * daylight, white);
 		ROUGHNESS = mix(ROUGHNESS, 0.9, white);
 		SPECULAR *= 1.0 - white * 0.8;
-		// It breaks apart as it falls: the farther down, the more of the thin water between the
-		// clumps opens, and what is behind the fall shows through the gaps.
-		float apart = mix(-0.6, 0.25, smoothstep(2.0, 14.0, fallen_by) * free);
-		ALPHA = max(ALPHA, white) * smoothstep(apart - 0.25, apart + 0.1, torn);
+		ALPHA = max(ALPHA, white) * whole;
 	}
-	// Its sides fray into clumps too, where it falls free. Nothing is left of the strip in which the
-	// sheet folds back to the rock beside it.
-	float side = toxic ? 0.0 : (1.0 - smoothstep(0.7, 2.0, inside_side))
-			* step(0.01, dot(way_down, way_down));
-	vec2 sideways = vec2(-fall_way.y, fall_way.x);
-	side = max(side, free * smoothstep(0.75, 0.95, abs(dot(surface.xz, sideways))));
-	if (side > 0.0) {
-		float across = dot(world.xz, sideways);
-		ALPHA *= smoothstep(side * 1.4 - 0.35, side * 1.4, falling_clumps(vec2(across, fallen_by)));
-	}
+	// Its sides fray between the clumps too, but the clumps themselves reach all the way out.
+	float side = toxic || !falls ? 0.0 : 0.6 * (1.0 - smoothstep(0.0, 1.0, inside_side));
+	side *= smoothstep(0.5, 4.0, fallen_by); // whole at the lip, as wide as the river comes
+	if (side > 0.0)
+		ALPHA *= smoothstep(side * 1.4 - 0.35, side * 1.4,
+				falling_clumps(vec2(on_surface.x, fallen_by), metres));
 	// What isn't there can't hide anything, nor can the thin edges of white clumps: the mist behind
 	// them would be missing along a dark line.
-	if (ALPHA < mix(0.02, 0.4, max(free, side)))
+	if (ALPHA < mix(0.02, 0.5, max(free, side)))
 		discard;
 	ALBEDO = working(ALBEDO);
 	EMISSION = working(EMISSION);

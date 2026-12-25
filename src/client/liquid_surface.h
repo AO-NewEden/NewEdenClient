@@ -49,10 +49,11 @@ struct RiverPicture
         float z = 0;
         std::uint32_t column = 0; // of that corner in the picture
         std::uint32_t row = 0;
+        int coarser = 0; // how many times its cells are doubled from cellSize
     };
 
     godot::Ref<godot::Texture2D> texture; // null if no river runs
-    float cellSize = 1; // metres between two of its texels
+    float cellSize = 1; // metres between two of its texels, for the river with the finest cells
     std::vector<Place> places; // of each river's grid
 
     // What liquid.gdshader is told about a corner of the water (CUSTOM1).

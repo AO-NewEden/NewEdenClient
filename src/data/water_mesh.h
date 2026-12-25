@@ -24,6 +24,9 @@ struct WaterCut
     float end = 0; // along: how far beyond it no water of the river is drawn
     float above = 0; // the height that tells the river's water from the pool that it falls into
     std::vector<float> columns; // across, ascending: where the fall's surface has its vertices
+    // Along, ascending, from the line to the lip: its vertices on its two sides there. Beside them
+    // the river's surface goes on to the lip, as wide as its water is; without any, to the line.
+    std::vector<float> rows;
 };
 
 // The surface of all still and running water of a playfield, as one mesh: corners that touch are
@@ -35,9 +38,12 @@ struct WaterMesh
     {
         float x = 0;
         float z = 0;
-        float level = 0; // of the water there when the mesh was made
+        // Of the water there when the mesh was made; the planes' where a river's water is not all
+        // shown.
+        float level = 0;
         std::uint32_t type = 0; // of its liquid
         std::int32_t grid = -1; // which river's water has its level now; -1 for a lake's own
+        float shown = 1; // how much of that river's level and speed counts here (shownAt())
     };
 
     std::vector<Vertex> vertices;
@@ -46,8 +52,8 @@ struct WaterMesh
 
 // The grids have the levels of their water once it runs (setLevels()). The surface reaches a little
 // way into the banks, so that the ground cuts it off at the shore. What is all sea is left out. The
-// cuts' columns get the places where the river's own vertices lie on the line, so that a fall's
-// surface with vertices at all of its columns shares them.
+// cuts' columns and rows get the places where the river's own vertices lie on the line and beside
+// it, so that a fall's surface with vertices at all of them shares them.
 WaterMesh buildWaterMesh(std::span<const WaterBody> bodies, const PlayfieldGround &ground,
                          std::span<const RiverGrid> grids, const SeaMap &sea,
                          std::span<WaterCut> cuts);

@@ -26,7 +26,8 @@ using RD = godot::RenderingDevice;
 
 constexpr std::uint32_t GroupSize = 64; // as in the kernels
 constexpr float MostLeft = 0.1f; // seconds that may be left to run
-constexpr float Free = -1e30f; // as in the kernels: the level of a cell that isn't held
+constexpr float Free = -1e30f; // as in the kernels: a cell that isn't held or refilled
+constexpr float Outlet = -2e30f; // as in the kernels: one that the water beside it leaves into
 
 enum Kernel { Fastest, Plan, Sides, Change, Picture, Kernels };
 
@@ -59,7 +60,8 @@ struct RiverWater::Settings
     float foamFromSteepness;
     float foamFades;
     std::uint32_t place[2];
-    std::uint32_t unused[2];
+    float refill;
+    float leaves;
 };
 
 void RiverWater::_bind_methods()
@@ -111,10 +113,13 @@ bool RiverWater::load(godot::RenderingDevice *device, const RiverGrid &grid,
         for (std::uint32_t column = 0; column < m_columns; ++column)
             cells.push_back(start.cell(column, row));
     }
-    std::vector<float> held = grid.held;
-    for (float &level : held) {
-        if (std::isnan(level))
-            level = Free;
+    const auto orFree = [](float level) { return std::isnan(level) ? Free : level; };
+    std::vector<float> held;
+    std::vector<std::array<float, 4>> refilled; // as the kernels have it
+    for (std::size_t cell = 0; cell < grid.ground.size(); ++cell) {
+        held.push_back(grid.held[cell] == ShallowWater::Outlet ? Outlet : orFree(grid.held[cell]));
+        refilled.push_back({orFree(grid.refilled[cell]), grid.runs[cell] ? 1.0f : 0.0f,
+                            grid.poured[cell], 0});
     }
 
     const auto buffer = [this](const godot::PackedByteArray &bytes) {
@@ -128,6 +133,7 @@ bool RiverWater::load(godot::RenderingDevice *device, const RiverGrid &grid,
     m_cells = {buffer(bytesOf(cells)), buffer(bytesOf(cells))};
     const godot::RID sidesBuffer = buffer(bytesOf(std::vector<float>(cells.size() * SidesFloats)));
     const godot::RID timeBuffer = buffer(bytesOf(std::vector<float>(4)));
+    const godot::RID refilledBuffer = buffer(bytesOf(refilled));
 
     for (std::size_t kernel = 0; kernel < Kernels; ++kernel) {
         godot::Ref<godot::RDShaderSource> source;
@@ -148,8 +154,9 @@ bool RiverWater::load(godot::RenderingDevice *device, const RiverGrid &grid,
         m_shaders.push_back(shader);
         m_pipelines.push_back(m_device->compute_pipeline_create(shader));
         for (std::size_t flip = 0; flip < m_sets.size(); ++flip) {
-            const std::array<godot::RID, 6> storage{groundBuffer,      heldBuffer,  m_cells[flip],
-                                                    m_cells[1 - flip], sidesBuffer, timeBuffer};
+            const std::array<godot::RID, 7> storage{groundBuffer,      heldBuffer,  m_cells[flip],
+                                                    m_cells[1 - flip], sidesBuffer, timeBuffer,
+                                                    refilledBuffer};
             godot::TypedArray<godot::Ref<godot::RDUniform>> uniforms;
             for (std::size_t binding = 0; binding < storage.size(); ++binding) {
                 godot::Ref<godot::RDUniform> uniform;
@@ -210,6 +217,8 @@ void RiverWater::run(double seconds, bool draws)
     settings.foamFromPressing = water.foamFromPressing;
     settings.foamFromSteepness = water.foamFromSteepness;
     settings.foamFades = water.foamFades;
+    settings.refill = water.refill;
+    settings.leaves = water.leaves;
     settings.place[0] = m_place[0];
     settings.place[1] = m_place[1];
     godot::PackedByteArray constants;

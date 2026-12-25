@@ -4,6 +4,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <array>
 #include <cmath>
 #include <functional>
 
@@ -156,6 +157,146 @@ TEST_CASE("Water leaves a held lake without a step in its surface")
         CHECK(10 - water.levelAt(4, row) < speed * speed / (2 * 9.81f) + 0.02f);
         CHECK(water.levelAt(3, row) == Approx(10));
     }
+}
+
+TEST_CASE("Water leaves into an outlet at the set speed, and stays deep up to it")
+{
+    // A level channel from a held lake, once along the columns and once along the rows, and to
+    // either end.
+    const float depth = 5;
+    const std::uint32_t length = 60, width = 4;
+    for (const bool isAlongRows : {false, true}) {
+        for (const bool isBackwards : {false, true}) {
+            CAPTURE(isAlongRows, isBackwards);
+            ShallowWater water = waterOver(isAlongRows ? width : length, isAlongRows ? length : width,
+                                           [](int, int) { return 0.0f; });
+            const auto at = [&](std::uint32_t along, std::uint32_t across) {
+                const std::uint32_t place = isBackwards ? length - 1 - along : along;
+                return isAlongRows ? std::array{across, place} : std::array{place, across};
+            };
+            fillTo(water, depth);
+            for (std::uint32_t across = 0; across < width; ++across) {
+                for (std::uint32_t along = 0; along < 4; ++along)
+                    water.hold(at(along, across)[0], at(along, across)[1], depth);
+                const auto end = at(length - 1, across);
+                water.hold(end[0], end[1], ShallowWater::Outlet);
+            }
+            water.run(480); // until the waves from its start have died down
+            checkSound(water);
+            const float leaves = water.settings().leaves;
+            for (std::uint32_t across = 0; across < width; ++across) {
+                const auto end = at(length - 1, across);
+                CHECK(water.cell(end[0], end[1]).depth == 0);
+                for (std::uint32_t along = 4; along < length - 1; ++along) {
+                    const auto place = at(along, across);
+                    const ShallowWater::Cell &cell = water.cell(place[0], place[1]);
+                    CHECK(cell.depth > 0.9f * depth);
+                    CHECK(cell.speed[isAlongRows ? 1 : 0] * (isBackwards ? -1.0f : 1.0f)
+                          == Approx(leaves).epsilon(0.1));
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("An outlet takes no more water than the set speed carries, however shallow it is")
+{
+    for (const float depth : {3.0f, 0.5f, 0.05f}) {
+        CAPTURE(depth);
+        ShallowWater water = waterOver(30, 4, [](int, int) { return 0.0f; });
+        fillTo(water, depth);
+        for (std::uint32_t row = 0; row < water.rows(); ++row)
+            water.hold(29, row, ShallowWater::Outlet);
+        double before = water.volume();
+        const double most = double(water.settings().leaves) * double(depth) * water.rows();
+        for (int second = 0; second < 20; ++second) {
+            water.run(1);
+            checkSound(water);
+            const double now = water.volume();
+            CHECK(now < before);
+            CHECK(before - now < most * 1.05);
+            before = now;
+        }
+    }
+}
+
+TEST_CASE("A hill under the water of a river doesn't reduce its flow")
+{
+    // A channel that is refilled all along, with a hill on its bed in the middle that takes up two
+    // thirds of its depth, and a way out at its end.
+    const auto bed = [](int column, int) {
+        const float away = float(column) - 30;
+        return 3 - 0.02f * float(column) + 2 * std::exp(-away * away / 20);
+    };
+    ShallowWater water = waterOver(60, 6, bed);
+    const auto plane = [](int column) { return 6 - 0.02f * float(column); };
+    for (std::uint32_t row = 0; row < water.rows(); ++row) {
+        for (std::uint32_t column = 0; column < 59; ++column) {
+            water.fill(column, row, plane(int(column)));
+            water.refill(column, row, plane(int(column)), true);
+        }
+        water.hold(59, row, bed(59, 0));
+    }
+    water.run(120);
+    checkSound(water);
+    const auto flowAt = [&water](std::uint32_t column) {
+        return double(water.cell(column, 3).depth) * water.cell(column, 3).speed[0];
+    };
+    // As much as comes to the foot of the hill runs over it and on, and what refilling adds.
+    const std::uint32_t foot = 22;
+    CHECK(flowAt(foot) > 1);
+    for (std::uint32_t column = foot + 1; column < 59; ++column)
+        CHECK(flowAt(column) > flowAt(foot));
+}
+
+TEST_CASE("A deep lake that a river leaves stays smooth")
+{
+    // Refilled all over, with a channel out of the middle of one side to a way out.
+    const auto bed = [](int column, int row) {
+        return column < 40 ? 0.0f : row >= 16 && row <= 23 ? 18.0f : 30.0f;
+    };
+    ShallowWater water = waterOver(50, 40, bed);
+    for (std::uint32_t row = 0; row < water.rows(); ++row) {
+        for (std::uint32_t column = 0; column < 49; ++column) {
+            water.fill(column, row, 22);
+            if (bed(int(column), int(row)) < 22)
+                water.refill(column, row, 22);
+        }
+        water.hold(49, row, bed(49, int(row)));
+    }
+    water.run(60);
+    checkSound(water);
+    CHECK(water.cell(38, 20).speed[0] > 0.2f); // it runs out
+    for (std::uint32_t row = 2; row < 38; ++row) {
+        for (std::uint32_t column = 2; column < 30; ++column) {
+            const float around = (water.levelAt(column - 2, row) + water.levelAt(column + 2, row)
+                                  + water.levelAt(column, row - 2) + water.levelAt(column, row + 2))
+                    / 4;
+            CHECK(water.levelAt(column, row) == Approx(around).margin(0.01));
+        }
+    }
+}
+
+TEST_CASE("What falls into the water adds as much to it, and runs away to all sides")
+{
+    ShallowWater water = waterOver(21, 21, [](int, int) { return 0.0f; });
+    for (std::uint32_t row = 0; row < water.rows(); ++row) {
+        for (std::uint32_t column = 0; column < water.columns(); ++column)
+            water.fill(column, row, 2);
+    }
+    const double before = water.volume();
+    for (std::uint32_t row = 9; row <= 11; ++row) {
+        for (std::uint32_t column = 9; column <= 11; ++column)
+            water.pour(column, row, 0.5f);
+    }
+    water.run(2);
+    checkSound(water);
+    const double poured = 9 * 0.5 * 2 * double(water.cellSize()) * double(water.cellSize());
+    CHECK(water.volume() - before == Approx(poured).epsilon(0.01));
+    CHECK(water.cell(14, 10).speed[0] > 0);
+    CHECK(water.cell(6, 10).speed[0] < 0);
+    CHECK(water.cell(10, 14).speed[1] > 0);
+    CHECK(water.cell(10, 6).speed[1] < 0);
 }
 
 TEST_CASE("Water goes around what stands in its way, and comes together again behind it")

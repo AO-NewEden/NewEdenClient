@@ -20,11 +20,15 @@ namespace neweden {
 // kept.
 //
 // The water is there from the start, up to the game's planes, so that nothing has to fill up.
-// A lake is not simulated: its cells in the box are kept at its plane's level, which makes it the
-// source of the river that leaves it. So is the head of a river that nothing runs into, and so is
-// the water of any other body that lies in the box. Where a
-// reach ends at a spill, the cells are kept at the level of the water it runs into, or empty at a
-// drop, which is where the water leaves the grid.
+// All of the body's own water in the box runs free, the river's and that of the lake it leaves
+// alike, and is refilled towards the planes' level: that is only how full it is. So a lake drifts
+// towards its outlet, and a river whose planes slope runs down them. The box reaches some way into
+// a lake at the head of a river, so that its water is at rest by the box's edge.
+//
+// The water of any other body in the box is kept at its level, or left out if it stands higher:
+// what falls from it is FallWater's. Where a reach ends at a spill, the
+// cells are kept at the level of the water it runs into, or are outlets at a drop, which is where
+// the water leaves the grid.
 struct RiverGrid
 {
     std::size_t body = 0; // whose water it is, of those given
@@ -39,6 +43,13 @@ struct RiverGrid
     std::vector<float> ground; // its height at the cell's middle, or of a rock that stands there
     std::vector<float> levels; // of the water at the start; NaN where the cell starts dry
     std::vector<float> held; // the level the cell is kept at; NaN where its water runs free
+    std::vector<float> refilled; // the level its free water is refilled to; NaN where it isn't
+    // Whether refilling only adds water there: in the channel of a river that has somewhere to leave,
+    // so that what it brings all runs on. A lake is also kept from standing too high.
+    std::vector<char> runs;
+    std::vector<float> poured; // metres of water a second that a fall brings (see pourFall())
+    // The middles of the cells where the grid's edge cuts through the body's own water, x and z.
+    std::vector<std::array<float, 2>> cuts;
 
     std::size_t index(std::uint32_t column, std::uint32_t row) const
     {
@@ -56,8 +67,19 @@ std::vector<RiverGrid> findRiverGrids(const RiverNetwork &network,
                                       const PlayfieldGround &ground, float cellSize = 1,
                                       std::span<const PlacedModel> statics = {});
 
+// The same with a size of its own for each body's cells, which are as many as the bodies.
+std::vector<RiverGrid> findRiverGrids(const RiverNetwork &network,
+                                      std::span<const WaterBody> bodies,
+                                      const PlayfieldGround &ground,
+                                      std::span<const float> cellSizes,
+                                      std::span<const PlacedModel> statics);
+
 // The grid's water as it starts.
 ShallowWater startWater(const RiverGrid &grid);
+
+// How much of the simulated water's level and speed shows at a place, from 1 down to 0 where the
+// grid's edge cuts through the body's water: beyond, that lies still at its planes' level.
+float shownAt(const RiverGrid &grid, float x, float z);
 
 // Replaces the grid's levels by those of its water once it runs: its cells, row by row.
 void setLevels(RiverGrid &grid, std::span<const ShallowWater::Cell> water);

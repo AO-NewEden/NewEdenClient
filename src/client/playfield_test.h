@@ -60,7 +60,6 @@ private:
     struct Rivers
     {
         std::vector<RiverGrid> grids; // with the levels of the water once it runs
-        std::vector<std::vector<ShallowWater::Cell>> water; // of each grid
         RiverPicture picture;
     };
 
@@ -70,8 +69,9 @@ private:
 
     // These return false and set error if they can't.
     bool startRivers(std::span<const WaterBody> bodies, std::span<const PlacedModel> statics,
-                     Rivers &rivers, std::string &error);
-    bool startFalls(const Rivers &rivers, std::vector<FallFoot> &feet, std::string &error);
+                     std::vector<WaterFall> &falls, Rivers &rivers, std::string &error);
+    bool startFalls(const Rivers &rivers, std::vector<WaterFall> falls,
+                    std::vector<FallFoot> &feet, std::string &error);
 
     void readObjects(const godot::String &gameFolder);
     bool hasSnow(std::uint32_t playfield) const;

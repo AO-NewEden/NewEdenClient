@@ -87,7 +87,9 @@ layout(set = 0, binding = 10, std430) restrict buffer Entered
 const float GRAVITY = 9.81;
 const float FIXED = 1.0e6; // fixed point: millionths
 const float PER_CELL = 8.0; // particles in a cell of water at rest
-const float FRICTION = 0.05; // of the ground, on what slides along it
+// Of the ground, on what slides along it: a part of its speed for each metre it slides. The rivers'
+// own, Manning's for water a metre deep: 9.81 * 0.13 * 0.13.
+const float FRICTION = 0.166;
 const float GUARD = 2.0; // cells at the grid's edge no particle reaches, so that its stencil fits
 
 int encode(float x)
@@ -178,6 +180,13 @@ vec2 river_speed(float across)
 	return vec2(max(speed.x, CREEP), speed.y);
 }
 
+// The place across in the river's own width at the lip: up to there its banks hold it in, and beside
+// it is rock, which the water would come out on top of.
+float in_banks(float across)
+{
+	return clamp(across, lip[0].water.x, lip[s.strips - 1u].water.x);
+}
+
 // A speed along the way and across it, as a displacement in cells.
 vec3 displacement(vec2 speed)
 {
@@ -227,7 +236,8 @@ vec3 keep_in(vec3 game, vec3 d)
 		float inwards = dot(d, n);
 		if (inwards < 0.0) {
 			d -= n * inwards;
-			d -= (d - n * dot(d, n)) * FRICTION;
+			// Once for each of the step's iterations.
+			d -= (d - n * dot(d, n)) * min(FRICTION * length(d) * s.cell / float(s.iterations), 1.0);
 		}
 	}
 	if (dot(to.xz, way()) < s.lip - s.inlet) {
@@ -330,10 +340,12 @@ void come_in(uint i, uint serial, float seconds)
 	float part = clamp((share - before) / max(strip.water.w - before, 1e-9), 0.0, 1.0);
 	float across = strip.water.x + (part - 0.5) * strip.flow.z;
 	float falling = max(seconds - s.inlet / max(strip.flow.x, 1e-3), 0.0);
-	vec2 at = way() * (s.lip - s.inlet + strip.flow.x * seconds)
-			+ across_way() * (across + strip.flow.y * seconds);
+	// Aside for as long as it's in the river, and on from there as it falls.
+	float aside = in_banks(across + strip.flow.y * (seconds - falling)) + strip.flow.y * falling;
+	vec2 at = way() * (s.lip - s.inlet + strip.flow.x * seconds) + across_way() * aside;
 	float y = strip.water.y - strip.water.z * down - 0.5 * GRAVITY * falling * falling;
-	vec3 cells = to_cells(vec3(at.x, max(y, ground_at(at)), at.y));
+	// Never higher than the river's surface: a rock beside the channel isn't what it comes from.
+	vec3 cells = to_cells(vec3(at.x, min(max(y, ground_at(at)), strip.water.y), at.y));
 	positions[i] = vec4(to_game(clamp(cells, vec3(GUARD), vec3(grid_size()) - GUARD)), 1.0);
 	vec3 d = displacement(strip.flow.xy);
 	d.y = -GRAVITY * falling * s.dt / s.cell;
@@ -424,6 +436,8 @@ void main()
 			// Up to the lip it's the river's, which has its own bed.
 			float along = max(dot(game.xz, way()), s.lip - s.inlet);
 			float across = dot(game.xz, across_way());
+			if (along < s.lip)
+				across = in_banks(across);
 			game.xz = way() * along + across_way() * across;
 			if (along < s.lip) {
 				d = displacement(river_speed(across));

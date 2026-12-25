@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 namespace neweden {
@@ -16,9 +17,10 @@ namespace neweden {
 // Wischeropp, MIT), cell for cell. That is mostly based on: A. Buttinger-Kreuzhuber, Z. Horváth,
 // S. Noelle, G. Blöschl, J. Waser, "A fast second-order shallow water scheme on two-dimensional
 // structured grids over abrupt topography", Advances in Water Resources 127 (CC BY),
-// https://doi.org/10.1016/j.advwatres.2019.03.010. It differs in three things: water faster than
+// https://doi.org/10.1016/j.advwatres.2019.03.010. It differs in some things: water faster than
 // the fastest allowed is only slowed, where the original takes some of it away as well; the grid's
-// edge is a wall, which the original's water leaks through; and dry cells have no foam.
+// edge is a wall, which the original's water leaks through; dry cells have no foam; its slopes are
+// limited more; and cells can be refilled, or be outlets.
 //
 // RiverWater runs the same scheme on the GPU.
 class ShallowWater
@@ -40,7 +42,16 @@ public:
         float foamFromPressing = 0.03f; // where the water is pressed together or pulled apart
         float foamFromSteepness = 0.03f; // where its surface is steep
         float foamFades = 1; // of it, a second
+        float refill = 0.2f; // of the way to its level that a refilled cell goes a second
+        // Metres a second that water leaves at, into an outlet. The surface of a river some metres
+        // deep goes down by about 1 cm a metre on its way there with this.
+        float leaves = 0.9f;
     };
+
+    // The level to hold a cell at that is an outlet: a dry cell that the water beside it runs out
+    // into at Settings::leaves. Into a cell that is only empty it would race, as over the edge of a
+    // table, and be drawn down to a part of its depth for a long way back.
+    static constexpr float Outlet = -std::numeric_limits<float>::infinity();
 
     // A grid of columns by rows cells, each cellSize metres wide, with the ground's height in each,
     // row by row. It starts dry.
@@ -75,6 +86,13 @@ public:
     void hold(std::uint32_t column, std::uint32_t row, float level);
     // Lets a held cell run free again.
     void release(std::uint32_t column, std::uint32_t row);
+    // Draws a cell's water towards a level while it runs free, by Settings::refill of what it lacks
+    // or has too much of a second: a lake that other water keeps full, whose waves calm down. For a
+    // river it only adds: then as much runs on past a rise in the bed as came to it, backed up in
+    // front of it as high as that takes. That water must have somewhere to leave.
+    void refill(std::uint32_t column, std::uint32_t row, float level, bool onlyAdds = false);
+    // Lets water fall into a cell from now on, so many metres of it a second.
+    void pour(std::uint32_t column, std::uint32_t row, float rate);
 
     // Runs the water on by one step of some seconds. A step must not be longer than longestStep().
     void step(float seconds);
@@ -116,6 +134,9 @@ private:
     std::vector<Cell> m_next;
     std::vector<Sides> m_sides;
     std::vector<float> m_held; // the level each cell is held at; NaN where it runs free
+    std::vector<float> m_refilled; // the level each cell is refilled to; NaN where it isn't
+    std::vector<char> m_onlyAdds; // whether that only adds water
+    std::vector<float> m_poured; // metres of water that fall into each cell a second
 };
 
 } // namespace neweden

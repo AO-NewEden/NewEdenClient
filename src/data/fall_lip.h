@@ -34,7 +34,9 @@ float speedOf(std::span<const LipFlow> flow);
 // falls, so that this is lower than the game's plane there, and the edge is the ground's own.
 struct FallLip
 {
-    std::vector<LipFlow> flow; // from left to right, with no strip left out
+    // From left to right, with no strip left out: the river's whole depth, as it runs just before
+    // the drop pulls it down.
+    std::vector<LipFlow> flow;
     float along = 0; // on the fall's way, as FallGuide has it
     float left = 0; // across: how wide the water is there
     float right = 0;
@@ -48,5 +50,20 @@ std::optional<FallLip> findFallLip(const FallGuide &fall, const RiverGrid &grid,
 
 // The fall from that lip: down in the curve that water falls in at its speed, and on to the pool.
 FallGuide fallFrom(const FallGuide &fall, const FallLip &lip);
+
+// The level of the grid's own water where the fall comes down: it can stand higher than the game's
+// plane there, and higher in some places than in others.
+struct PoolLevel
+{
+    float average = 0;
+    float highest = 0;
+};
+
+// Nothing if there's none of that water there.
+std::optional<PoolLevel> poolUnder(const RiverGrid &grid, const FallGuide &fall);
+
+// Lets a fall's water into the river that it lands in, on the cells that it comes down on: so many
+// cubic metres a second. Returns whether it lands in the grid's own water.
+bool pourFall(RiverGrid &grid, const FallGuide &fall, double discharge);
 
 } // namespace neweden
