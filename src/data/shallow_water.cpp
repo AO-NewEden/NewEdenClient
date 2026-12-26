@@ -106,6 +106,7 @@ ShallowWater::ShallowWater(std::uint32_t columns, std::uint32_t rows, float cell
     m_refilled.assign(m_ground.size(), Free);
     m_onlyAdds.assign(m_ground.size(), 0);
     m_ways.resize(m_ground.size());
+    m_speeds.assign(m_ground.size(), 0);
     m_poured.assign(m_ground.size(), 0);
     m_striking.assign(m_ground.size(), 0);
     m_obstructed.assign(m_ground.size(), 0);
@@ -133,9 +134,10 @@ void ShallowWater::refill(std::uint32_t column, std::uint32_t row, float level, 
     m_onlyAdds[index(column, row)] = onlyAdds;
 }
 
-void ShallowWater::lead(std::uint32_t column, std::uint32_t row, std::array<float, 2> way)
+void ShallowWater::lead(std::uint32_t column, std::uint32_t row, std::array<float, 2> way, float speed)
 {
     m_ways[index(column, row)] = way;
+    m_speeds[index(column, row)] = speed;
 }
 
 void ShallowWater::pour(std::uint32_t column, std::uint32_t row, float rate, float striking)
@@ -328,7 +330,8 @@ std::array<float, 3> ShallowWater::change(std::uint32_t column, std::uint32_t ro
         std::swap(mirrored.level[side], mirrored.level[other]);
         std::swap(mirrored.bed[side], mirrored.bed[other]);
         const float wave = std::sqrt(m_settings.gravity * std::max(here.depth[side], 0.0f));
-        const float leaves = isOutlet ? std::min(m_settings.leaves, wave) : 0.0f;
+        const float stated = isOutlet && m_speeds[beside] > 0 ? m_speeds[beside] : m_settings.leaves;
+        const float leaves = isOutlet ? std::min(stated, wave) : 0.0f;
         const std::size_t axis = side == Left || side == Right ? 0 : 1;
         const float outwards = side == Right || side == Up ? 1.0f : -1.0f;
         for (std::array<float, 2> &speed : mirrored.speed)
@@ -466,7 +469,8 @@ void ShallowWater::step(float seconds)
                         / (1 + seconds * held) / depth;
             // On along the river's course, where nothing else has it run: the deeper, the more.
             const std::array<float, 2> &way = m_ways[i];
-            const float lacks = std::max(m_settings.runsAt * std::hypot(way[0], way[1])
+            const float runsAt = m_speeds[i] > 0 ? m_speeds[i] : m_settings.runsAt;
+            const float lacks = std::max(runsAt * std::hypot(way[0], way[1])
                                                  - next.speed[0] * way[0] - next.speed[1] * way[1],
                                          0.0f);
             const float gains = seconds * m_settings.hurries * std::min(depth, 1.0f);

@@ -120,13 +120,33 @@ void markObjectsAtWater(std::span<PlacedObject> objects,
 {
     constexpr float LeastDepth = 0.5f; // metres
     constexpr float MirrorReach = 60; // metres; what is farther away hardly shows in the water
+    // Water can come in thousands of small triangles. Most are ruled out by the box around them.
+    struct Box
+    {
+        float lowX, highX, lowZ, highZ;
+    };
+    std::vector<Box> boxes;
+    boxes.reserve(water.size());
+    for (const WaterTriangle &triangle : water) {
+        const auto &[a, b, c] = triangle.corners;
+        boxes.push_back({std::min({a[0], b[0], c[0]}) - MirrorReach, std::max({a[0], b[0], c[0]}) + MirrorReach,
+                         std::min({a[2], b[2], c[2]}) - MirrorReach, std::max({a[2], b[2], c[2]}) + MirrorReach});
+    }
+    std::vector<WaterTriangle> nearby;
     for (PlacedObject &object : objects) {
         const auto model = models.find(object.model);
         if (model == models.end())
             continue;
         const auto &[x, height, z] = object.position;
         const bool byTheSea = sea.isNear(x, z, MirrorReach);
-        for (const WaterTriangle &triangle : water) {
+        nearby.clear();
+        std::size_t next = 0;
+        for (const Box &box : boxes) {
+            if (x >= box.lowX && x <= box.highX && z >= box.lowZ && z <= box.highZ)
+                nearby.push_back(water[next]);
+            ++next;
+        }
+        for (const WaterTriangle &triangle : nearby) {
             const bool plain = triangle.type == StillLiquid::Plain;
             if ((plain && byTheSea) || !mirrorsLand(biome, triangle.type)
                 || distanceTo(triangle, x, z) >= MirrorReach)
@@ -139,7 +159,7 @@ void markObjectsAtWater(std::span<PlacedObject> objects,
             object.beforeWater = PlacedObject::BeforeWater::Only;
             break;
         }
-        const auto level = stillLevelAt(water, x, z);
+        const auto level = stillLevelAt(nearby, x, z);
         if (!level)
             continue;
         const Placement placement = placementOf(object);

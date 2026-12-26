@@ -9,6 +9,8 @@
 #include "liquid_shape.h"
 #include "liquid_surface.h"
 #include "misplaced.h"
+#include "placed_water.h"
+#include "playfield_scene.h"
 #include "playfield_terrain.h"
 #include "resource_database.h"
 #include "river_grid.h"
@@ -87,6 +89,30 @@ std::optional<AuroraKind> auroraKindNamed(const godot::String &name)
 float heightOf(const FallGuide &fall)
 {
     return fall.profile.front()[1] - fall.profile.back()[1];
+}
+
+// Whether it falls, rather than runs down as a river does. A placed fall does, however low.
+bool isFalling(const WaterFall &fall)
+{
+    return fall.grid >= 0 || !fall.flow.empty() || heightOf(fall.guide) >= RunsDown;
+}
+
+// The falls as they are placed, each with the flow that it states. It's shared out over the lip by how
+// deep the water stands there.
+std::vector<WaterFall> fallsOf(const PlacedWater &water, const PlayfieldGround &ground)
+{
+    std::vector<WaterFall> falls;
+    for (const PlacedWater::Fall &one : water.falls) {
+        WaterFall fall{one.kind, one.guide};
+        if (one.flow > 0) {
+            fall.flow = standingFlow(one.guide, ground);
+            const double standing = dischargeOf(fall.flow);
+            for (LipFlow &strip : fall.flow)
+                strip.along *= float(one.flow / standing);
+        }
+        falls.push_back(std::move(fall));
+    }
+    return falls;
 }
 
 // Whether the river's water stands at the top of a fall, in its middle.
@@ -293,6 +319,7 @@ godot::String PlayfieldTest::start()
         return godot::vformat("Can't read playfield %d: %s", m_playfield, text(error));
     m_ground = std::move(*ground);
     m_water = std::move(*water);
+    m_layout = readPlacedWater(id);
     readObjects(folder);
 
     const auto *system = godot::OS::get_singleton();
@@ -343,17 +370,19 @@ PlayfieldTest::~PlayfieldTest()
 
 // Simulates the rivers' water, from the lakes they leave to where they fall. The falls then start
 // from the edges that a river comes to.
-bool PlayfieldTest::startRivers(std::span<const WaterBody> bodies,
-                                std::span<const PlacedModel> statics, const SeaMap &sea,
-                                std::vector<WaterFall> &falls, Rivers &rivers, std::string &error)
+bool PlayfieldTest::startRivers(const PlacedWater &water, std::span<const PlacedModel> statics,
+                                const SeaMap &sea, std::vector<WaterFall> &falls, Rivers &rivers,
+                                std::string &error)
 {
+    const std::vector<WaterBody> &bodies = water.bodies;
+    const RiverNetwork &network = water.network;
     // The falls that stir the lake they land in. The sea has waves of its own instead.
     std::vector<FallGuide> landing;
     for (const WaterFall &fall : falls) {
         const FallGuide &guide = fall.guide;
         const float along = guide.profile.back()[0];
         const float across = (guide.widths.back().left + guide.widths.back().right) / 2;
-        if (heightOf(guide) >= RunsDown
+        if (isFalling(fall)
             && !sea.isNear(guide.way[0] * along - guide.way[1] * across,
                            guide.way[1] * along + guide.way[0] * across, 0))
             landing.push_back(guide);
@@ -362,7 +391,6 @@ bool PlayfieldTest::startRivers(std::span<const WaterBody> bodies,
     // more than about this many.
     constexpr std::size_t MostCells = 600'000;
     constexpr float Coarsest = 4; // metres
-    const RiverNetwork network = findRiverNetwork(bodies, m_ground);
     const float coarsest = std::min(Coarsest, m_ground.cellSize);
     float finest = coarsest;
     int finer = 0; // how many times the coarsest cells are halved
@@ -457,9 +485,11 @@ bool PlayfieldTest::startRivers(std::span<const WaterBody> bodies,
         // and higher, has run by now.
         if (grid.isClosed) {
             for (const WaterFall &fall : falls) {
-                if (fall.grid < 0 && heightOf(fall.guide) >= RunsDown)
+                if (fall.grid < 0 && isFalling(fall))
                     pourFall(grid, fall.guide,
-                             dischargeOf(standingFlow(widenedLip(fall.guide, m_ground), m_ground)));
+                             dischargeOf(fall.flow.empty()
+                                                 ? standingFlow(widenedLip(fall.guide, m_ground), m_ground)
+                                                 : fall.flow));
             }
         }
         auto *river = memnew(RiverWater);
@@ -471,12 +501,12 @@ bool PlayfieldTest::startRivers(std::span<const WaterBody> bodies,
         left -= grid.ground.size();
         server->call_on_render_thread(callable_mp(river, &RiverWater::settle)
                                               .bind((LongestWait - waited.count()) * share));
-        const std::vector<ShallowWater::Cell> water = river->cells();
-        setLevels(grid, water);
+        const std::vector<ShallowWater::Cell> running = river->cells();
+        setLevels(grid, running);
         for (WaterFall &fall : falls) {
-            if (grid.isClosed || fall.grid >= 0 || heightOf(fall.guide) < RunsDown)
+            if (grid.isClosed || fall.grid >= 0 || !isFalling(fall))
                 continue;
-            const auto lip = findFallLip(fall.guide, grid, water);
+            const auto lip = findFallLip(fall.guide, grid, running);
             if (!lip)
                 continue;
             fall.guide = fallFrom(fall.guide, *lip);
@@ -506,7 +536,7 @@ bool PlayfieldTest::startFalls(const Rivers &rivers, std::vector<WaterFall> fall
         if (pool)
             fall.guide.poolLevel = pool->average;
         const float height = heightOf(fall.guide);
-        const bool isRiver = fall.grid < 0 && height < RunsDown
+        const bool isRiver = !isFalling(fall)
                 && std::ranges::any_of(rivers.grids, [&](const RiverGrid &grid) {
                        return isWetAt(grid, fall.guide);
                    });
@@ -574,9 +604,24 @@ godot::String PlayfieldTest::finish()
     for (const PlacedObject &object : m_objects.objects)
         statics.push_back({&m_objects.models.at(object.model), placementOf(object)});
     const SeaMap seaMap = isInland(id) ? SeaMap() : findSea(m_ground, m_water, statics);
-    // Water is a volume, from each body's level down to the ground. The game's planes only tell where
-    // the bodies are, and how high they stand.
-    const std::vector<WaterBody> bodies = findWaterBodies(markSteepWater(m_water), m_ground);
+    // Water is a volume, from each body's level down to the ground. Where it is, how high it stands and
+    // which way it runs comes from the playfield's scene.
+    PlacedWater placed;
+    std::vector<WaterFall> falls;
+    if (m_layout) {
+        placed = placeWater(*m_layout, m_ground);
+        falls = fallsOf(placed, m_ground);
+        // Lava isn't placed in scenes yet.
+        std::erase_if(m_water, [](const WaterTriangle &one) {
+            return (one.type & ~1u) != StillLiquid::Lava;
+        });
+        std::ranges::copy(trianglesOf(placed, m_ground), std::back_inserter(m_water));
+    } else {
+        placed.bodies = findWaterBodies(markSteepWater(m_water), m_ground);
+        placed.network = findRiverNetwork(placed.bodies, m_ground);
+        falls = FallWater::findFalls(m_water, m_ground);
+    }
+    const std::vector<WaterBody> &bodies = placed.bodies;
     markObjectsAtWater(m_objects.objects, m_objects.models, m_water, biome, seaMap);
     // Seen from inside a body of water, all is water.
     auto *underwater = memnew(UnderwaterView);
@@ -584,8 +629,7 @@ godot::String PlayfieldTest::finish()
     if (!underwater->load(bodies, m_ground, id, error))
         return godot::vformat("Can't draw playfield %d: %s", m_playfield, text(error));
     Rivers rivers;
-    std::vector<WaterFall> falls = FallWater::findFalls(m_water, m_ground);
-    if (!startRivers(bodies, statics, seaMap, falls, rivers, error))
+    if (!startRivers(placed, statics, seaMap, falls, rivers, error))
         return godot::vformat("Can't simulate the rivers' water: %s", text(error));
     std::vector<FallFoot> feet;
     if (!startFalls(rivers, std::move(falls), feet, error))

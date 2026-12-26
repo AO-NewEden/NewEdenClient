@@ -112,8 +112,10 @@ public:
     // somewhere to leave.
     void refill(std::uint32_t column, std::uint32_t row, float level, bool onlyAdds = false);
     // Has a cell's water run on by itself (see Settings::runsAt): the way that a river takes there, of
-    // length 1, or less where that counts less. None, as at the start, leaves it alone.
-    void lead(std::uint32_t column, std::uint32_t row, std::array<float, 2> way);
+    // length 1, or less where that counts less. None, as at the start, leaves it alone. Speed is how
+    // many metres a second it runs at there, instead of Settings::runsAt, if it's above 0. At an
+    // outlet that's what the water beside it leaves at, instead of Settings::leaves.
+    void lead(std::uint32_t column, std::uint32_t row, std::array<float, 2> way, float speed = 0);
     // Lets water fall into a cell from now on, so many metres of it a second. It foams there: by all
     // that strikes it, where less than that stays.
     void pour(std::uint32_t column, std::uint32_t row, float rate) { pour(column, row, rate, rate); }
@@ -165,6 +167,7 @@ private:
     std::vector<float> m_refilled; // the level each cell is refilled to; NaN where it isn't
     std::vector<char> m_onlyAdds; // whether that only adds water
     std::vector<std::array<float, 2>> m_ways; // the way a river takes there; 0 where it's no river's
+    std::vector<float> m_speeds; // and how fast, or how fast it leaves into an outlet; 0 as the settings have it
     std::vector<float> m_poured; // metres of water that fall into each cell a second, and stay
     std::vector<float> m_striking; // and all that strike it
     std::vector<float> m_obstructed; // the share of each cell that something thin fills

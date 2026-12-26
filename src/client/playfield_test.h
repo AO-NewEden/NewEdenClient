@@ -4,13 +4,14 @@
 #include "fall_water.h"
 #include "ground_tiles.h"
 #include "object_textures.h"
+#include "placed_water.h"
 #include "playfield_ground.h"
 #include "playfield_objects.h"
 #include "playfield_water.h"
 #include "river_grid.h"
 #include "rubi_ka_sky.h"
 #include "sea_map.h"
-#include "water_bodies.h"
+#include "water_layout.h"
 
 #include <godot_cpp/classes/node3d.hpp>
 #include <godot_cpp/classes/texture2drd.hpp>
@@ -69,9 +70,8 @@ private:
     godot::String finish();
 
     // These return false and set error if they can't.
-    bool startRivers(std::span<const WaterBody> bodies, std::span<const PlacedModel> statics,
-                     const SeaMap &sea, std::vector<WaterFall> &falls, Rivers &rivers,
-                     std::string &error);
+    bool startRivers(const PlacedWater &water, std::span<const PlacedModel> statics, const SeaMap &sea,
+                     std::vector<WaterFall> &falls, Rivers &rivers, std::string &error);
     bool startFalls(const Rivers &rivers, std::vector<WaterFall> falls,
                     std::vector<FallFoot> &feet, std::string &error);
 
@@ -92,7 +92,8 @@ private:
     std::shared_ptr<const ResourceDatabase> m_database;
     std::optional<TextureCache> m_textureCache;
     PlayfieldGround m_ground;
-    std::vector<WaterTriangle> m_water;
+    std::vector<WaterTriangle> m_water; // the game's own
+    std::optional<WaterLayout> m_layout; // the water placed in the playfield's scene, if it has one
     ObjectsToDraw m_objects;
 
     // Only while loading. The object textures start once the ground's are done, so that they don't

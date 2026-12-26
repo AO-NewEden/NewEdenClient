@@ -533,6 +533,29 @@ TEST_CASE("A river runs on along its course, however level its planes are")
     CHECK(led <= 1.05f * ShallowWater::Settings().runsAt);
 }
 
+TEST_CASE("A river that has a speed of its own runs at that, and leaves at it")
+{
+    for (const float speed : {0.3f, 0.6f, 1.8f}) {
+        ShallowWater water = waterOver(60, 6, [](int, int) { return 0.0f; });
+        fillTo(water, 2);
+        for (std::uint32_t row = 0; row < water.rows(); ++row) {
+            for (std::uint32_t column = 0; column < water.columns(); ++column) {
+                if (column == 0)
+                    water.hold(column, row, 2);
+                else if (column + 1 == water.columns())
+                    water.hold(column, row, ShallowWater::Outlet);
+                if (column > 0)
+                    water.lead(column, row, {1, 0}, speed);
+            }
+        }
+        water.run(60);
+        checkSound(water);
+        INFO("at " << speed);
+        CHECK(water.cell(30, 3).speed[0] == Approx(speed).epsilon(0.2));
+        CHECK(water.cell(57, 3).speed[0] == Approx(speed).epsilon(0.2));
+    }
+}
+
 TEST_CASE("Ground that is all but dry has no foam")
 {
     // Films of water, each too thin to count, run down a steep bank.

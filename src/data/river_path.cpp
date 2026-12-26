@@ -674,4 +674,28 @@ RiverNetwork findRiverNetwork(std::span<const WaterBody> bodies, const Playfield
     return network;
 }
 
+float sectionOf(const RiverPath &reach, const PlayfieldGround &ground, float widest)
+{
+    constexpr int Samples = 9;
+    std::vector<float> sections;
+    for (const RiverPath::Point &point : reach.points) {
+        const float left = std::min(point.left, widest);
+        const float width = left + std::min(point.right, widest);
+        float depth = 0;
+        for (int i = 0; i < Samples; ++i) {
+            const float across = left - width * (float(i) + 0.5f) / Samples;
+            depth += std::max(point.level
+                                      - groundHeightAt(ground, point.x - point.way[1] * across,
+                                                       point.z + point.way[0] * across),
+                              0.0f);
+        }
+        sections.push_back(depth / Samples * width);
+    }
+    if (sections.empty())
+        return 0;
+    const auto middle = sections.begin() + std::ptrdiff_t(sections.size() / 2);
+    std::ranges::nth_element(sections, middle);
+    return *middle;
+}
+
 } // namespace neweden

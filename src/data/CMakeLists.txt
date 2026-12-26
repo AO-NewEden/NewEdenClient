@@ -51,6 +51,8 @@ add_library(neweden-data STATIC
     pipe.h
     placed_objects.cpp
     placed_objects.h
+    placed_water.cpp
+    placed_water.h
     playfield_ground.cpp
     playfield_ground.h
     playfield_water.cpp

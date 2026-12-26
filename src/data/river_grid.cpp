@@ -536,6 +536,7 @@ std::vector<RiverGrid> findRiverGrids(const RiverNetwork &network,
         // those of the lake near its head.
         std::vector<char> channel(points, 0);
         std::vector<std::array<float, 2>> ways(points); // of the reaches there, added up
+        std::vector<float> speeds(points); // that those state, the fastest
         float lowestX = std::numeric_limits<float>::infinity(), lowestZ = lowestX;
         float highestX = -lowestX, highestZ = -lowestX;
         const auto include = [&](float x, float z) {
@@ -579,6 +580,7 @@ std::vector<RiverGrid> findRiverGrids(const RiverNetwork &network,
                             || across < -point.right - step)
                             continue;
                         channel[place] = 1;
+                        speeds[place] = std::max(speeds[place], reach->speed);
                         ways[place][0] += point.way[0];
                         ways[place][1] += point.way[1];
                         include(float(column) * step, float(row) * step);
@@ -588,13 +590,18 @@ std::vector<RiverGrid> findRiverGrids(const RiverNetwork &network,
         }
 
         // Where the water leaves: the points of each spill that a reach ends at, with the level it
-        // leaves at: that of the water it runs into there, or an outlet at a drop.
-        std::unordered_map<std::uint32_t, float> leaves;
+        // leaves at: that of the water it runs into there, or an outlet at a drop. And how fast.
+        struct Leaving
+        {
+            float level = 0;
+            float speed = 0;
+        };
+        std::unordered_map<std::uint32_t, Leaving> leaves;
         for (const RiverPath *reach : reaches) {
             // At the playfield's edge it runs on at its own level: nothing drops there.
             for (const std::size_t index : reach->edge) {
                 const std::uint32_t point = body.points[index];
-                leaves[point] = body.levels[index];
+                leaves[point] = {body.levels[index], 0};
                 include(float(point % ground.gridWidth) * step,
                         float(point / ground.gridWidth) * step);
             }
@@ -604,7 +611,7 @@ std::vector<RiverGrid> findRiverGrids(const RiverNetwork &network,
                     ? bodies[*reach->into].level
                     : ShallowWater::Outlet;
             for (const std::uint32_t point : body.spills[*reach->spill]) {
-                leaves[point] = level;
+                leaves[point] = {level, reach->leaves};
                 include(float(point % ground.gridWidth) * step,
                         float(point / ground.gridWidth) * step);
             }
@@ -652,6 +659,7 @@ std::vector<RiverGrid> findRiverGrids(const RiverNetwork &network,
         grid.refilled.assign(count, None);
         grid.runs.assign(count, 0);
         grid.ways.resize(count);
+        grid.speeds.assign(count, 0);
         grid.poured.assign(count, 0);
         grid.striking.assign(count, 0);
         grid.obstructed.assign(count, 0);
@@ -711,8 +719,9 @@ std::vector<RiverGrid> findRiverGrids(const RiverNetwork &network,
                 const float height = grid.ground[cell];
                 const std::uint32_t point = nearestPoint(ground, x, z);
                 if (const auto left = leaves.find(point); left != leaves.end()) {
-                    const float level = left->second;
+                    const auto &[level, speed] = left->second;
                     grid.held[cell] = level == ShallowWater::Outlet ? level : std::max(level, height);
+                    grid.speeds[cell] = speed;
                     if (level > height)
                         grid.levels[cell] = level;
                     ends.push_back(cell);
@@ -747,8 +756,10 @@ std::vector<RiverGrid> findRiverGrids(const RiverNetwork &network,
                     grid.levels[cell] = level;
                     grid.refilled[cell] = level;
                     grid.runs[cell] = !leaves.empty() && channel[point];
-                    if (grid.runs[cell])
+                    if (grid.runs[cell]) {
                         grid.ways[cell] = wayAt(x, z);
+                        grid.speeds[cell] = speeds[point];
+                    }
                     if (row == 0 || column == 0 || row + 1 == grid.rows || column + 1 == grid.columns)
                         grid.cuts.push_back({x, z});
                 }
@@ -775,7 +786,7 @@ ShallowWater startWater(const RiverGrid &grid)
                 water.fill(column, row, grid.levels[cell]);
             if (!std::isnan(grid.refilled[cell]))
                 water.refill(column, row, grid.refilled[cell], grid.runs[cell]);
-            water.lead(column, row, grid.ways[cell]);
+            water.lead(column, row, grid.ways[cell], grid.speeds[cell]);
             water.pour(column, row, grid.poured[cell], grid.striking[cell]);
             water.obstruct(column, row, grid.obstructed[cell]);
         }
@@ -851,14 +862,21 @@ std::array<float, 2> wayDown(const RiverGrid &grid, std::span<const float> dista
 
 // Has the lake at a river's head drift to where its water leaves, by the shortest way through it: to
 // the nearest fall, if there are some. Refilling keeps it full. The river's channel has its own ways.
+// Where less leaves than usual, the lake drifts the slower for it.
 void leadLake(RiverGrid &grid, std::span<const std::size_t> ends)
 {
+    const float usual = ShallowWater::Settings().runsAt;
+    float speed = 0;
+    for (const std::size_t cell : ends)
+        speed = std::max(speed, grid.speeds[cell] > 0 ? grid.speeds[cell] : usual);
+    speed = std::min(speed, usual);
     const std::vector<float> distance = distancesTo(grid, ends);
     for (std::size_t cell = 0; cell < distance.size(); ++cell) {
         if (!(distance[cell] > 0 && distance[cell] < Unreached) || grid.runs[cell])
             continue;
         const std::array<float, 2> way = wayDown(grid, distance, cell);
         grid.ways[cell] = {way[0] * LakeDrifts, way[1] * LakeDrifts};
+        grid.speeds[cell] = speed;
     }
 }
 

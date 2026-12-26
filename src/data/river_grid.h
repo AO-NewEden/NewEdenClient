@@ -54,6 +54,9 @@ struct RiverGrid
     // channel, down to 0 beside it. Its water runs on that way, however level the planes are. The lake
     // at a river's head drifts in the same way, only slower, to the nearest place where it leaves.
     std::vector<std::array<float, 2>> ways;
+    // Metres a second that it runs at on that way, or leaves at in a cell that is an outlet: as its
+    // reach states it (RiverPath::speed). 0 for what ShallowWater::Settings have.
+    std::vector<float> speeds;
     std::vector<float> poured; // metres of water a second that a fall brings (see pourFall())
     std::vector<float> striking; // and all that strike the water, where not all of it stays: it foams
     // The share of the cell, from 0 up to less than 1, in which something stands out of the water that

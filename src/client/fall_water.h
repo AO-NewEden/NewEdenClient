@@ -41,8 +41,9 @@ struct WaterFall
     // Which river's water falls there, if the guide starts at that river's own lip (fallFrom());
     // -1 if it's the game's own.
     std::int32_t grid = -1;
-    // That river's water at the lip, which is what falls. Empty if it's the game's own: then as much
-    // comes as stands between the ground and the level there.
+    // The water at the lip, which is what falls: that river's, or as much as the placed fall states.
+    // Empty if nothing says how much: then as much comes as stands between the ground and the level
+    // there.
     std::vector<LipFlow> flow{};
 };
 

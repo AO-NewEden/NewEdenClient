@@ -34,6 +34,7 @@ public:
     // Whether a place in the world is inside the outline, at any height.
     bool contains(godot::Vector3 place) const;
     float level() const;
+    const godot::PackedVector2Array &outline() const; // x and z, in its own coordinates
 
     // Three corners for each triangle of its surface, in its own coordinates.
     godot::PackedVector3Array triangles() const;
@@ -46,7 +47,6 @@ protected:
 
 private:
     void changeCurve();
-    const godot::PackedVector2Array &outline() const; // x and z, in its own coordinates
 
     int m_kind = 0;
     bool m_standsStill = false;

@@ -217,34 +217,13 @@ RiverNetwork simplified(const RiverNetwork &network, float cellSize)
     return result;
 }
 
-// Square metres of water across a reach, in most places.
-float sectionOf(const RiverPath &reach, const PlayfieldGround &ground)
-{
-    constexpr int Samples = 9;
-    std::vector<float> sections;
-    for (const RiverPath::Point &point : reach.points) {
-        const float left = std::min(point.left, WidestRiver);
-        const float width = left + std::min(point.right, WidestRiver);
-        float depth = 0;
-        for (int i = 0; i < Samples; ++i) {
-            const float across = left - width * (float(i) + 0.5f) / Samples;
-            depth += std::max(point.level
-                                      - groundHeightAt(ground, point.x - point.way[1] * across,
-                                                       point.z + point.way[0] * across),
-                              0.0f);
-        }
-        sections.push_back(depth / Samples * width);
-    }
-    return middleOf(std::move(sections));
-}
-
 // Cubic metres a second in each reach. What comes to a fork is shared out among its branches, and
 // where branches meet it adds up again.
 std::vector<float> flowsOf(const RiverNetwork &network, const PlayfieldGround &ground)
 {
     std::vector<float> sections;
     for (const RiverPath &reach : network.reaches)
-        sections.push_back(sectionOf(reach, ground));
+        sections.push_back(sectionOf(reach, ground, WidestRiver));
     std::vector<std::optional<float>> flows(sections.size());
     const std::function<float(std::size_t)> flowOf = [&](std::size_t i) {
         if (flows[i])

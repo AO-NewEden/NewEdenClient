@@ -78,8 +78,9 @@ layout(set = 0, binding = 5, std430) buffer Time {
 // The level that a cell is refilled to; 1 if that only adds, plus half the share of the cell that
 // something thin fills; the metres that fall in a second; and the foam that those make in one.
 layout(set = 0, binding = 6, std430) readonly buffer Refilled { vec4 refilled[]; };
-// The way that a river takes there, along the columns and the rows; 0 where it's no river's.
-layout(set = 0, binding = 7, std430) readonly buffer Ways { vec2 ways[]; };
+// The way that a river takes there, along the columns and the rows, 0 where it's no river's; and how
+// fast it runs, or leaves if that's an outlet, 0 for as fast as the settings have it.
+layout(set = 0, binding = 7, std430) readonly buffer Ways { vec4 ways[]; };
 
 uint index_of(uint column, uint row)
 {
@@ -321,9 +322,10 @@ Sides across_rows(Sides sides)
 
 // Twice the speed that water of a depth leaves at, into an outlet: no faster than a wave runs in it,
 // or shallow water would be torn away.
-float leaving(float depth)
+float leaving(uint outlet, float depth)
 {
-	return 2.0 * min(s.leaves, sqrt(s.gravity * max(depth, 0.0)));
+	float speed = ways[outlet].z > 0.0 ? ways[outlet].z : s.leaves;
+	return 2.0 * min(speed, sqrt(s.gravity * max(depth, 0.0)));
 }
 
 // What a cell beside a held one adds to its speed, and in z that it does.
@@ -376,25 +378,25 @@ void main()
 	Sides up_sides = down_sides;
 	if (column > 0u) {
 		if (held[i - 1u] == OUTLET)
-			left_sides.speed_x -= leaving(here.depth.x);
+			left_sides.speed_x -= leaving(i - 1u, here.depth.x);
 		else
 			left_sides = sides_of[i - 1u];
 	}
 	if (column + 1u < s.columns) {
 		if (held[i + 1u] == OUTLET)
-			right_sides.speed_x += leaving(here.depth.y);
+			right_sides.speed_x += leaving(i + 1u, here.depth.y);
 		else
 			right_sides = sides_of[i + 1u];
 	}
 	if (row > 0u) {
 		if (held[i - s.columns] == OUTLET)
-			down_sides.speed_y -= leaving(here.depth.z);
+			down_sides.speed_y -= leaving(i - s.columns, here.depth.z);
 		else
 			down_sides = sides_of[i - s.columns];
 	}
 	if (row + 1u < s.rows) {
 		if (held[i + s.columns] == OUTLET)
-			up_sides.speed_y += leaving(here.depth.w);
+			up_sides.speed_y += leaving(i + s.columns, here.depth.w);
 		else
 			up_sides = sides_of[i + s.columns];
 	}
@@ -453,9 +455,11 @@ void main()
 			: s.gravity * s.roughness * s.roughness * pow(water.x, -4.0 / 3.0) * length(water.yz);
 	vec2 speed = (water.x * water.yz + taken * rate.yz) / (1.0 + taken * slowed) / depth;
 	// On along the river's course, where nothing else has it run: the deeper, the more.
-	float lacks = max(s.runs_at * length(ways[i]) - dot(speed, ways[i]), 0.0);
+	vec2 way = ways[i].xy;
+	float runs_at = ways[i].z > 0.0 ? ways[i].z : s.runs_at;
+	float lacks = max(runs_at * length(way) - dot(speed, way), 0.0);
 	float gains = taken * s.hurries * min(depth, 1.0);
-	speed += ways[i] * lacks * gains / (1.0 + gains);
+	speed += way * lacks * gains / (1.0 + gains);
 	// Only slowed, with all of its water kept.
 	float fast = length(speed);
 	if (fast > s.fastest)

@@ -48,6 +48,10 @@ struct RiverPath
     // The body's points at the playfield's edge that it runs out over, if it ends there: indices
     // into its points.
     std::vector<std::size_t> edge;
+    // Metres a second that its water runs at, and that it leaves its end at, so that as much runs
+    // through as somebody has stated; 0 for the usual speed.
+    float speed = 0;
+    float leaves = 0;
 };
 
 // Where reaches begin, end and meet.
@@ -77,5 +81,9 @@ struct RiverNetwork
 // LargeDrop is how many metres down the water below must lie for a reach to end in a fall.
 RiverNetwork findRiverNetwork(std::span<const WaterBody> bodies, const PlayfieldGround &ground,
                               float widest = 40, float largeDrop = 3);
+
+// Square metres of water across a reach, in most places. Water farther from its middle than widest
+// doesn't count.
+float sectionOf(const RiverPath &reach, const PlayfieldGround &ground, float widest = 40);
 
 } // namespace neweden

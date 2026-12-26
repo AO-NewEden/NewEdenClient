@@ -172,7 +172,12 @@ it from the original's data, but not the sea. You can add more with Add Child No
 A warning sign in the tree means that something doesn't fit, such as a river that ends nowhere or
 runs uphill. Point at the sign to read it.
 
-The client doesn't use these scenes yet.
+A river's or waterfall's Flow is in cubic metres a second. Water only runs where the ground is lower
+than its level, so a river that you move needs a bed there, or a higher level.
+
+The client takes a playfield's lakes, rivers and waterfalls from its scene, if there is one. Start it
+again to see your changes. It doesn't use the rest of the scene yet. It reports errors about missing
+scenery if the playfield isn't imported on your computer, but shows the water all the same.
 
 ## Convert textures
 

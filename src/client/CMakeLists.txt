@@ -25,6 +25,8 @@ add_library(neweden SHARED
     playfield_importer.h
     playfield_objects.cpp
     playfield_objects.h
+    playfield_scene.cpp
+    playfield_scene.h
     playfield_terrain.cpp
     playfield_terrain.h
     playfield_test.cpp

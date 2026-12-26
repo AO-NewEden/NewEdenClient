@@ -127,13 +127,14 @@ bool RiverWater::load(godot::RenderingDevice *device, const RiverGrid &grid,
     }
     const auto orFree = [](float level) { return std::isnan(level) ? Free : level; };
     std::vector<float> held;
-    std::vector<std::array<float, 4>> refilled; // as the kernels have it
+    std::vector<std::array<float, 4>> refilled, ways; // as the kernels have them
     for (std::size_t cell = 0; cell < grid.ground.size(); ++cell) {
         held.push_back(grid.held[cell] == ShallowWater::Outlet ? Outlet : orFree(grid.held[cell]));
         refilled.push_back({orFree(grid.refilled[cell]),
                             (grid.runs[cell] ? 1.0f : 0.0f) + grid.obstructed[cell] / 2,
                             grid.poured[cell],
                             std::sqrt(grid.striking[cell]) *ShallowWater::Settings().foamFromPouring});
+        ways.push_back({grid.ways[cell][0], grid.ways[cell][1], grid.speeds[cell], 0});
     }
 
     const auto buffer = [this](const godot::PackedByteArray &bytes) {
@@ -148,7 +149,7 @@ bool RiverWater::load(godot::RenderingDevice *device, const RiverGrid &grid,
     const godot::RID sidesBuffer = buffer(bytesOf(std::vector<float>(cells.size() * SidesFloats)));
     const godot::RID timeBuffer = buffer(bytesOf(std::vector<float>(4)));
     const godot::RID refilledBuffer = buffer(bytesOf(refilled));
-    const godot::RID waysBuffer = buffer(bytesOf(grid.ways));
+    const godot::RID waysBuffer = buffer(bytesOf(ways));
     const godot::PackedByteArray noGroups = bytesOf(std::vector<std::uint32_t>{0, 1, 1});
     m_groups = m_device->storage_buffer_create(std::uint32_t(noGroups.size()), noGroups,
                                                RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);

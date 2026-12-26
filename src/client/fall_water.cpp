@@ -395,8 +395,9 @@ bool FallWater::setUp(const WaterFall &falling, const std::shared_ptr<const Fall
     m_kernels = kernels;
     m_device = kernels->device;
     const PlayfieldGround &ground = kernels->ground;
-    // Simulated water already has its own width at the lip.
-    const FallGuide fall = falling.grid < 0 ? widenedLip(falling.guide, ground) : falling.guide;
+    // Simulated and placed water already has its own width at the lip.
+    const bool isStated = falling.grid >= 0 || !falling.flow.empty();
+    const FallGuide fall = isStated ? falling.guide : widenedLip(falling.guide, ground);
     m_look = waterLookOf(falling.still, playfield);
     m_vertexLook = waterVertexLookOf(falling.still, playfield);
     m_way = fall.way;

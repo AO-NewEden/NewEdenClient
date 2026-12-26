@@ -9,6 +9,7 @@
 #include "model_changes.h"
 #include "original_texture.h"
 #include "placed_objects.h"
+#include "playfield_scene.h"
 #include "playfield_terrain.h"
 #include "resource_database.h"
 #include "texture_cache.h"
@@ -117,11 +118,6 @@ godot::Ref<godot::Texture2DArray> saveTiles(const std::vector<godot::Ref<godot::
     return godot::ResourceLoader::get_singleton()->load(path);
 }
 
-godot::String sceneToEdit(std::uint32_t playfield)
-{
-    return godot::vformat("%s/%d.tscn", Playfields, playfield);
-}
-
 godot::Vector3 toGodot(const std::array<float, 3> &place)
 {
     return {place[0], place[1], -place[2]};
@@ -218,7 +214,7 @@ godot::String PlayfieldImporter::start()
         return godot::vformat("Can't read playfield %d: %s", m_playfield, text(error));
     m_name = *name;
     m_ground = std::move(*ground);
-    if (!godot::FileAccess::file_exists(sceneToEdit(m_playfield))) {
+    if (!godot::FileAccess::file_exists(playfieldScene(m_playfield))) {
         std::vector<FallOfKind> falls;
         for (WaterFall &fall : FallWater::findFalls(*water, m_ground))
             falls.push_back({fall.still, std::move(fall.guide)});
@@ -428,7 +424,7 @@ godot::String PlayfieldImporter::saveScenery()
 // The scene that people edit, unless there is one.
 godot::String PlayfieldImporter::makePlayfield() const
 {
-    const godot::String path = sceneToEdit(m_playfield);
+    const godot::String path = playfieldScene(m_playfield);
     if (godot::FileAccess::file_exists(path)) {
         godot::UtilityFunctions::print(godot::vformat("%s is kept as it is", path));
         return {};
