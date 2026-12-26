@@ -6,6 +6,7 @@
 #include "name_table.h"
 #include "playfield_ground.h"
 #include "playfield_objects.h"
+#include "water_layout.h"
 
 #include <godot_cpp/classes/node.hpp>
 #include <godot_cpp/classes/packed_scene.hpp>
@@ -21,14 +22,15 @@ namespace neweden {
 
 class ResourceDatabase;
 
-// Turns the ground and the placed objects of an outdoor playfield into a Godot scene that can be
-// edited, then closes the program. Start its scene with these options, after "--":
+// Turns the ground, the placed objects and the water of an outdoor playfield into a Godot scene that
+// can be edited, then closes the program. Start its scene with these options, after "--":
 //
 //   --game=<the game's folder> --playfield=<id>
 //
 // All that comes from the game goes into res://imported, and is replaced when it's imported again.
-// res://playfields/<id>.tscn is the scene to edit, which contains that scenery. It is only made if
-// there is none, and never written to again, so that nobody's changes are lost.
+// res://playfields/<id>.tscn is the scene to edit, which contains that scenery and a first version of
+// the water. It is only made if there is none, and never written to again, so that nobody's changes
+// are lost.
 class PlayfieldImporter : public godot::Node
 {
     GDCLASS(PlayfieldImporter, godot::Node)
@@ -48,6 +50,7 @@ private:
     godot::String saveGround();
     godot::String saveScenery();
     godot::String makePlayfield() const;
+    void addWater(godot::Node *root) const;
 
     void end(const godot::String &error);
 
@@ -55,6 +58,7 @@ private:
     std::string m_name; // of the playfield
     std::shared_ptr<const ResourceDatabase> m_database;
     PlayfieldGround m_ground;
+    WaterLayout m_water; // empty if there's a scene to edit already
     ObjectsToDraw m_objects;
     std::vector<PlacedName> m_names; // of the objects
     std::vector<char> m_isMisplaced; // which of them game/changes takes away

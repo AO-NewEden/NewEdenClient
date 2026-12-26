@@ -45,6 +45,7 @@ add_executable(neweden-data-tests
     texture_compressor_test.cpp
     toxic_glow_test.cpp
     water_bodies_test.cpp
+    water_layout_test.cpp
     water_mesh_test.cpp
     weather_test.cpp
 )

@@ -18,14 +18,28 @@
 #include "sea_surface.h"
 #include "startup_label.h"
 #include "underwater_view.h"
+#include "water_editor.h"
+#include "water_nodes.h"
 
 #include <gdextension_interface.h>
+#include <godot_cpp/classes/editor_plugin_registration.hpp>
 #include <godot_cpp/godot.hpp>
 
 void initialize_neweden(godot::ModuleInitializationLevel level)
 {
+    if (level == godot::MODULE_INITIALIZATION_LEVEL_EDITOR) {
+        GDREGISTER_INTERNAL_CLASS(neweden::WaterGizmos);
+        GDREGISTER_INTERNAL_CLASS(neweden::WaterEditor);
+        godot::EditorPlugins::add_by_type<neweden::WaterEditor>();
+        return;
+    }
     if (level != godot::MODULE_INITIALIZATION_LEVEL_SCENE)
         return;
+
+    // Water is placed in the editor.
+    GDREGISTER_CLASS(neweden::Lake);
+    GDREGISTER_CLASS(neweden::River);
+    GDREGISTER_CLASS(neweden::Waterfall);
 
     // Runtime classes do nothing while a scene is open in the editor.
     GDREGISTER_RUNTIME_CLASS(neweden::DisplayTransformEffect);

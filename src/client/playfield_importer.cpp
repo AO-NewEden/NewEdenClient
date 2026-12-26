@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "playfield_importer.h"
 
+#include "biome.h"
 #include "dds_file.h"
 #include "dds_image.h"
+#include "fall_water.h"
 #include "misplaced.h"
 #include "model_changes.h"
 #include "original_texture.h"
@@ -10,7 +12,9 @@
 #include "playfield_terrain.h"
 #include "resource_database.h"
 #include "texture_cache.h"
+#include "water_nodes.h"
 
+#include <godot_cpp/classes/curve3d.hpp>
 #include <godot_cpp/classes/dir_access.hpp>
 #include <godot_cpp/classes/file_access.hpp>
 #include <godot_cpp/classes/image_texture.hpp>
@@ -24,6 +28,7 @@
 #include <godot_cpp/variant/utility_functions.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -112,6 +117,22 @@ godot::Ref<godot::Texture2DArray> saveTiles(const std::vector<godot::Ref<godot::
     return godot::ResourceLoader::get_singleton()->load(path);
 }
 
+godot::String sceneToEdit(std::uint32_t playfield)
+{
+    return godot::vformat("%s/%d.tscn", Playfields, playfield);
+}
+
+godot::Vector3 toGodot(const std::array<float, 3> &place)
+{
+    return {place[0], place[1], -place[2]};
+}
+
+// To the centimetre: these are numbers that people read.
+float tidy(float metres)
+{
+    return std::round(metres * 100) / 100;
+}
+
 // Adds a node that is saved with the scene.
 void add(godot::Node *root, godot::Node *parent, godot::Node *child)
 {
@@ -192,10 +213,18 @@ godot::String PlayfieldImporter::start()
     const auto groundRecord =
             name ? m_database->read(RecordType::Ground, m_playfield, error) : std::nullopt;
     auto ground = groundRecord ? readPlayfieldGround(*groundRecord, error) : std::nullopt;
-    if (!ground)
+    const auto water = ground ? readPlayfieldWater(*record, error) : std::nullopt;
+    if (!water)
         return godot::vformat("Can't read playfield %d: %s", m_playfield, text(error));
     m_name = *name;
     m_ground = std::move(*ground);
+    if (!godot::FileAccess::file_exists(sceneToEdit(m_playfield))) {
+        std::vector<FallOfKind> falls;
+        for (WaterFall &fall : FallWater::findFalls(*water, m_ground))
+            falls.push_back({fall.still, std::move(fall.guide)});
+        m_water = layOutWater(findWaterBodies(markSteepWater(*water), m_ground), falls, m_ground,
+                              isInland(m_playfield) ? SeaMap() : findSea(m_ground, *water));
+    }
 
     const godot::String problem = readObjects(folder);
     if (!problem.is_empty())
@@ -399,24 +428,92 @@ godot::String PlayfieldImporter::saveScenery()
 // The scene that people edit, unless there is one.
 godot::String PlayfieldImporter::makePlayfield() const
 {
-    const godot::String path = godot::vformat("%s/%d.tscn", Playfields, m_playfield);
+    const godot::String path = sceneToEdit(m_playfield);
     if (godot::FileAccess::file_exists(path)) {
         godot::UtilityFunctions::print(godot::vformat("%s is kept as it is", path));
         return {};
     }
-    const godot::String name = text(m_name).strip_edges().validate_node_name();
-    const auto file = godot::FileAccess::open(path, godot::FileAccess::WRITE);
-    if (file.is_null()
-        || !file->store_string(godot::vformat(
-                "[gd_scene format=3]\n\n"
-                "[ext_resource type=\"PackedScene\" path=\"%s/%d.scn\" id=\"scenery\"]\n\n"
-                "[node name=\"%s\" type=\"Node3D\"]\n\n"
-                "[node name=\"Scenery\" parent=\".\" instance=ExtResource(\"scenery\")]\n\n"
-                "[editable path=\"Scenery\"]\n",
-                Sceneries, m_playfield, name)))
-        return godot::vformat("Can't write %s", path);
-    godot::UtilityFunctions::print(godot::vformat("Made %s", path));
-    return {};
+    const godot::Ref<godot::PackedScene> scenery = godot::ResourceLoader::get_singleton()->load(
+            godot::vformat("%s/%d.scn", Sceneries, m_playfield));
+    if (scenery.is_null())
+        return "Can't open the scenery that was just made";
+    auto *root = memnew(godot::Node3D);
+    root->set_name(text(m_name).strip_edges().validate_node_name());
+    addWater(root); // first, as nobody would find it below thousands of objects
+    godot::Node *instance = scenery->instantiate(godot::PackedScene::GEN_EDIT_STATE_INSTANCE);
+    add(root, root, instance);
+    root->set_editable_instance(instance, true);
+    const godot::String problem = saveScene(root, path);
+    memdelete(root);
+    if (problem.is_empty())
+        godot::UtilityFunctions::print(godot::vformat(
+                "Made %s, with %d lakes, %d rivers and %d waterfalls", path,
+                std::int64_t(m_water.lakes.size()), std::int64_t(m_water.rivers.size()),
+                std::int64_t(m_water.falls.size())));
+    return problem;
+}
+
+void PlayfieldImporter::addWater(godot::Node *root) const
+{
+    auto *all = memnew(godot::Node3D);
+    all->set_name("Water");
+    add(root, root, all);
+    const auto addNamed = [&](godot::Node *node, const char *kind, std::size_t i) {
+        node->set_name(godot::vformat("%s %d", kind, std::int64_t(i + 1)));
+        add(root, all, node);
+    };
+    for (std::size_t i = 0; i < m_water.lakes.size(); ++i) {
+        const LaidLake &laid = m_water.lakes[i];
+        // The node is in the middle, so that it can be found and turned.
+        godot::Rect2 box({laid.outline[0][0], -laid.outline[0][1]}, {});
+        for (const std::array<float, 2> &corner : laid.outline)
+            box = box.expand({corner[0], -corner[1]});
+        const godot::Vector3 middle(std::round(box.get_center().x), laid.level,
+                                    std::round(box.get_center().y));
+        godot::Ref<godot::Curve3D> curve;
+        curve.instantiate();
+        for (const std::array<float, 2> &corner : laid.outline)
+            curve->add_point(toGodot({corner[0], laid.level, corner[1]}) - middle);
+        curve->set_closed(true);
+        auto *lake = memnew(Lake);
+        lake->set_position(middle);
+        lake->set_curve(curve);
+        lake->setKind(int(laid.kind));
+        lake->setStandsStill(laid.standsStill);
+        addNamed(lake, "Lake", i);
+    }
+    for (std::size_t i = 0; i < m_water.rivers.size(); ++i) {
+        const LaidRiver &laid = m_water.rivers[i];
+        const godot::Vector3 start = toGodot(laid.points.front().place);
+        godot::Ref<godot::Curve3D> curve;
+        curve.instantiate();
+        godot::PackedFloat32Array widths;
+        for (const LaidRiver::Point &point : laid.points) {
+            curve->add_point(toGodot(point.place) - start, toGodot(point.before),
+                             toGodot(point.after));
+            widths.push_back(tidy(point.width));
+        }
+        auto *river = memnew(River);
+        river->set_position(start);
+        river->set_curve(curve);
+        river->setWidths(widths);
+        river->setKind(int(laid.kind));
+        river->setFlow(tidy(laid.flow));
+        river->setRunsOut(laid.runsOut);
+        addNamed(river, "River", i);
+    }
+    for (std::size_t i = 0; i < m_water.falls.size(); ++i) {
+        const LaidFall &laid = m_water.falls[i];
+        auto *fall = memnew(Waterfall);
+        fall->set_position(toGodot(laid.lip));
+        fall->set_rotation({0, std::atan2(-laid.way[0], laid.way[1]), 0});
+        fall->setWidth(tidy(laid.width));
+        fall->setDrop(tidy(laid.drop));
+        fall->setReach(tidy(laid.reach));
+        fall->setKind(int(laid.kind));
+        fall->setFlow(tidy(laid.flow));
+        addNamed(fall, "Waterfall", i);
+    }
 }
 
 } // namespace neweden

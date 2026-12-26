@@ -89,6 +89,8 @@ add_library(neweden-data STATIC
     toxic_glow.h
     water_bodies.cpp
     water_bodies.h
+    water_layout.cpp
+    water_layout.h
     water_mesh.cpp
     water_mesh.h
     weather.cpp

@@ -146,8 +146,8 @@ separate 38213 part 7
 
 ## Edit a playfield
 
-An outdoor playfield can be imported as a Godot scene, with its ground and every placed object as a
-node with the original's name:
+An outdoor playfield can be imported as a Godot scene, with its ground, its water, and every placed
+object as a node with the original's name:
 
 ```sh
 godot --headless --path game res://import.tscn -- --game=<game folder> --playfield=670
@@ -159,7 +159,20 @@ replaced when you import again. Your changes are saved in `game/playfields/<play
 importer makes that file if it's missing, and never changes it afterwards. To move the view to an
 object, select it in the scene's tree and press F over the view.
 
-The client doesn't use these scenes yet, and they have no water so far.
+The water is under `Water`, at the top of the scene's tree. The importer works out a first version of
+it from the original's data, but not the sea. You can add more with Add Child Node:
+
+- **Lake**: draw its outline with the path tools above the view, roughly on the land around it. The
+  height of the node is the level of the water, which lies wherever the ground inside is lower.
+- **River**: draw its path in the direction it runs. The red handles set its width at each point. An
+  end that you move close to a lake, another river or a waterfall joins it.
+- **Waterfall**: put it on the edge, at the level of the water. The red handles set its width and
+  where it lands.
+
+A warning sign in the tree means that something doesn't fit, such as a river that ends nowhere or
+runs uphill. Point at the sign to read it.
+
+The client doesn't use these scenes yet.
 
 ## Convert textures
 

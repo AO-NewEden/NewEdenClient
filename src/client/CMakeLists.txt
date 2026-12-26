@@ -48,6 +48,10 @@ add_library(neweden SHARED
     startup_label.h
     underwater_view.cpp
     underwater_view.h
+    water_editor.cpp
+    water_editor.h
+    water_nodes.cpp
+    water_nodes.h
 )
 
 target_compile_features(neweden PRIVATE cxx_std_20)
