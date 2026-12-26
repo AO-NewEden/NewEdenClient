@@ -4,15 +4,13 @@
 #include "aurora.h"
 #include "background_work.h"
 #include "cirrus_map.h"
-#include "mipmaps.h"
-#include "model.h"
 #include "sand_storm.h"
 #include "snow_fall.h"
-#include "sky_dome.h"
 #include "weather.h"
 
 #include <godot_cpp/classes/environment.hpp>
 #include <godot_cpp/classes/geometry_instance3d.hpp>
+#include <godot_cpp/classes/image.hpp>
 #include <godot_cpp/classes/light3d.hpp>
 #include <godot_cpp/classes/node3d.hpp>
 #include <godot_cpp/classes/shader_material.hpp>
@@ -27,8 +25,6 @@
 #include <vector>
 
 namespace neweden {
-
-class ResourceDatabase;
 
 // Rubi-Ka's sky, and the light it gives: two suns, three moons of different colours, the rings, and
 // the original game's stars. It follows the player's own clock, see sky_motion.h.
@@ -76,16 +72,11 @@ public:
     // The large sun's light, as it's turned and lit now; null before the sky is shown.
     const godot::Light3D *sunLight() const { return m_sun.node; }
 
-    // Starts to prepare the stars in the background. What can't be read is left out, with a warning.
-    void prepare(const ResourceDatabase &database);
-
-    std::size_t count() const { return m_work ? m_work->count() : 0; }
-    std::size_t done() const { return m_work ? m_work->done() : 0; }
-    bool isFinished() const { return !m_work || m_work->isFinished(); }
-
-    // Shows it in a world with sky.gdshader, once it's finished, as it is above a playfield. Returns
-    // false if that, a light, the sand or the aurora is missing.
-    bool showIn(const godot::WorldEnvironment &world, std::uint32_t playfield);
+    // Shows it in a world with sky.gdshader, as it is above a playfield. The pictures are those of
+    // SkyPictures; without one of them, there are no stars or no moons. Returns false if the shader, a
+    // light, the sand or the aurora is missing.
+    bool showIn(const godot::WorldEnvironment &world, std::uint32_t playfield,
+                const godot::Ref<godot::Image> &stars, const godot::Ref<godot::Image> &moon);
 
     void _process(double seconds) override;
 
@@ -132,12 +123,7 @@ private:
     Light m_smallSun;
     std::array<Light, 3> m_moons; // in the order of SkyState::moons
 
-    std::optional<Model> m_stars;
-    std::optional<TextureImage> m_starPicture;
-    std::optional<TextureImage> m_moonPicture;
-    std::optional<SkyPainter> m_painter;
-    std::vector<std::byte> m_map;
-    std::unique_ptr<BackgroundWork> m_work; // after all that it uses
+    bool m_hasMoons = false;
 
     // The clouds are painted when some form, as most of the time there are none.
     std::optional<CirrusKind> m_clouds; // the kind that is painted, or being painted

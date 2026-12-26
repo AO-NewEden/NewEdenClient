@@ -32,11 +32,15 @@ public:
     // error if it can't be drawn.
     bool load(PlayfieldGround ground, const GroundTextures &textures, std::string &error);
 
+    // For ground that a scene draws already, with this material.
+    void use(PlayfieldGround ground, const godot::Ref<godot::ShaderMaterial> &material);
+
     // The middle of the playfield, on the ground.
     godot::Vector3 middle() const;
 
     // Covers the ground with snow, as much as the map from createSnowTexture() allows, and where
-    // the sky-depth map shows nothing above it (see SkyDepth). Call it after load().
+    // the sky-depth map shows nothing above it (see SkyDepth). Call it after load() or
+    // use().
     void showSnow(const godot::Ref<godot::Texture2D> &snow);
 
 protected:

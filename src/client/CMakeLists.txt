@@ -19,8 +19,11 @@ add_library(neweden SHARED
     ground_tiles.h
     liquid_surface.cpp
     liquid_surface.h
+    object_look.cpp
+    object_look.h
     object_textures.cpp
     object_textures.h
+    packed_bytes.h
     playfield_importer.cpp
     playfield_importer.h
     playfield_objects.cpp
@@ -44,6 +47,8 @@ add_library(neweden SHARED
     sea_surface.h
     sky_depth.cpp
     sky_depth.h
+    sky_pictures.cpp
+    sky_pictures.h
     snow_fall.cpp
     snow_fall.h
     startup_label.cpp

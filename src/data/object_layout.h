@@ -8,7 +8,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <map>
 #include <span>
 #include <vector>
 
@@ -36,20 +35,34 @@ struct PlacedModel
     Placement placement;
 };
 
-// Notes which objects have to be drawn before the water: those that are seen through it, such as
-// plants in a pond, and those it may mirror, such as palms around a dark oasis. Things that only
-// lie on the water, such as mist, don't count. Objects whose model isn't listed are left alone.
-void markObjectsAtWater(std::span<PlacedObject> objects,
-                        const std::map<std::uint32_t, Model> &models,
-                        std::span<const WaterTriangle> water, Biome biome, const SeaMap &sea);
+// How many times larger than its model an object is, along the model's axis where that is most.
+float largestScale(const Placement &placement);
 
-// Objects that look the same, with the same model and the same swapped textures, and stand in the
-// same square of the playfield, with the same beforeWater. They can be drawn together.
+// Whether an object's leaves are drawn before the water, instead of blended with what is behind them,
+// or both.
+enum class BeforeWater { No, Only, Also };
+
+// Says for each object whether it has to be drawn before the water: those that are seen through it, such
+// as plants in a pond, and those it may mirror, such as palms around a dark oasis. Things that only
+// lie on the water, such as mist, don't count. Neither do objects without a model.
+std::vector<BeforeWater> findObjectsAtWater(std::span<const PlacedModel> objects,
+                                            std::span<const WaterTriangle> water, Biome biome,
+                                            const SeaMap &sea);
+
+// An object to draw. Those with the same look only differ in where they stand.
+struct LaidObject
+{
+    std::size_t look = 0;
+    Placement placement;
+    BeforeWater beforeWater = BeforeWater::No;
+};
+
+// Objects with the same look and the same beforeWater that stand in the same square of the
+// playfield. They can be drawn together.
 struct ObjectGroup
 {
-    std::uint32_t model = 0;
-    std::vector<PlacedObject::TextureSwap> textures;
-    PlacedObject::BeforeWater beforeWater = PlacedObject::BeforeWater::No;
+    std::size_t look = 0;
+    BeforeWater beforeWater = BeforeWater::No;
     std::int32_t column = 0; // of the square, counted from x = 0 in steps of its side
     std::int32_t row = 0; // the same along z
     std::vector<std::size_t> objects; // indexes into the list that was grouped
@@ -57,7 +70,7 @@ struct ObjectGroup
 
 // Every object goes into exactly one group, in squares with the given side, in metres. Groups come in
 // a fixed order, and so do the objects in each.
-std::vector<ObjectGroup> groupObjects(const std::vector<PlacedObject> &objects, float side);
+std::vector<ObjectGroup> groupObjects(std::span<const LaidObject> objects, float side);
 
 // The column or row of the large square that a small one lies in, when a large square is count
 // small ones wide.

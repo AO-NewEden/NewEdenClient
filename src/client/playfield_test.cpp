@@ -39,6 +39,7 @@
 #include <godot_cpp/classes/rd_texture_view.hpp>
 #include <godot_cpp/classes/rendering_device.hpp>
 #include <godot_cpp/classes/rendering_server.hpp>
+#include <godot_cpp/classes/resource_loader.hpp>
 #include <godot_cpp/classes/time.hpp>
 #include <godot_cpp/classes/world_environment.hpp>
 #include <godot_cpp/variant/callable_method_pointer.hpp>
@@ -150,27 +151,94 @@ void PlayfieldTest::_process(double)
             water->setLight(m_sky->daylight(), m_sky->sunLight());
         return;
     }
+    godot::String error;
+    if (!isLoaded(error) && error.is_empty())
+        return;
+    if (error.is_empty())
+        error = finish();
+    m_tiles.reset();
+    m_objectTextures.reset();
+    m_skyPictures.reset();
+    m_groundMaterial.unref();
+    m_stars.unref();
+    m_moon.unref();
+    m_objects = {};
+    m_scenery = {};
+    m_loading = false;
+    showEnd(error);
+}
+
+bool PlayfieldTest::isLoaded(godot::String &error)
+{
+    if (m_opensScene) {
+        using Loader = godot::ResourceLoader;
+        godot::Array progress;
+        if (Loader::get_singleton()->load_threaded_get_status(
+                    playfieldScene(std::uint32_t(m_playfield)), progress)
+            == Loader::THREAD_LOAD_IN_PROGRESS) {
+            showProgress("the playfield", std::size_t(float(progress[0]) * 100), 100);
+            return false;
+        }
+        m_opensScene = false;
+        const godot::String problem = takeScene();
+        if (problem.is_empty())
+            return true;
+        if (m_gameFolder.is_empty()) {
+            error = problem;
+            return false;
+        }
+        godot::UtilityFunctions::push_warning(problem
+                                              + godot::String(" It's drawn from the game's files."));
+        error = startFromGame();
+        return false;
+    }
+    if (!m_tiles)
+        return true;
     if (!m_tiles->isFinished()) {
         showProgress("ground textures", m_tiles->done(), m_tiles->count());
-        return;
+        return false;
     }
     if (!m_objectTextures)
         m_objectTextures = std::make_unique<ObjectTextures>(m_database, *m_textureCache,
                                                             m_objects.textures);
     if (!m_objectTextures->isFinished()) {
         showProgress("object textures", m_objectTextures->done(), m_objectTextures->count());
-        return;
+        return false;
     }
-    if (!m_sky->isFinished()) {
-        showProgress("the night sky", m_sky->done(), m_sky->count());
-        return;
+    if (!m_skyPictures->isFinished()) {
+        showProgress("the night sky", m_skyPictures->done(), m_skyPictures->count());
+        return false;
     }
-    const godot::String error = finish();
-    m_tiles.reset();
-    m_objectTextures.reset();
-    m_objects = {};
-    m_loading = false;
-    showEnd(error);
+    m_scenery = createScenery(m_objects, m_objectTextures->textures());
+    m_stars = m_skyPictures->stars();
+    m_moon = m_skyPictures->moon();
+    return true;
+}
+
+// Takes what the imported playfield's scene holds, once that is loaded.
+godot::String PlayfieldTest::takeScene()
+{
+    auto *loader = godot::ResourceLoader::get_singleton();
+    const auto id = std::uint32_t(m_playfield);
+    godot::String error;
+    auto scene = openPlayfield(loader->load_threaded_get(playfieldScene(id)), error);
+    if (!scene)
+        return godot::vformat("Playfield %d can't be shown as it was imported: %s.", m_playfield,
+                              error);
+    m_ground = std::move(scene->ground);
+    m_groundMaterial = scene->groundMaterial;
+    m_water = std::move(scene->liquids);
+    m_layout = std::move(scene->water);
+    m_scenery = std::move(scene->scenery);
+    add_child(scene->rest);
+    for (const auto &[picture, path] : {std::pair(&m_stars, SkyStars), std::pair(&m_moon, SkyMoon)}) {
+        if (loader->exists(path))
+            *picture = loader->load(path);
+        if (picture->is_null())
+            godot::UtilityFunctions::push_warning(
+                    godot::vformat("%s is missing from the sky. Import a playfield again.", path));
+    }
+    return {};
 }
 
 void PlayfieldTest::showProgress(const godot::String &what, std::size_t done, std::size_t count)
@@ -204,10 +272,10 @@ bool PlayfieldTest::hasSnow(std::uint32_t playfield) const
 }
 
 // Objects are left out, with a warning, if their file can't be read.
-void PlayfieldTest::readObjects(const godot::String &gameFolder)
+void PlayfieldTest::readObjects()
 {
     const std::filesystem::path path = toPath(
-            gameFolder.path_join(godot::vformat("cd_image/data/statels/%d.pf", m_playfield)));
+            m_gameFolder.path_join(godot::vformat("cd_image/data/statels/%d.pf", m_playfield)));
     std::ifstream file(path, std::ios::binary);
     const std::string contents{std::istreambuf_iterator<char>(file), {}};
     std::string error = "it can't be opened";
@@ -251,11 +319,9 @@ void PlayfieldTest::showEnd(const godot::String &error)
         set_process(false);
 }
 
-// Reads the playfield, and starts loading its ground textures in the background.
+// Reads the options, and starts loading the playfield in the background.
 godot::String PlayfieldTest::start()
 {
-    godot::String folder;
-    godot::String installed;
     m_playfield = NewlandDesert;
     m_sky = get_node<RubiKaSky>("Sky");
     if (!m_sky)
@@ -263,9 +329,9 @@ godot::String PlayfieldTest::start()
     for (const godot::String &argument : godot::OS::get_singleton()->get_cmdline_user_args()) {
         const godot::String value = argument.get_slice("=", 1);
         if (argument.begins_with("--game=")) {
-            folder = argument.trim_prefix("--game=");
+            m_gameFolder = argument.trim_prefix("--game=");
         } else if (argument.begins_with("--textures=")) {
-            installed = argument.trim_prefix("--textures=");
+            m_installedTextures = argument.trim_prefix("--textures=");
         } else if (argument.begins_with("--playfield=") && value.is_valid_int()) {
             m_playfield = value.to_int();
         } else if (argument.begins_with("--view=") && value.split_floats(",").size() == 5) {
@@ -297,18 +363,30 @@ godot::String PlayfieldTest::start()
             return godot::vformat("Unknown option: %s", argument);
         }
     }
-    if (folder.is_empty())
-        return "Start the client with: -- --game=<the folder of your Anarchy Online installation>";
+    if (m_playfield < 0 || m_playfield > UINT32_MAX)
+        return godot::vformat("There is no playfield %d", m_playfield);
 
     m_startTime = godot::Time::get_singleton()->get_ticks_msec();
+    const auto id = std::uint32_t(m_playfield);
+    // In one thread, as Godot 4.7 leaks an object for many of the files when it uses several.
+    m_opensScene = isImported(id)
+            && godot::ResourceLoader::get_singleton()->load_threaded_request(
+                       playfieldScene(id), "PackedScene", false)
+                    == godot::OK;
+    return m_opensScene ? godot::String() : startFromGame();
+}
+
+// Reads the playfield from the game's files, and starts loading its ground textures.
+godot::String PlayfieldTest::startFromGame()
+{
+    if (m_gameFolder.is_empty())
+        return "Start the client with: -- --game=<the folder of your Anarchy Online installation>";
     std::string error;
-    m_database = ResourceDatabase::open(toPath(folder.path_join("cd_image/data/db")), error);
+    m_database = ResourceDatabase::open(toPath(m_gameFolder.path_join("cd_image/data/db")), error);
     const std::shared_ptr<const ResourceDatabase> &database = m_database;
     if (!database)
         return godot::vformat("Can't read the game's database: %s", text(error));
-    if (m_playfield < 0 || m_playfield > UINT32_MAX)
-        return godot::vformat("There is no playfield %d", m_playfield);
-    m_sky->prepare(*database);
+    m_skyPictures = std::make_unique<SkyPictures>(*database);
 
     const auto id = std::uint32_t(m_playfield);
     const auto groundRecord = database->read(RecordType::Ground, id, error);
@@ -320,13 +398,13 @@ godot::String PlayfieldTest::start()
     m_ground = std::move(*ground);
     m_water = std::move(*water);
     m_layout = readPlacedWater(id);
-    readObjects(folder);
+    readObjects();
 
     const auto *system = godot::OS::get_singleton();
-    if (installed.is_empty())
-        installed = system->get_executable_path().get_base_dir().path_join("textures");
+    if (m_installedTextures.is_empty())
+        m_installedTextures = system->get_executable_path().get_base_dir().path_join("textures");
     m_textureCache.emplace(toPath(system->get_cache_dir().path_join("NewEdenClient/textures")),
-                           toPath(installed));
+                           toPath(m_installedTextures));
     m_textureCache->removeLeftovers();
     m_tiles = std::make_unique<GroundTiles>(database, *m_textureCache, m_ground.tileTextures);
     return {};
@@ -575,7 +653,7 @@ bool PlayfieldTest::startFalls(const Rivers &rivers, std::vector<WaterFall> fall
     return true;
 }
 
-// Draws the playfield, once its ground textures are ready.
+// Draws the playfield, once all of it is loaded.
 godot::String PlayfieldTest::finish()
 {
     auto *terrain = get_node<PlayfieldTerrain>("Terrain");
@@ -586,6 +664,7 @@ godot::String PlayfieldTest::finish()
     const auto *world = get_node<godot::WorldEnvironment>("WorldEnvironment");
     if (!terrain || !liquids || !sea || !objects || !camera || !world)
         return "The test scene is incomplete";
+    objects->addLamps(m_scenery.lamps);
     // Only the player's view goes to the screen; the sky depth camera's data stays as it is.
     godot::Ref<godot::Compositor> compositor;
     compositor.instantiate();
@@ -597,12 +676,10 @@ godot::String PlayfieldTest::finish()
     std::string error;
     const float cellSize = m_ground.cellSize;
     const auto id = std::uint32_t(m_playfield);
-    const Biome biome = biomeOf(id);
-    const auto textures = m_tiles->textures(error);
     std::vector<PlacedModel> statics;
-    statics.reserve(m_objects.objects.size());
-    for (const PlacedObject &object : m_objects.objects)
-        statics.push_back({&m_objects.models.at(object.model), placementOf(object)});
+    statics.reserve(m_scenery.objects.size());
+    for (const LaidObject &object : m_scenery.objects)
+        statics.push_back({m_scenery.looks[object.look].shape.get(), object.placement});
     const SeaMap seaMap = isInland(id) ? SeaMap() : findSea(m_ground, m_water, statics);
     // Water is a volume, from each body's level down to the ground. Where it is, how high it stands and
     // which way it runs comes from the playfield's scene.
@@ -622,7 +699,13 @@ godot::String PlayfieldTest::finish()
         falls = FallWater::findFalls(m_water, m_ground);
     }
     const std::vector<WaterBody> &bodies = placed.bodies;
-    markObjectsAtWater(m_objects.objects, m_objects.models, m_water, biome, seaMap);
+    const std::vector<BeforeWater> atWater =
+            findObjectsAtWater(statics, m_water, biomeOf(id), seaMap);
+    for (std::size_t i = 0; i < atWater.size(); ++i) {
+        BeforeWater &marked = m_scenery.objects[i].beforeWater; // as the scene says
+        if (atWater[i] == BeforeWater::Only || marked == BeforeWater::No)
+            marked = atWater[i];
+    }
     // Seen from inside a body of water, all is water.
     auto *underwater = memnew(UnderwaterView);
     add_child(underwater);
@@ -655,16 +738,22 @@ godot::String PlayfieldTest::finish()
         });
         snow = findSnowFree(m_ground, shown, seaMap);
     }
-    if (!textures || !sea->load(seaMap, cellSize, error)
+    if (!sea->load(seaMap, cellSize, error)
         || !liquids->load(mesh, rivers.picture, feet, m_water, m_ground, id, seaMap, sea->map(),
-                          hasSnow(id), error)
-        || !terrain->load(std::move(m_ground), *textures, error))
+                          hasSnow(id), error))
         return godot::vformat("Can't draw playfield %d: %s", m_playfield, text(error));
+    if (m_tiles) {
+        const auto textures = m_tiles->textures(error);
+        if (!textures || !terrain->load(std::move(m_ground), *textures, error))
+            return godot::vformat("Can't draw playfield %d: %s", m_playfield, text(error));
+    } else {
+        terrain->use(std::move(m_ground), m_groundMaterial);
+    }
     for (std::size_t i = 0; i < m_shownWaters.size(); ++i)
         m_shownWaters[i]->drawAsSheet(cuts[i], mesh, rivers.picture, liquids->waterMaterial());
     const godot::Ref<godot::Texture2D> snowCover = createSnowTexture(snow);
     terrain->showSnow(snowCover);
-    objects->load(m_objects, m_objectTextures->textures(), snowCover);
+    objects->load(m_scenery, snowCover);
     if (snowCover.is_valid()) {
         auto *skyDepth = get_node<SkyDepth>("SkyDepth");
         if (!skyDepth)
@@ -674,7 +763,7 @@ godot::String PlayfieldTest::finish()
     }
     m_shownObjects = objects;
     m_sky->setWhiteChristmas(!snow.snow.empty());
-    if (!m_sky->showIn(*world, id))
+    if (!m_sky->showIn(*world, id, m_stars, m_moon))
         return "The test scene's sky is incomplete";
 
     if (auto *flying = godot::Object::cast_to<FlyCamera>(camera))

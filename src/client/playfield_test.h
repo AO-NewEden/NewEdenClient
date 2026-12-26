@@ -3,6 +3,7 @@
 
 #include "fall_water.h"
 #include "ground_tiles.h"
+#include "object_look.h"
 #include "object_textures.h"
 #include "placed_water.h"
 #include "playfield_ground.h"
@@ -11,6 +12,7 @@
 #include "river_grid.h"
 #include "rubi_ka_sky.h"
 #include "sea_map.h"
+#include "sky_pictures.h"
 #include "water_layout.h"
 
 #include <godot_cpp/classes/node3d.hpp>
@@ -32,6 +34,9 @@ namespace neweden {
 //   --cirrus=<from 0 to 1> --cirrus-kind=<bands or feathers> --storm=<from 0 to 1>
 //   --aurora=<ribbons, curtains, fan, violet, crimson, or cycle for one after the other>
 //   --fall-water=<particles that carry each waterfall's water>
+//
+// A playfield that was imported (see PlayfieldImporter) is shown as its scene is now, and needs no
+// --game. Others are drawn from the game's own files.
 //
 // Without --textures, it looks for a folder "textures" next to the program. The sky follows the
 // computer's clock, or starts at the time, see RubiKaSky::setTime(). It moves that many times as fast
@@ -67,7 +72,13 @@ private:
 
     // These return what went wrong, or nothing.
     godot::String start();
+    godot::String startFromGame();
+    godot::String takeScene();
     godot::String finish();
+
+    // Whether all that was started is loaded. Shows how far it is, and starts what comes next. Sets
+    // error if it can't go on.
+    bool isLoaded(godot::String &error);
 
     // These return false and set error if they can't.
     bool startRivers(const PlacedWater &water, std::span<const PlacedModel> statics, const SeaMap &sea,
@@ -75,7 +86,7 @@ private:
     bool startFalls(const Rivers &rivers, std::vector<WaterFall> falls,
                     std::vector<FallFoot> &feet, std::string &error);
 
-    void readObjects(const godot::String &gameFolder);
+    void readObjects();
     bool hasSnow(std::uint32_t playfield) const;
     void showProgress(const godot::String &what, std::size_t done, std::size_t count);
     void showEnd(const godot::String &error);
@@ -89,18 +100,28 @@ private:
     std::uint32_t m_fallWater = 4000; // particles of simulated water on each fall
     godot::Ref<godot::Texture2DRD> m_riverTexture; // what all rivers draw their water into
     std::uint64_t m_startTime = 0;
+    godot::String m_gameFolder; // empty if it isn't known
+    godot::String m_installedTextures;
+
+    // Only while loading
+    bool m_loading = false;
+    PlayfieldGround m_ground;
+    std::vector<WaterTriangle> m_water; // the game's own; of an imported one, only lava and the sea
+    std::optional<WaterLayout> m_layout; // the water placed in the playfield's scene, if it has one
+    Scenery m_scenery;
+    godot::Ref<godot::Image> m_stars; // see SkyPictures
+    godot::Ref<godot::Image> m_moon;
+    // An imported playfield
+    bool m_opensScene = false;
+    godot::Ref<godot::ShaderMaterial> m_groundMaterial;
+    // One from the game's files. The object textures start once the ground's are done, so that they
+    // don't share the cores.
     std::shared_ptr<const ResourceDatabase> m_database;
     std::optional<TextureCache> m_textureCache;
-    PlayfieldGround m_ground;
-    std::vector<WaterTriangle> m_water; // the game's own
-    std::optional<WaterLayout> m_layout; // the water placed in the playfield's scene, if it has one
     ObjectsToDraw m_objects;
-
-    // Only while loading. The object textures start once the ground's are done, so that they don't
-    // share the cores.
+    std::unique_ptr<SkyPictures> m_skyPictures;
     std::unique_ptr<GroundTiles> m_tiles;
     std::unique_ptr<ObjectTextures> m_objectTextures;
-    bool m_loading = false;
 };
 
 } // namespace neweden

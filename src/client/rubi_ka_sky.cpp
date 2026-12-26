@@ -3,28 +3,21 @@
 
 #include "biome.h"
 #include "godot_colour.h"
-#include "original_texture.h"
-#include "playfield_ground.h"
-#include "resource_database.h"
+#include "packed_bytes.h"
 #include "sky_motion.h"
 
-#include <godot_cpp/classes/image.hpp>
 #include <godot_cpp/classes/image_texture.hpp>
 #include <godot_cpp/classes/rendering_server.hpp>
 #include <godot_cpp/classes/sky.hpp>
 #include <godot_cpp/classes/time.hpp>
-#include <godot_cpp/variant/utility_functions.hpp>
 
 #include <algorithm>
 #include <cmath>
-#include <cstring>
 
 namespace neweden {
 
 namespace {
 
-constexpr std::uint32_t MapWidth = 4096; // about as sharp as the game's picture on its dome
-constexpr std::uint32_t MapHeight = 1160; // down to SkyPainter::Lowest
 constexpr std::uint32_t CloudMapSize = 2048; // clouds are soft, so this is sharp enough
 
 constexpr double UpdateStep = 1; // seconds of the shown time, in which a sun moves about half a pixel
@@ -49,46 +42,12 @@ float auroraSeconds()
     return float(double(godot::Time::get_singleton()->get_ticks_msec() % 3600000) / 1000);
 }
 
-void warn(const char *what, const std::string &reason)
+godot::Ref<godot::Texture2D> createCloudTexture(const std::vector<std::byte> &map)
 {
-    godot::UtilityFunctions::push_warning(godot::String("The night sky has no ") + what + ": "
-                                          + godot::String::utf8(reason.c_str()));
-}
-
-std::optional<Model> readSkyModel(const ResourceDatabase &database, std::uint32_t id,
-                                  std::string &error)
-{
-    const auto record = database.read(RecordType::Model, id, error);
-    auto model = record ? readModel(*record, error) : std::nullopt;
-    if (model && (model->parts.empty() || model->parts[0].material >= model->materials.size()
-                  || model->materials[model->parts[0].material].textures.empty())) {
-        error = "its model has no picture";
-        return std::nullopt;
-    }
-    return model;
-}
-
-std::optional<TextureImage> readPicture(const ResourceDatabase &database, const Model &model,
-                                        std::string &error)
-{
-    const std::uint32_t id = model.materials[model.parts[0].material].textures[0];
-    const auto record = database.read(RecordType::ObjectTexture, id, error);
-    const auto file = record ? findTextureImage(RecordType::ObjectTexture, *record, error)
-                             : std::nullopt;
-    return file ? readTextureImage(RecordType::ObjectTexture, *file, error) : std::nullopt;
-}
-
-godot::Ref<godot::Texture2D> createTexture(const std::vector<std::byte> &pixels,
-                                           std::uint32_t width, std::uint32_t height,
-                                           godot::Image::Format format, bool mipmaps)
-{
-    godot::PackedByteArray bytes;
-    bytes.resize(std::int64_t(pixels.size()));
-    std::memcpy(bytes.ptrw(), pixels.data(), pixels.size());
     const godot::Ref<godot::Image> image = godot::Image::create_from_data(
-            std::int32_t(width), std::int32_t(height), false, format, bytes);
-    if (mipmaps)
-        image->generate_mipmaps();
+            std::int32_t(CloudMapSize), std::int32_t(CloudMapSize), false,
+            godot::Image::FORMAT_R8, toPacked(map));
+    image->generate_mipmaps();
     return godot::ImageTexture::create_from_image(image);
 }
 
@@ -188,28 +147,6 @@ godot::String RubiKaSky::timeText() const
     return godot::Time::get_singleton()->get_datetime_string_from_unix_time(std::int64_t(now()));
 }
 
-void RubiKaSky::prepare(const ResourceDatabase &database)
-{
-    std::string error;
-    const auto moon = readSkyModel(database, SkyModel::LargeMoon, error);
-    m_moonPicture = moon ? readPicture(database, *moon, error) : std::nullopt;
-    if (!m_moonPicture)
-        warn("moons", error);
-    m_stars = readSkyModel(database, SkyModel::Stars, error);
-    m_starPicture = m_stars ? readPicture(database, *m_stars, error) : std::nullopt;
-    if (!m_starPicture) {
-        warn("stars", error);
-        return;
-    }
-    constexpr std::size_t RowSize = std::size_t(MapWidth) * 3;
-    m_painter.emplace(m_stars->parts[0], *m_starPicture, MapWidth, MapHeight);
-    m_map.resize(RowSize * MapHeight);
-    m_work = std::make_unique<BackgroundWork>(MapHeight, [this](std::size_t row) {
-        m_painter->paintRow(std::uint32_t(row),
-                            std::span(m_map).subspan(row * RowSize, RowSize));
-    });
-}
-
 DesertWeather RubiKaSky::weatherAt(double time) const
 {
     if (!m_sand)
@@ -225,7 +162,8 @@ DesertWeather RubiKaSky::weatherAt(double time) const
     return weather;
 }
 
-bool RubiKaSky::showIn(const godot::WorldEnvironment &world, std::uint32_t playfield)
+bool RubiKaSky::showIn(const godot::WorldEnvironment &world, std::uint32_t playfield,
+                       const godot::Ref<godot::Image> &stars, const godot::Ref<godot::Image> &moon)
 {
     const godot::Ref<godot::Environment> environment = world.get_environment();
     const godot::Ref<godot::Sky> sky = environment.is_valid() ? environment->get_sky()
@@ -277,18 +215,13 @@ bool RubiKaSky::showIn(const godot::WorldEnvironment &world, std::uint32_t playf
     m_material->set_shader_parameter("sun_radii", sunRadii);
     m_material->set_shader_parameter("moon_radii", moonRadii);
     m_material->set_shader_parameter("latitude", SkyMotion::Latitude);
-    m_material->set_shader_parameter("has_moons", m_moonPicture.has_value());
-    if (m_moonPicture)
-        m_material->set_shader_parameter(
-                "moon_picture", createTexture(m_moonPicture->pixels, m_moonPicture->width,
-                                              m_moonPicture->height, godot::Image::FORMAT_RGBA8,
-                                              true));
-    if (m_work)
-        m_material->set_shader_parameter(
-                "stars", createTexture(m_map, MapWidth, MapHeight, godot::Image::FORMAT_RGB8,
-                                       false));
-    m_work.reset();
-    m_map = {};
+    m_hasMoons = moon.is_valid();
+    m_material->set_shader_parameter("has_moons", m_hasMoons);
+    if (m_hasMoons)
+        m_material->set_shader_parameter("moon_picture",
+                                         godot::ImageTexture::create_from_image(moon));
+    if (stars.is_valid())
+        m_material->set_shader_parameter("stars", godot::ImageTexture::create_from_image(stars));
     m_environment = environment;
     update(now());
     return true;
@@ -335,9 +268,7 @@ void RubiKaSky::paintClouds()
                 1, [this](std::size_t) { m_cloudMap = m_cloudPainter->map(); });
         return;
     }
-    m_material->set_shader_parameter("cloud_map",
-                                     createTexture(m_cloudMap, CloudMapSize, CloudMapSize,
-                                                   godot::Image::FORMAT_R8, true));
+    m_material->set_shader_parameter("cloud_map", createCloudTexture(m_cloudMap));
     m_cloudWork.reset();
     m_cloudPainter.reset();
     m_cloudMap = {};
@@ -374,11 +305,11 @@ void RubiKaSky::update(double time)
     const SkyState sky = skyAt(time);
     const float largeHeight = degreesUp(sky.largeSun);
     const float smallHeight = degreesUp(sky.smallSun);
-    const bool hasMoons = m_moonPicture.has_value(); // or nothing is seen to cover the suns
+    // Without moons, nothing is seen to cover the suns.
     const float largeShare =
-            hasMoons ? uncovered(sky.largeSun, SkyMotion::LargeSunRadius, sky.moons) : 1;
+            m_hasMoons ? uncovered(sky.largeSun, SkyMotion::LargeSunRadius, sky.moons) : 1;
     const float smallShare =
-            hasMoons ? uncovered(sky.smallSun, SkyMotion::SmallSunRadius, sky.moons) : 1;
+            m_hasMoons ?uncovered(sky.smallSun, SkyMotion::SmallSunRadius, sky.moons) : 1;
     // The small sun alone gives a dim dawn, dusk or eclipse.
     const float day = std::max(rise(-10, 8, largeHeight) * std::lerp(0.1f, 1.0f, largeShare),
                                0.35f * rise(-6, 8, smallHeight) * smallShare);

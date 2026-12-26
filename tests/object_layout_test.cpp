@@ -26,12 +26,17 @@ void requireNear(const std::array<float, 3> &actual, const std::array<float, 3> 
         REQUIRE(actual[i] == Approx(expected[i]).margin(1e-5));
 }
 
-PlacedObject objectAt(float x, float z, std::uint32_t model = 1)
+PlacedObject objectAt(float x, float z)
 {
     PlacedObject object;
-    object.model = model;
+    object.model = 1;
     object.position = {x, 5, z};
     return object;
+}
+
+LaidObject laidAt(float x, float z, std::size_t look = 0, BeforeWater beforeWater = BeforeWater::No)
+{
+    return {look, placementOf(objectAt(x, z)), beforeWater};
 }
 
 } // namespace
@@ -83,12 +88,26 @@ TEST_CASE("Stretch and shear only change the model along its x")
     requireNear(placement.apply({0, 0, 1}), {0, 5, 2});
 }
 
+TEST_CASE("An object is as much larger as its most stretched side, however it's turned and sheared")
+{
+    PlacedObject object = objectAt(0, 0);
+    object.rotation = QuarterTurn;
+    object.scale = 2;
+    CHECK(largestScale(placementOf(object)) == Approx(2));
+    object.shear = 1.2f;
+    CHECK(largestScale(placementOf(object)) == Approx(2));
+    object.stretch = 1.5f;
+    CHECK(largestScale(placementOf(object)) == Approx(3));
+    object.stretch = 0.5f;
+    CHECK(largestScale(placementOf(object)) == Approx(2));
+}
+
 TEST_CASE("Every object is in the large square around its small one")
 {
-    std::vector<PlacedObject> objects;
+    std::vector<LaidObject> objects;
     for (const float x : {-1300.0f, -512.0f, -511.0f, -1.0f, 0.0f, 127.0f, 512.0f, 2000.0f}) {
         for (const float z : {-600.0f, 5.0f, 511.0f, 513.0f})
-            objects.push_back(objectAt(x, z));
+            objects.push_back(laidAt(x, z));
     }
     std::vector<std::pair<std::int32_t, std::int32_t>> large(objects.size());
     for (const ObjectGroup &group : groupObjects(objects, 512)) {
@@ -128,19 +147,20 @@ TEST_CASE("Objects in still water, or around water that mirrors them, are drawn 
     Model plant;
     plant.parts.emplace_back().vertices.resize(2);
     plant.parts[0].vertices[1].position = {0, 3, 0};
-    const std::map<std::uint32_t, Model> models{{1, plant}};
+    const auto plantAt = [&plant](float x, float z) {
+        return PlacedModel{&plant, placementOf(objectAt(x, z))};
+    };
 
     // They stand at height 5. The first is under a pond, the second beside it.
-    std::vector<PlacedObject> objects{objectAt(2, 2), objectAt(20, 2)};
+    const std::vector<PlacedModel> two{plantAt(2, 2), plantAt(20, 2)};
     const auto pondAt = [](float level, std::uint32_t type) {
         return std::vector<WaterTriangle>{{type, {{{0, level, 0}, {0, level, 8}, {8, level, 0}}}}};
     };
     const auto isInWater = [&](const std::vector<WaterTriangle> &water) {
-        for (PlacedObject &object : objects)
-            object.beforeWater = PlacedObject::BeforeWater::No;
-        markObjectsAtWater(objects, models, water, Biome::Green, SeaMap());
-        CHECK(objects[1].beforeWater == PlacedObject::BeforeWater::No);
-        return objects[0].beforeWater == PlacedObject::BeforeWater::Only;
+        const auto found = findObjectsAtWater(two, water, Biome::Green, SeaMap());
+        REQUIRE(found.size() == two.size());
+        CHECK(found[1] == BeforeWater::No);
+        return found[0] == BeforeWater::Only;
     };
     const std::uint32_t mud = StillLiquid::Brown; // it mirrors nothing here
     CHECK(isInWater(pondAt(20, mud))); // right under the surface
@@ -149,26 +169,24 @@ TEST_CASE("Objects in still water, or around water that mirrors them, are drawn 
     CHECK_FALSE(isInWater(pondAt(4, mud)));
     CHECK_FALSE(isInWater(pondAt(20, mud + 1))); // a fall
 
-    REQUIRE(isInWater(pondAt(20, mud)));
-    objects.push_back(objectAt(2, 2)); // the same, but dry
-    CHECK(groupObjects(objects, 128).size() == 2);
-
     // Swamp water mirrors what is around it, but not what is far away.
+    using Marks = std::vector<BeforeWater>;
     for (const Biome biome : {Biome::Green, Biome::Desert, Biome::Swamp}) {
-        objects = {objectAt(2, 2), objectAt(20, 2), objectAt(500, 2)};
-        markObjectsAtWater(objects, models, pondAt(4, StillLiquid::Swamp), biome, SeaMap());
-        CHECK(objects[0].beforeWater == PlacedObject::BeforeWater::Only);
-        CHECK(objects[1].beforeWater == PlacedObject::BeforeWater::Only);
-        CHECK(objects[2].beforeWater == PlacedObject::BeforeWater::No);
+        const std::vector<PlacedModel> three{plantAt(2, 2), plantAt(20, 2), plantAt(500, 2)};
+        CHECK(findObjectsAtWater(three, pondAt(4, StillLiquid::Swamp), biome, SeaMap())
+              == Marks{BeforeWater::Only, BeforeWater::Only, BeforeWater::No});
     }
 
     // Around these, leaves stay soft, but not where they are seen through the water.
     for (const std::uint32_t type : {StillLiquid::BlueGreen, StillLiquid::Plain}) {
-        objects = {objectAt(2, 2), objectAt(20, 2)};
-        markObjectsAtWater(objects, models, pondAt(20, type), Biome::Desert, SeaMap());
-        CHECK(objects[0].beforeWater == PlacedObject::BeforeWater::Only);
-        CHECK(objects[1].beforeWater == PlacedObject::BeforeWater::Also);
+        CHECK(findObjectsAtWater(two, pondAt(20, type), Biome::Desert, SeaMap())
+              == Marks{BeforeWater::Only, BeforeWater::Also});
     }
+
+    // What has no model doesn't matter.
+    CHECK(findObjectsAtWater(std::vector<PlacedModel>{{nullptr, two[0].placement}},
+                             pondAt(20, mud), Biome::Green, SeaMap())
+          == Marks{BeforeWater::No});
 
     // The sea is plain water too, but it mirrors nothing.
     SeaMap sea;
@@ -176,16 +194,16 @@ TEST_CASE("Objects in still water, or around water that mirrors them, are drawn 
     sea.cellSize = 4;
     sea.points.resize(1);
     sea.points[0].distance = -10; // land, 10 metres from the shore
-    objects = {objectAt(20, 2)};
-    markObjectsAtWater(objects, models, pondAt(4, StillLiquid::Plain), Biome::Desert, sea);
-    CHECK(objects[0].beforeWater == PlacedObject::BeforeWater::No);
+    CHECK(findObjectsAtWater(std::vector<PlacedModel>{plantAt(20, 2)},
+                             pondAt(4, StillLiquid::Plain), Biome::Desert, sea)
+          == Marks{BeforeWater::No});
 }
 
 TEST_CASE("Every object is in exactly one group of objects that look the same")
 {
-    std::vector<PlacedObject> objects{objectAt(1, 1), objectAt(2, 3), objectAt(-1, 1),
-                                      objectAt(1, 1, 2), objectAt(130, 1), objectAt(1, 1)};
-    objects[5].textures = {{0, 7}};
+    const std::vector<LaidObject> objects{laidAt(1, 1), laidAt(2, 3), laidAt(-1, 1),
+                                          laidAt(1, 1, 2), laidAt(130, 1),
+                                          laidAt(1, 1, 0, BeforeWater::Only)};
 
     const std::vector<ObjectGroup> groups = groupObjects(objects, 128);
     std::multiset<std::size_t> seen;
@@ -193,15 +211,11 @@ TEST_CASE("Every object is in exactly one group of objects that look the same")
         REQUIRE_FALSE(group.objects.empty());
         for (const std::size_t i : group.objects) {
             seen.insert(i);
-            const PlacedObject &object = objects[i];
-            REQUIRE(object.model == group.model);
-            REQUIRE(object.textures.size() == group.textures.size());
-            for (std::size_t s = 0; s < group.textures.size(); ++s) {
-                REQUIRE(object.textures[s].part == group.textures[s].part);
-                REQUIRE(object.textures[s].texture == group.textures[s].texture);
-            }
-            REQUIRE(std::floor(object.position[0] / 128) == float(group.column));
-            REQUIRE(std::floor(object.position[2] / 128) == float(group.row));
+            const LaidObject &object = objects[i];
+            REQUIRE(object.look == group.look);
+            REQUIRE(object.beforeWater == group.beforeWater);
+            REQUIRE(std::floor(object.placement.origin[0] / 128) == float(group.column));
+            REQUIRE(std::floor(object.placement.origin[2] / 128) == float(group.row));
         }
     }
     REQUIRE(seen == std::multiset<std::size_t>{0, 1, 2, 3, 4, 5});

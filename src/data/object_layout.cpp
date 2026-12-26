@@ -91,6 +91,19 @@ Placement placementOf(const PlacedObject &object)
     return placement;
 }
 
+float largestScale(const Placement &placement)
+{
+    const auto &[x, y, z] = placement.axes;
+    const float height = std::hypot(y[0], y[1], y[2]);
+    // A sheared model's x axis also rises, which makes it no larger.
+    float rise = 0;
+    for (std::size_t i = 0; i < 3 && height > 0; ++i)
+        rise += x[i] * y[i] / height;
+    const float length = std::hypot(x[0], x[1], x[2]);
+    const float width = std::sqrt(std::max(length * length - rise * rise, 0.0f));
+    return std::max({width, height, std::hypot(z[0], z[1], z[2])});
+}
+
 std::int32_t largeSquare(std::int32_t small, std::int32_t count)
 {
     return (small >= 0 ? small : small - count + 1) / count; // rounds down, also below zero
@@ -114,9 +127,9 @@ bool canStandIn(const Model &low, const Model &full)
     return true;
 }
 
-void markObjectsAtWater(std::span<PlacedObject> objects,
-                        const std::map<std::uint32_t, Model> &models,
-                        std::span<const WaterTriangle> water, Biome biome, const SeaMap &sea)
+std::vector<BeforeWater> findObjectsAtWater(std::span<const PlacedModel> objects,
+                                            std::span<const WaterTriangle> water, Biome biome,
+                                            const SeaMap &sea)
 {
     constexpr float LeastDepth = 0.5f; // metres
     constexpr float MirrorReach = 60; // metres; what is farther away hardly shows in the water
@@ -132,12 +145,13 @@ void markObjectsAtWater(std::span<PlacedObject> objects,
         boxes.push_back({std::min({a[0], b[0], c[0]}) - MirrorReach, std::max({a[0], b[0], c[0]}) + MirrorReach,
                          std::min({a[2], b[2], c[2]}) - MirrorReach, std::max({a[2], b[2], c[2]}) + MirrorReach});
     }
+    std::vector<BeforeWater> result(objects.size(), BeforeWater::No);
     std::vector<WaterTriangle> nearby;
-    for (PlacedObject &object : objects) {
-        const auto model = models.find(object.model);
-        if (model == models.end())
+    for (std::size_t i = 0; i < objects.size(); ++i) {
+        const auto &[model, placement] = objects[i];
+        if (!model)
             continue;
-        const auto &[x, height, z] = object.position;
+        const auto &[x, height, z] = placement.origin;
         const bool byTheSea = sea.isNear(x, z, MirrorReach);
         nearby.clear();
         std::size_t next = 0;
@@ -153,53 +167,42 @@ void markObjectsAtWater(std::span<PlacedObject> objects,
                 continue;
             // The trees around these have leaves too soft to only cut them out.
             if (plain || triangle.type == StillLiquid::BlueGreen) {
-                object.beforeWater = PlacedObject::BeforeWater::Also;
+                result[i] = BeforeWater::Also;
                 continue;
             }
-            object.beforeWater = PlacedObject::BeforeWater::Only;
+            result[i] = BeforeWater::Only;
             break;
         }
         const auto level = stillLevelAt(nearby, x, z);
         if (!level)
             continue;
-        const Placement placement = placementOf(object);
-        const auto isUnder = [&](const Model::Vertex &vertex) {
-            return placement.apply(vertex.position)[1] < *level - LeastDepth;
+        const auto isUnder = [&place = objects[i].placement, &level](const Model::Vertex &vertex) {
+            return place.apply(vertex.position)[1] < *level - LeastDepth;
         };
-        if (std::ranges::any_of(model->second.parts, [&](const Model::Part &part) {
+        if (std::ranges::any_of(model->parts, [&](const Model::Part &part) {
                 return std::ranges::any_of(part.vertices, isUnder);
             }))
-            object.beforeWater = PlacedObject::BeforeWater::Only;
+            result[i] = BeforeWater::Only;
     }
+    return result;
 }
 
-std::vector<ObjectGroup> groupObjects(const std::vector<PlacedObject> &objects, float side)
+std::vector<ObjectGroup> groupObjects(std::span<const LaidObject> objects, float side)
 {
-    using Swaps = std::vector<std::pair<std::uint32_t, std::uint32_t>>;
-    using Key = std::tuple<std::uint32_t, Swaps, std::int32_t, std::int32_t,
-                           PlacedObject::BeforeWater>;
+    using Key = std::tuple<std::size_t, std::int32_t, std::int32_t, BeforeWater>;
     std::map<Key, std::vector<std::size_t>> groups;
     for (std::size_t i = 0; i < objects.size(); ++i) {
-        const PlacedObject &object = objects[i];
-        Swaps swaps;
-        for (const PlacedObject::TextureSwap &swap : object.textures)
-            swaps.emplace_back(swap.part, swap.texture);
-        const auto column = std::int32_t(std::floor(object.position[0] / side));
-        const auto row = std::int32_t(std::floor(object.position[2] / side));
-        groups[Key(object.model, std::move(swaps), column, row, object.beforeWater)].push_back(i);
+        const LaidObject &object = objects[i];
+        const auto column = std::int32_t(std::floor(object.placement.origin[0] / side));
+        const auto row = std::int32_t(std::floor(object.placement.origin[2] / side));
+        groups[Key(object.look, column, row, object.beforeWater)].push_back(i);
     }
 
     std::vector<ObjectGroup> result;
     result.reserve(groups.size());
     for (auto &[key, members] : groups) {
-        ObjectGroup &group = result.emplace_back();
-        group.model = std::get<0>(key);
-        for (const auto &[part, texture] : std::get<1>(key))
-            group.textures.push_back({part, texture});
-        group.column = std::get<2>(key);
-        group.row = std::get<3>(key);
-        group.beforeWater =std::get<4>(key);
-        group.objects = std::move(members);
+        const auto [look, column, row, beforeWater] = key;
+        result.push_back({look, beforeWater, column, row, std::move(members)});
     }
     return result;
 }

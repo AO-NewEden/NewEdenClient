@@ -22,6 +22,8 @@ add_library(neweden-data STATIC
     fall_stream.h
     image_file.cpp
     image_file.h
+    imported_data.cpp
+    imported_data.h
     lamp.cpp
     lamp.h
     lava_vents.cpp

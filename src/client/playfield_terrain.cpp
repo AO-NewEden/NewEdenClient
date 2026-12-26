@@ -54,6 +54,13 @@ bool PlayfieldTerrain::load(PlayfieldGround ground, const GroundTextures &textur
     return true;
 }
 
+void PlayfieldTerrain::use(PlayfieldGround ground,
+                           const godot::Ref<godot::ShaderMaterial> &material)
+{
+    m_ground = std::move(ground);
+    m_material = material;
+}
+
 godot::Vector3 PlayfieldTerrain::middle() const
 {
     if (m_ground.heights.empty())

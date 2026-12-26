@@ -45,7 +45,7 @@ namespace {
 const char *const Textures = "res://imported/textures";
 const char *const Models = "res://imported/models";
 const char *const Grounds = "res://imported/ground";
-const char *const Sceneries = "res://imported/playfields";
+const char *const Sceneries = "res://imported/playfields"; // see sceneryScene()
 const char *const Playfields = "res://playfields";
 
 godot::String text(const std::string &utf8)
@@ -107,6 +107,8 @@ godot::Ref<godot::Texture2DArray> saveTiles(const std::vector<godot::Ref<godot::
         layers.push_back(std::as_bytes(
                 std::span(contents.back().ptr(), std::size_t(contents.back().size()))));
     }
+    if (layers.size() == 1) // Godot would open the file as a texture that is no array
+        layers.push_back(layers.front());
     const godot::Ref<godot::Image> &first = images.front();
     const auto file = makeDdsArray(std::uint32_t(first->get_width()),
                                    std::uint32_t(first->get_height()),
@@ -136,24 +138,6 @@ void add(godot::Node *root, godot::Node *parent, godot::Node *child)
     child->set_owner(root);
 }
 
-// The file name for a model with an object's swapped textures.
-std::string lookOf(const PlacedObject &object)
-{
-    std::string name = std::to_string(object.model);
-    if (object.textures.empty())
-        return name;
-    std::uint64_t sum = 14695981039346656037u; // FNV-1a
-    for (const PlacedObject::TextureSwap &swap : object.textures) {
-        for (const std::uint32_t number : {swap.part, swap.texture}) {
-            for (int shift = 0; shift < 32; shift += 8) {
-                sum ^= (number >> shift) & 0xff;
-                sum *= 1099511628211u;
-            }
-        }
-    }
-    return name + "_" + godot::String::num_uint64(sum, 16).utf8().get_data();
-}
-
 } // namespace
 
 void PlayfieldImporter::_bind_methods()
@@ -169,7 +153,8 @@ void PlayfieldImporter::_ready()
 
 void PlayfieldImporter::_process(double)
 {
-    if (!m_tiles || !m_textures || !m_tiles->isFinished() || !m_textures->isFinished())
+    if (!m_tiles || !m_textures || !m_tiles->isFinished() || !m_textures->isFinished()
+        || !m_sky->isFinished())
         return;
     end(finish());
 }
@@ -214,6 +199,11 @@ godot::String PlayfieldImporter::start()
         return godot::vformat("Can't read playfield %d: %s", m_playfield, text(error));
     m_name = *name;
     m_ground = std::move(*ground);
+    // Of the plain water, the client works out which is the sea. The rest is placed as lakes.
+    std::ranges::copy_if(*water, std::back_inserter(m_liquids), [this](const WaterTriangle &one) {
+        return (one.type & ~1u) == StillLiquid::Lava
+                || (one.type == StillLiquid::Plain && !isInland(m_playfield));
+    });
     if (!godot::FileAccess::file_exists(playfieldScene(m_playfield))) {
         std::vector<FallOfKind> falls;
         for (WaterFall &fall : FallWater::findFalls(*water, m_ground))
@@ -225,11 +215,25 @@ godot::String PlayfieldImporter::start()
     const godot::String problem = readObjects(folder);
     if (!problem.is_empty())
         return problem;
+    // The game's water runs on under the land, much farther than the lakes and rivers that are placed.
+    // Trees over it keep the sharp leaves that they have beside water.
+    std::vector<PlacedModel> statics;
+    for (std::size_t i = 0; i < m_objects.objects.size(); ++i) {
+        const PlacedObject &object = m_objects.objects[i];
+        statics.push_back({m_isMisplaced[i] ? nullptr : &m_objects.models.at(object.model),
+                           placementOf(object)});
+    }
+    std::vector<PlacedModel> standing = statics;
+    std::erase_if(standing, [](const PlacedModel &one) { return !one.model; });
+    m_beforeWater = findObjectsAtWater(statics, *water, biomeOf(m_playfield),
+                                       isInland(m_playfield) ? SeaMap()
+                                                             : findSea(m_ground, *water, standing));
 
-    for (const char *made : {Textures, Models, Grounds, Sceneries, Playfields}) {
+    for (const char *made : {Textures, Models, Grounds, Sceneries, SkyFolder, Playfields}) {
         if (godot::DirAccess::make_dir_recursive_absolute(made) != godot::OK)
             return godot::vformat("Can't make the folder %s", made);
     }
+    m_sky = std::make_unique<SkyPictures>(*m_database);
     const TextureCache cache(toPath(godot::OS::get_singleton()->get_cache_dir().path_join(
             "NewEdenClient/textures")));
     m_tiles = std::make_unique<GroundTiles>(m_database, cache, m_ground.tileTextures);
@@ -291,12 +295,27 @@ godot::String PlayfieldImporter::readObjects(const godot::String &gameFolder)
 
 godot::String PlayfieldImporter::finish()
 {
-    godot::String error = saveGround();
+    godot::String error = saveSky();
+    if (error.is_empty())
+        error = saveGround();
     if (error.is_empty())
         error = saveScenery();
     if (error.is_empty())
         error = makePlayfield();
     return error;
+}
+
+// The same for all playfields. One that can't be read is left out; that was warned of already.
+godot::String PlayfieldImporter::saveSky() const
+{
+    const godot::Ref<godot::Image> stars = m_sky->stars();
+    const godot::Ref<godot::Image> moon = m_sky->moon();
+    godot::String problem;
+    if (stars.is_valid())
+        problem = save(stars, SkyStars);
+    if (problem.is_empty() && moon.is_valid())
+        problem = save(moon, SkyMoon);
+    return problem;
 }
 
 // The ground as the client draws it, in a scene of its own: it's large, and nobody has to look
@@ -319,6 +338,7 @@ godot::String PlayfieldImporter::saveGround()
     auto *terrain = memnew(PlayfieldTerrain);
     auto *root = memnew(godot::Node3D);
     root->set_name("Ground");
+    describeGround(*root, m_ground, m_liquids);
     godot::String problem;
     if (!terrain->load(std::move(m_ground), *textures, error))
         problem = godot::vformat("Can't make the ground: %s", text(error));
@@ -334,6 +354,21 @@ godot::String PlayfieldImporter::saveGround()
     memdelete(root);
     memdelete(terrain);
     return problem;
+}
+
+// The look's meshes in files of their own.
+godot::String PlayfieldImporter::saveLook(const PlacedObject &object, const ObjectLook &look) const
+{
+    if (look.mesh.is_null())
+        return {};
+    const godot::String path = godot::vformat("%s/%s", Models, text(lookName(object)));
+    godot::String problem;
+    for (std::size_t i = 0; i < look.parts.size() && problem.is_empty(); ++i)
+        problem = save(look.parts[i], godot::vformat("%s_part%d.res", path, std::int64_t(i + 1)));
+    if (problem.is_empty() && look.farMesh.is_valid())
+        problem = save(look.farMesh, path + godot::String("_far.res"));
+    describe(look); // once the far mesh has its own file, so that this one only refers to it
+    return problem.is_empty() ? save(look.mesh, path + godot::String(".res")) : problem;
 }
 
 godot::String PlayfieldImporter::saveScenery()
@@ -371,26 +406,20 @@ godot::String PlayfieldImporter::saveScenery()
     add(root, root, all);
 
     godot::String problem;
-    std::map<std::string, std::vector<godot::Ref<godot::ArrayMesh>>> looks;
+    std::map<std::string, ObjectLook> looks;
     std::map<std::string, godot::Node3D *> groups;
     std::int64_t count = 0;
     for (std::size_t i = 0; i < m_objects.objects.size() && problem.is_empty(); ++i) {
         const PlacedObject &object = m_objects.objects[i];
         if (m_isMisplaced[i])
             continue;
-        const std::string look = lookOf(object);
-        const auto [found, isNew] = looks.try_emplace(look);
-        std::vector<godot::Ref<godot::ArrayMesh>> &meshes = found->second;
+        const auto [found, isNew] = looks.try_emplace(lookName(object));
+        ObjectLook &look = found->second;
         if (isNew) {
-            meshes = createObjectMeshes(object, m_objects, textures);
-            for (std::size_t m = 0; m < meshes.size() && problem.is_empty(); ++m) {
-                const godot::String part =
-                        m == 0 ? godot::String() : godot::vformat("_part%d", std::int64_t(m));
-                problem = save(meshes[m],
-                               godot::vformat("%s/%s%s.res", Models, text(look), part));
-            }
+            look = createObjectLook(object, m_objects, textures);
+            problem = saveLook(object, look);
         }
-        if (meshes.empty())
+        if (look.mesh.is_null())
             continue;
         godot::Node3D *&group = groups[m_names[i].group];
         if (!group) {
@@ -400,19 +429,25 @@ godot::String PlayfieldImporter::saveScenery()
         }
         auto *node = memnew(godot::MeshInstance3D);
         node->set_name(text(m_names[i].name));
-        node->set_mesh(meshes.front());
-        node->set_transform(objectPlace(object));
+        node->set_mesh(look.mesh);
+        node->set_transform(toTransform(placementOf(object)));
+        describePlace(*node, m_beforeWater[i]);
         add(root, group, node);
-        for (std::size_t m = 1; m < meshes.size(); ++m) {
+        for (std::size_t p = 0; p < look.parts.size(); ++p) {
             auto *part = memnew(godot::MeshInstance3D);
-            part->set_name(godot::vformat("Part %d", std::int64_t(m)));
-            part->set_mesh(meshes[m]);
+            part->set_name(godot::vformat("Part %d", std::int64_t(p + 1)));
+            part->set_mesh(look.parts[p]);
             add(root, node, part);
+        }
+        int light = 0;
+        for (godot::OmniLight3D *lamp : createLamps(object, m_objects)) {
+            lamp->set_name(godot::vformat("Light %d", ++light));
+            add(root, node, lamp);
         }
         ++count;
     }
     if (problem.is_empty())
-        problem = saveScene(root, godot::vformat("%s/%d.scn", Sceneries, m_playfield));
+        problem = saveScene(root, sceneryScene(m_playfield));
     memdelete(root);
     if (problem.is_empty())
         godot::UtilityFunctions::print(godot::vformat(
@@ -429,8 +464,8 @@ godot::String PlayfieldImporter::makePlayfield() const
         godot::UtilityFunctions::print(godot::vformat("%s is kept as it is", path));
         return {};
     }
-    const godot::Ref<godot::PackedScene> scenery = godot::ResourceLoader::get_singleton()->load(
-            godot::vformat("%s/%d.scn", Sceneries, m_playfield));
+    const godot::Ref<godot::PackedScene> scenery =
+            godot::ResourceLoader::get_singleton()->load(sceneryScene(m_playfield));
     if (scenery.is_null())
         return "Can't open the scenery that was just made";
     auto *root = memnew(godot::Node3D);
