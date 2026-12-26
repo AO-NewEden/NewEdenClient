@@ -45,6 +45,10 @@ uniform float day_moon_blur = 0.03; // of their edges by day, in their radii; th
 uniform float night_moon_blur = 0.015;
 uniform float day_moons = 0.4; // how opaque their sunlit parts are by day
 uniform float moon_through_air = 0.3; // how much of their light comes through the air by day
+// How much brighter each is by day, and how much its own colour takes the place of the sky's. The
+// smaller two are red and blue, and else hardly show.
+uniform vec3 day_moon_gains = vec3(1.0, 2.0, 12.0);
+uniform vec3 day_moon_tints = vec3(0.0, 0.2, 0.2);
 
 // The rings lie around the planet's equator, as the original's opening film shows them. From here,
 // north of the equator, they are an arch from east to west, highest in the south.
@@ -140,11 +144,13 @@ float rings(vec3 eye)
 
 // The moon that is seen in a direction, and in its alpha how much it hides what is behind it. Dark is
 // how bright its dark side is, compared with the other. Blur is how wide its edge fades out to both
-// sides, in its radii.
-vec4 moons(vec3 eye, float dark, float blur)
+// sides, in its radii. Gains is how much brighter each moon is made. Filtered is what its sunlit part
+// leaves of the light of a day sky.
+vec4 moons(vec3 eye, float dark, float blur, vec3 gains, out vec3 filtered)
 {
 	const int far_to_near[3] = {1, 2, 0};
 	vec4 seen = vec4(0.0);
+	filtered = vec3(1.0);
 	for (int k = 0; k < 3 && has_moons; k++) {
 		int i = far_to_near[k];
 		vec3 middle = moon_directions[i];
@@ -173,8 +179,10 @@ vec4 moons(vec3 eye, float dark, float blur)
 		float lod = max(log2(max(texels, 1.0)), 2.0 * smoothstep(1.0 - 2.0 * blur, 1.0, from_middle));
 		vec3 surface = textureLod(moon_picture, vec2(0.5) + vec2(place.x, -place.y), lod).rgb;
 		float turned = mix(0.6, 1.0, sqrt(towards)); // the rim gives us less light
-		vec3 colour = surface * moon_colours[i] * moon_brightness * (dark + lit) * turned;
+		vec3 colour = surface * moon_colours[i] * moon_brightness * gains[i] * (dark + lit)
+				* turned;
 		seen = vec4(mix(seen.rgb, colour, solid), max(seen.a, solid));
+		filtered = mix(filtered, mix(vec3(1.0), moon_colours[i], day_moon_tints[i] * lit), solid);
 	}
 	return seen;
 }
@@ -187,7 +195,8 @@ vec3 night_sky(vec3 eye, float up)
 	vec3 colour = textureLod(stars, place, 0.0).rgb * star_brightness * clear;
 
 	// The dark side of a moon still hides the stars behind it.
-	vec4 moon = moons(eye, 0.015, mix(night_moon_blur, day_moon_blur, day));
+	vec3 filtered; // only for the day
+	vec4 moon = moons(eye, 0.015, mix(night_moon_blur, day_moon_blur, day), vec3(1.0), filtered);
 	colour = mix(colour, moon.rgb * mix(0.55, 1.0, clear), moon.a);
 
 	// The moons are farther away than the rings.
@@ -215,12 +224,16 @@ void sky()
 	vec3 colour = vec3(0.0);
 	if (day < 1.0)
 		colour = night_sky(EYEDIR, up) * (1.0 - day);
-	vec4 moon = moons(EYEDIR, 0.0, mix(night_moon_blur, day_moon_blur, day));
+	vec3 filtered;
+	vec4 moon = moons(EYEDIR, 0.0, mix(night_moon_blur, day_moon_blur, day), day_moon_gains,
+			filtered);
 	if (day > 0.0) {
-		// By day the part of a moon that the sun shines on is pale, and nothing shows of the rest. The
-		// bright air is in front of it, so it's never darker than the sky. Squared for a softer edge.
-		float shown = moon.a * moon.a * day_moons * smoothstep(0.0, 0.1, height);
-		colour += (day_sky(height) + moon.rgb * moon_through_air * shown) * day;
+		// By day the part of a moon that the sun shines on is pale, with some of its own colour, and
+		// nothing shows of the rest: the bright air is in front of it. Squared for a softer edge.
+		float clear = smoothstep(0.0, 0.1, height);
+		float shown = moon.a * moon.a * day_moons * clear;
+		vec3 air = day_sky(height) * mix(vec3(1.0), filtered, clear);
+		colour += (air + moon.rgb * moon_through_air * shown) * day;
 	}
 
 	if (twilight > 0.0) {
