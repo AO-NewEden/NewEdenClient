@@ -154,6 +154,9 @@ godot --headless --path game res://import.tscn -- --game=<game folder> --playfie
 godot --path game --editor res://playfields/670.tscn
 ```
 
+Without `--playfield`, it imports all outdoor playfields, which takes about 15 minutes and 3.5 GB. One
+that can't be imported is reported, and the others are imported all the same.
+
 What comes from the game goes into `game/imported`, which isn't part of this repository and is
 replaced when you import again. Your changes are saved in `game/playfields/<playfield>.tscn`. The
 importer makes that file if it's missing, and never changes it afterwards. To move the view to an

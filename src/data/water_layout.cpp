@@ -51,12 +51,11 @@ public:
     void grow(const std::function<bool(int, int)> &mayBe)
     {
         const Marks before = *this;
+        std::size_t i = 0;
         for (int row = 0; row < m_height; ++row) {
-            for (int column = 0; column < m_width; ++column) {
-                if (before.at(column, row) || !before.hasNeighbour(column, row))
-                    continue;
-                if (mayBe(column, row))
-                    set(column, row);
+            for (int column = 0; column < m_width; ++column, ++i) {
+                if (before.m_marks[i])
+                    markBeside(column, row, mayBe);
             }
         }
     }
@@ -66,15 +65,14 @@ private:
     {
         return std::size_t(row) * std::size_t(m_width) + std::size_t(column);
     }
-    bool hasNeighbour(int column, int row) const
+    void markBeside(int column, int row, const std::function<bool(int, int)> &mayBe)
     {
-        for (int down = -1; down <= 1; ++down) {
-            for (int across = -1; across <= 1; ++across) {
-                if (at(column + across, row + down))
-                    return true;
+        for (int z = row - 1; z <= row + 1; ++z) {
+            for (int x = column - 1; x <= column + 1; ++x) {
+                if (contains(x, z) && !at(x, z) && mayBe(x, z))
+                    set(x, z);
             }
         }
-        return false;
     }
 
     int m_width;

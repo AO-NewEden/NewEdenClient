@@ -76,6 +76,12 @@ std::string readResource(const godot::String &path)
     return godot::FileAccess::get_file_as_string(path).utf8().get_data();
 }
 
+// The game's file that lists the playfield's objects.
+godot::String objectsFile(const godot::String &gameFolder, std::uint32_t playfield)
+{
+    return gameFolder.path_join(godot::vformat("cd_image/data/statels/%d.pf", playfield));
+}
+
 // Under the resource's path, so that what uses it only refers to that. Returns what went wrong, or
 // nothing.
 godot::String save(const godot::Ref<godot::Resource> &resource, const godot::String &path)
@@ -140,59 +146,14 @@ void add(godot::Node *root, godot::Node *parent, godot::Node *child)
 
 } // namespace
 
-void PlayfieldImporter::_bind_methods()
+godot::String PlayfieldImport::start()
 {
-}
-
-void PlayfieldImporter::_ready()
-{
-    const godot::String error = start();
-    if (!error.is_empty())
-        end(error);
-}
-
-void PlayfieldImporter::_process(double)
-{
-    if (!m_tiles || !m_textures || !m_tiles->isFinished() || !m_textures->isFinished()
-        || !m_sky->isFinished())
-        return;
-    end(finish());
-}
-
-void PlayfieldImporter::end(const godot::String &error)
-{
-    set_process(false);
-    if (!error.is_empty())
-        godot::UtilityFunctions::push_error(error);
-    get_tree()->quit(error.is_empty() ? 0 : 1);
-}
-
-// Reads the playfield, and starts converting its textures in the background.
-godot::String PlayfieldImporter::start()
-{
-    godot::String folder;
-    for (const godot::String &argument : godot::OS::get_singleton()->get_cmdline_user_args()) {
-        const godot::String value = argument.get_slice("=", 1);
-        if (argument.begins_with("--game="))
-            folder = argument.trim_prefix("--game=");
-        else if (argument.begins_with("--playfield=") && value.is_valid_int() && value.to_int() > 0
-                 && value.to_int() <= UINT32_MAX)
-            m_playfield = std::uint32_t(value.to_int());
-        else
-            return godot::vformat("Unknown option: %s", argument);
-    }
-    if (folder.is_empty() || m_playfield == 0)
-        return "Start the importer with: -- --game=<the folder of your Anarchy Online installation> "
-               "--playfield=<its number>";
-
+    const ResourceDatabase &database = *m_source.database;
     std::string error;
-    m_database = ResourceDatabase::open(toPath(folder.path_join("cd_image/data/db")), error);
-    if (!m_database)
-        return godot::vformat("Can't read the game's database: %s", text(error));
-    const auto record = m_database->read(RecordType::Playfield, m_playfield, error);
+    const auto record = database.read(RecordType::Playfield, m_playfield, error);
     const auto name = record ? readPlayfieldName(*record, error) : std::nullopt;
     const auto groundRecord =
-            name ? m_database->read(RecordType::Ground, m_playfield, error) : std::nullopt;
+            name ? database.read(RecordType::Ground, m_playfield, error) : std::nullopt;
     auto ground = groundRecord ? readPlayfieldGround(*groundRecord, error) : std::nullopt;
     const auto water = ground ? readPlayfieldWater(*record, error) : std::nullopt;
     if (!water)
@@ -212,7 +173,7 @@ godot::String PlayfieldImporter::start()
                               isInland(m_playfield) ? SeaMap() : findSea(m_ground, *water));
     }
 
-    const godot::String problem = readObjects(folder);
+    const godot::String problem = readObjects();
     if (!problem.is_empty())
         return problem;
     // The game's water runs on under the land, much farther than the lakes and rivers that are placed.
@@ -229,22 +190,18 @@ godot::String PlayfieldImporter::start()
                                        isInland(m_playfield) ? SeaMap()
                                                              : findSea(m_ground, *water, standing));
 
-    for (const char *made : {Textures, Models, Grounds, Sceneries, SkyFolder, Playfields}) {
-        if (godot::DirAccess::make_dir_recursive_absolute(made) != godot::OK)
-            return godot::vformat("Can't make the folder %s", made);
-    }
-    m_sky = std::make_unique<SkyPictures>(*m_database);
-    const TextureCache cache(toPath(godot::OS::get_singleton()->get_cache_dir().path_join(
-            "NewEdenClient/textures")));
-    m_tiles = std::make_unique<GroundTiles>(m_database, cache, m_ground.tileTextures);
-    m_problems.resize(m_objects.textures.size());
+    m_tiles = std::make_unique<GroundTiles>(m_source.database, *m_source.cache,
+                                            m_ground.tileTextures);
+    std::ranges::copy_if(m_objects.textures, std::back_inserter(m_newTextures),
+                         [this](std::uint32_t id) { return !m_source.textures.contains(id); });
+    m_problems.resize(m_newTextures.size());
     const std::filesystem::path target =
             toPath(godot::ProjectSettings::get_singleton()->globalize_path(Textures));
     m_textures = std::make_unique<BackgroundWork>(
-            m_objects.textures.size(), [this, cache, target](std::size_t i) {
-                const std::uint32_t id = m_objects.textures[i];
+            m_newTextures.size(), [this, target](std::size_t i) {
+                const std::uint32_t id = m_newTextures[i];
                 std::string &why = m_problems[i];
-                const auto file = loadOriginalTexture(*m_database, cache,
+                const auto file = loadOriginalTexture(*m_source.database, *m_source.cache,
                                                       RecordType::ObjectTexture, id, why);
                 if (file.empty())
                     return;
@@ -255,23 +212,14 @@ godot::String PlayfieldImporter::start()
     return {};
 }
 
-godot::String PlayfieldImporter::readObjects(const godot::String &gameFolder)
+godot::String PlayfieldImport::readObjects()
 {
     std::string error;
-    const auto nameRecord = m_database->read(RecordType::Names, 1, error);
-    const auto names = nameRecord ? readNameTable(*nameRecord, error) : std::nullopt;
-    if (!names)
-        return godot::vformat("Can't read the names of the models: %s", text(error));
-
-    const std::string file = readFile(toPath(
-            gameFolder.path_join(godot::vformat("cd_image/data/statels/%d.pf", m_playfield))));
+    const std::string file = readFile(toPath(objectsFile(m_source.gameFolder, m_playfield)));
     auto placed = readPlacedObjects(std::as_bytes(std::span(file)), error);
     if (!placed)
         return godot::vformat("Can't read the objects of playfield %d: %s", m_playfield,
                               text(error));
-    const auto changes = readModelChanges(readResource("res://model_changes.txt"), error);
-    if (!changes)
-        return godot::vformat("Can't read res://model_changes.txt: %s", text(error));
     std::vector<Misplaced> misplaced;
     const godot::String path = godot::vformat("res://changes/%d.txt", m_playfield);
     if (godot::FileAccess::file_exists(path)) { // most playfields have none
@@ -281,10 +229,10 @@ godot::String PlayfieldImporter::readObjects(const godot::String &gameFolder)
         misplaced = *read;
     }
 
-    m_objects = readObjectModels(*m_database, std::move(placed->objects), *changes);
+    m_objects = readObjectModels(*m_source.database, std::move(placed->objects), m_source.changes);
     // The misplaced ones count too, so that taking one more away doesn't give others new names. A
     // model that can't be read is missing with all its objects, which doesn't change any either.
-    m_names = placedNames(m_objects.objects, *names);
+    m_names = placedNames(m_objects.objects, m_source.names);
     for (const PlacedObject &object : m_objects.objects) {
         std::vector<PlacedObject> kept{object};
         removeMisplaced(misplaced, kept);
@@ -293,11 +241,9 @@ godot::String PlayfieldImporter::readObjects(const godot::String &gameFolder)
     return {};
 }
 
-godot::String PlayfieldImporter::finish()
+godot::String PlayfieldImport::finish()
 {
-    godot::String error = saveSky();
-    if (error.is_empty())
-        error = saveGround();
+    godot::String error = saveGround();
     if (error.is_empty())
         error = saveScenery();
     if (error.is_empty())
@@ -305,22 +251,9 @@ godot::String PlayfieldImporter::finish()
     return error;
 }
 
-// The same for all playfields. One that can't be read is left out; that was warned of already.
-godot::String PlayfieldImporter::saveSky() const
-{
-    const godot::Ref<godot::Image> stars = m_sky->stars();
-    const godot::Ref<godot::Image> moon = m_sky->moon();
-    godot::String problem;
-    if (stars.is_valid())
-        problem = save(stars, SkyStars);
-    if (problem.is_empty() && moon.is_valid())
-        problem = save(moon, SkyMoon);
-    return problem;
-}
-
 // The ground as the client draws it, in a scene of its own: it's large, and nobody has to look
 // through its pieces to find an object.
-godot::String PlayfieldImporter::saveGround()
+godot::String PlayfieldImport::saveGround()
 {
     std::string error;
     auto textures = m_tiles->textures(error);
@@ -357,7 +290,7 @@ godot::String PlayfieldImporter::saveGround()
 }
 
 // The look's meshes in files of their own.
-godot::String PlayfieldImporter::saveLook(const PlacedObject &object, const ObjectLook &look) const
+godot::String PlayfieldImport::saveLook(const PlacedObject &object, const ObjectLook &look) const
 {
     if (look.mesh.is_null())
         return {};
@@ -371,22 +304,28 @@ godot::String PlayfieldImporter::saveLook(const PlacedObject &object, const Obje
     return problem.is_empty() ? save(look.mesh, path + godot::String(".res")) : problem;
 }
 
-godot::String PlayfieldImporter::saveScenery()
+godot::String PlayfieldImport::saveScenery()
 {
     auto *loader = godot::ResourceLoader::get_singleton();
-    std::unordered_map<std::uint32_t, godot::Ref<godot::Texture2D>> textures;
-    godot::Ref<godot::Texture2D> pink;
-    for (std::size_t i = 0; i < m_objects.textures.size(); ++i) {
-        const std::uint32_t id = m_objects.textures[i];
-        godot::Ref<godot::Texture2D> texture;
-        if (m_problems[i].empty()) {
-            texture = loader->load(godot::vformat("%s/%d.dds", Textures, id));
-            if (texture.is_null())
-                m_problems[i] = "Godot can't read its converted image";
-        }
-        if (texture.is_null()) {
+    const auto load = [loader](std::uint32_t id) -> godot::Ref<godot::Texture2D> {
+        return loader->load(godot::vformat("%s/%d.dds", Textures, id));
+    };
+    for (std::size_t i = 0; i < m_newTextures.size(); ++i) {
+        const std::uint32_t id = m_newTextures[i];
+        if (m_problems[i].empty() && load(id).is_null())
+            m_problems[i] = "Godot can't read its converted image";
+        if (!m_problems[i].empty())
             godot::UtilityFunctions::push_warning(
                     godot::vformat("Object texture %d can't be used: %s", id, text(m_problems[i])));
+        m_source.textures[id] = m_problems[i];
+    }
+    std::unordered_map<std::uint32_t, godot::Ref<godot::Texture2D>> textures;
+    godot::Ref<godot::Texture2D> pink;
+    for (const std::uint32_t id : m_objects.textures) {
+        godot::Ref<godot::Texture2D> texture;
+        if (m_source.textures.at(id).empty())
+            texture = load(id);
+        if (texture.is_null()) {
             if (pink.is_null())
                 pink = godot::ImageTexture::create_from_image(createPinkImage({4, 4}));
             texture = pink;
@@ -457,7 +396,7 @@ godot::String PlayfieldImporter::saveScenery()
 }
 
 // The scene that people edit, unless there is one.
-godot::String PlayfieldImporter::makePlayfield() const
+godot::String PlayfieldImport::makePlayfield() const
 {
     const godot::String path = playfieldScene(m_playfield);
     if (godot::FileAccess::file_exists(path)) {
@@ -484,7 +423,7 @@ godot::String PlayfieldImporter::makePlayfield() const
     return problem;
 }
 
-void PlayfieldImporter::addWater(godot::Node *root) const
+void PlayfieldImport::addWater(godot::Node *root) const
 {
     auto *all = memnew(godot::Node3D);
     all->set_name("Water");
@@ -545,6 +484,161 @@ void PlayfieldImporter::addWater(godot::Node *root) const
         fall->setFlow(tidy(laid.flow));
         addNamed(fall, "Waterfall", i);
     }
+}
+
+void PlayfieldImporter::_bind_methods()
+{
+}
+
+void PlayfieldImporter::_ready()
+{
+    const godot::String error = start();
+    if (!error.is_empty())
+        giveUp(error);
+}
+
+void PlayfieldImporter::giveUp(const godot::String &error)
+{
+    set_process(false);
+    godot::UtilityFunctions::push_error(error);
+    get_tree()->quit(1);
+}
+
+void PlayfieldImporter::_process(double)
+{
+    if (m_sky) {
+        if (!m_sky->isFinished())
+            return;
+        const godot::String problem = saveSky();
+        if (!problem.is_empty()) {
+            giveUp(problem);
+            return;
+        }
+        m_sky.reset();
+    }
+    if (!m_current)
+        startNext();
+    else if (m_current->isFinished())
+        finishCurrent(m_current->finish());
+}
+
+godot::String PlayfieldImporter::start()
+{
+    godot::String folder;
+    for (const godot::String &argument : godot::OS::get_singleton()->get_cmdline_user_args()) {
+        const godot::String value = argument.get_slice("=", 1);
+        if (argument.begins_with("--game="))
+            folder = argument.trim_prefix("--game=");
+        else if (argument.begins_with("--playfield=") && value.is_valid_int() && value.to_int() > 0
+                 && value.to_int() <= UINT32_MAX)
+            m_playfields = {std::uint32_t(value.to_int())};
+        else
+            return godot::vformat("Unknown option: %s", argument);
+    }
+    if (folder.is_empty())
+        return "Start the importer with: -- --game=<the folder of your Anarchy Online installation> "
+               "[--playfield=<the number of one, instead of all>]";
+
+    std::string error;
+    m_source.gameFolder = folder;
+    m_source.database = ResourceDatabase::open(toPath(folder.path_join("cd_image/data/db")), error);
+    if (!m_source.database)
+        return godot::vformat("Can't read the game's database: %s", text(error));
+    const auto record = m_source.database->read(RecordType::Names, 1, error);
+    auto names = record ? readNameTable(*record, error) : std::nullopt;
+    if (!names)
+        return godot::vformat("Can't read the names of the models: %s", text(error));
+    m_source.names = std::move(*names);
+    auto changes = readModelChanges(readResource("res://model_changes.txt"), error);
+    if (!changes)
+        return godot::vformat("Can't read res://model_changes.txt: %s", text(error));
+    m_source.changes = std::move(*changes);
+    m_source.cache.emplace(toPath(godot::OS::get_singleton()->get_cache_dir().path_join(
+            "NewEdenClient/textures")));
+    for (const char *made : {Textures, Models, Grounds, Sceneries, SkyFolder, Playfields}) {
+        if (godot::DirAccess::make_dir_recursive_absolute(made) != godot::OK)
+            return godot::vformat("Can't make the folder %s", made);
+    }
+    if (m_playfields.empty())
+        m_playfields = findPlayfields();
+    if (m_playfields.empty())
+        return "The game has no outdoor playfield that can be imported";
+    m_sky = std::make_unique<SkyPictures>(*m_source.database);
+    return {};
+}
+
+// The outdoor ones: they have ground in the format that we can read. The others are indoors.
+std::vector<std::uint32_t> PlayfieldImporter::findPlayfields() const
+{
+    std::vector<std::uint32_t> found;
+    for (const ResourceDatabase::Entry &entry : m_source.database->entries(RecordType::Ground)) {
+        std::string error;
+        const auto record = m_source.database->read(entry.type, entry.id, error);
+        if (record && !isKnownGroundFormat(*record))
+            continue;
+        if (godot::FileAccess::file_exists(objectsFile(m_source.gameFolder, entry.id)))
+            found.push_back(entry.id); // a damaged one too, so that it's reported
+        else
+            godot::UtilityFunctions::print(godot::vformat(
+                    "Playfield %d is left out, as the game has no objects for it", entry.id));
+    }
+    return found;
+}
+
+void PlayfieldImporter::startNext()
+{
+    if (m_started == m_playfields.size()) {
+        end();
+        return;
+    }
+    const std::uint32_t playfield = m_playfields[m_started++];
+    if (m_playfields.size() > 1)
+        godot::UtilityFunctions::print(godot::vformat("Playfield %d, %d of %d", playfield,
+                                                      std::int64_t(m_started),
+                                                      std::int64_t(m_playfields.size())));
+    m_current = std::make_unique<PlayfieldImport>(m_source, playfield);
+    const godot::String error = m_current->start();
+    if (!error.is_empty())
+        finishCurrent(error);
+}
+
+// One that can't be imported doesn't keep the others from it.
+void PlayfieldImporter::finishCurrent(const godot::String &error)
+{
+    m_current.reset();
+    if (error.is_empty())
+        return;
+    godot::UtilityFunctions::push_error(error);
+    m_failed.push_back(m_playfields[m_started - 1]);
+}
+
+void PlayfieldImporter::end()
+{
+    set_process(false);
+    if (m_playfields.size() > 1) {
+        godot::String failed;
+        for (const std::uint32_t playfield : m_failed)
+            failed += godot::vformat(" %d", playfield);
+        godot::UtilityFunctions::print(
+                godot::vformat("Imported %d of %d playfields",
+                               std::int64_t(m_playfields.size() - m_failed.size()),
+                               std::int64_t(m_playfields.size()))
+                + (failed.is_empty() ? godot::String() : ". These failed:" + failed));
+    }
+    get_tree()->quit(m_failed.empty() ? 0 : 1);
+}
+
+// The same for all playfields. One that can't be read is left out; that was warned of already.
+godot::String PlayfieldImporter::saveSky() const
+{
+    const godot::Ref<godot::Image> stars = m_sky->stars();
+    const godot::Ref<godot::Image> moon = m_sky->moon();
+    godot::String problem;
+    if (stars.is_valid())
+        problem = save(stars, SkyStars);
+    if (problem.is_empty() && moon.is_valid())
+        problem = save(moon, SkyMoon);
+    return problem;
 }
 
 } // namespace neweden
