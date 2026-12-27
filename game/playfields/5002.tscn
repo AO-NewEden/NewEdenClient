@@ -1,0 +1,24 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/5002.scn" id="1_ertxd"]
+
+[sub_resource type="Curve3D" id="Curve3D_m3aj7"]
+closed = true
+_data = {
+"points": PackedVector3Array(0, 0, 0, 0, 0, 0, -40, 0, 36, 0, 0, 0, 0, 0, 0, 40, 0, 36, 0, 0, 0, 0, 0, 0, 40, 0, -36, 0, 0, 0, 0, 0, 0, -40, 0, -36),
+"tilts": PackedFloat32Array(0, 0, 0, 0)
+}
+point_count = 4
+
+[node name="Montroyal" type="Node3D" unique_id=1238334805]
+
+[node name="Water" type="Node3D" parent="." unique_id=1373016922]
+
+[node name="Lake 1" type="Lake" parent="Water" unique_id=1513827705]
+stands_still = true
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 582, 159.59985, -442)
+curve = SubResource("Curve3D_m3aj7")
+
+[node name="Scenery" parent="." unique_id=2124761619 instance=ExtResource("1_ertxd")]
+
+[editable path="Scenery"]

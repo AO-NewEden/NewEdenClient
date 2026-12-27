@@ -1,0 +1,11 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/4336.scn" id="1_e8aqd"]
+
+[node name="Alappaa" type="Node3D" unique_id=1306196344]
+
+[node name="Water" type="Node3D" parent="." unique_id=861054384]
+
+[node name="Scenery" parent="." unique_id=569337563 instance=ExtResource("1_e8aqd")]
+
+[editable path="Scenery"]

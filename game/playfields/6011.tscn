@@ -1,0 +1,11 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/6011.scn" id="1_gamxb"]
+
+[node name="Arid Rift" type="Node3D" unique_id=1723497503]
+
+[node name="Water" type="Node3D" parent="." unique_id=522707345]
+
+[node name="Scenery" parent="." unique_id=783797746 instance=ExtResource("1_gamxb")]
+
+[editable path="Scenery"]

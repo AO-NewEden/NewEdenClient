@@ -1,0 +1,11 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/4680.scn" id="1_1d1m6"]
+
+[node name="Garden_of_unredeemed Elysium" type="Node3D" unique_id=179965112]
+
+[node name="Water" type="Node3D" parent="." unique_id=522847880]
+
+[node name="Scenery" parent="." unique_id=880198101 instance=ExtResource("1_1d1m6")]
+
+[editable path="Scenery"]

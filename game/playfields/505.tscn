@@ -1,0 +1,38 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/505.scn" id="1_du2oy"]
+
+[sub_resource type="Curve3D" id="Curve3D_57jhk"]
+closed = true
+_data = {
+"points": PackedVector3Array(0, 0, 0, 0, 0, 0, -12, 0, 12, 0, 0, 0, 0, 0, 0, 12, 0, 12, 0, 0, 0, 0, 0, 0, 12, 0, -12, 0, 0, 0, 0, 0, 0, -12, 0, -12),
+"tilts": PackedFloat32Array(0, 0, 0, 0)
+}
+point_count = 4
+
+[sub_resource type="Curve3D" id="Curve3D_qsswf"]
+closed = true
+_data = {
+"points": PackedVector3Array(0, 0, 0, 0, 0, 0, -12, 0, 12, 0, 0, 0, 0, 0, 0, 12, 0, 12, 0, 0, 0, 0, 0, 0, 12, 0, -12, 0, 0, 0, 0, 0, 0, -12, 0, -12),
+"tilts": PackedFloat32Array(0, 0, 0, 0)
+}
+point_count = 4
+
+[node name="Avalon" type="Node3D" unique_id=200813130]
+
+[node name="Water" type="Node3D" parent="." unique_id=1678940649]
+
+[node name="Lake 1" type="Lake" parent="Water" unique_id=2128723278]
+kind = 4
+stands_still = true
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2158, 41.5, -3830)
+curve = SubResource("Curve3D_57jhk")
+
+[node name="Lake 2" type="Lake" parent="Water" unique_id=1176390145]
+stands_still = true
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 930, 15, -838)
+curve = SubResource("Curve3D_qsswf")
+
+[node name="Scenery" parent="." unique_id=1288667791 instance=ExtResource("1_du2oy")]
+
+[editable path="Scenery"]

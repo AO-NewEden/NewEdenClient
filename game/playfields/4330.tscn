@@ -1,0 +1,11 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/4330.scn" id="1_sjdgg"]
+
+[node name="Pandemonium Ptolemea" type="Node3D" unique_id=1844157799]
+
+[node name="Water" type="Node3D" parent="." unique_id=1849621376]
+
+[node name="Scenery" parent="." unique_id=400785846 instance=ExtResource("1_sjdgg")]
+
+[editable path="Scenery"]

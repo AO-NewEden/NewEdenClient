@@ -1,0 +1,11 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/706.scn" id="1_ujs1d"]
+
+[node name="Omni Entertainment Arena" type="Node3D" unique_id=244711495]
+
+[node name="Water" type="Node3D" parent="." unique_id=681016999]
+
+[node name="Scenery" parent="." unique_id=481528203 instance=ExtResource("1_ujs1d")]
+
+[editable path="Scenery"]

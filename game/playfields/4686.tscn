@@ -1,0 +1,11 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/4686.scn" id="1_5cby1"]
+
+[node name="Garden_of_unredeemed Adonis" type="Node3D" unique_id=110557795]
+
+[node name="Water" type="Node3D" parent="." unique_id=33695538]
+
+[node name="Scenery" parent="." unique_id=537191914 instance=ExtResource("1_5cby1")]
+
+[editable path="Scenery"]

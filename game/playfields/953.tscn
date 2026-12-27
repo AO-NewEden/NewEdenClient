@@ -1,0 +1,24 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/953.scn" id="1_ax5ae"]
+
+[sub_resource type="Curve3D" id="Curve3D_2t16v"]
+closed = true
+_data = {
+"points": PackedVector3Array(0, 0, 0, 0, 0, 0, -12, 0, 12, 0, 0, 0, 0, 0, 0, 12, 0, 12, 0, 0, 0, 0, 0, 0, 12, 0, -12, 0, 0, 0, 0, 0, 0, -8, 0, -12),
+"tilts": PackedFloat32Array(0, 0, 0, 0)
+}
+point_count = 4
+
+[node name="Clan Backyard" type="Node3D" unique_id=774292233]
+
+[node name="Water" type="Node3D" parent="." unique_id=1104531754]
+
+[node name="Lake 1" type="Lake" parent="Water" unique_id=1725855987]
+stands_still = true
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 66, 24.30003, -90)
+curve = SubResource("Curve3D_2t16v")
+
+[node name="Scenery" parent="." unique_id=1423807781 instance=ExtResource("1_ax5ae")]
+
+[editable path="Scenery"]

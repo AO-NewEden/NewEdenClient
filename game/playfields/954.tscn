@@ -1,0 +1,24 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/954.scn" id="1_uy2qv"]
+
+[sub_resource type="Curve3D" id="Curve3D_5oatb"]
+closed = true
+_data = {
+"points": PackedVector3Array(0, 0, 0, 0, 0, 0, -46, 0, -4, 0, 0, 0, 0, 0, 0, -26, 0, 16, 0, 0, 0, 0, 0, 0, -2, 0, 16, 0, 0, 0, 0, 0, 0, -2, 0, 32, 0, 0, 0, 0, 0, 0, 6, 0, 36, 0, 0, 0, 0, 0, 0, 6, 0, 44, 0, 0, 0, 0, 0, 0, 46, 0, 40, 0, 0, 0, 0, 0, 0, 46, 0, 4, 0, 0, 0, 0, 0, 0, 34, 0, -16, 0, 0, 0, 0, 0, 0, 18, 0, -20, 0, 0, 0, 0, 0, 0, 14, 0, -44, 0, 0, 0, 0, 0, 0, -42, 0, -40),
+"tilts": PackedFloat32Array(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+}
+point_count = 12
+
+[node name="Neutral Training" type="Node3D" unique_id=824456564]
+
+[node name="Water" type="Node3D" parent="." unique_id=1396341729]
+
+[node name="Lake 1" type="Lake" parent="Water" unique_id=1811530623]
+stands_still = true
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 244, 1.6983014, -142)
+curve = SubResource("Curve3D_5oatb")
+
+[node name="Scenery" parent="." unique_id=2064430776 instance=ExtResource("1_uy2qv")]
+
+[editable path="Scenery"]

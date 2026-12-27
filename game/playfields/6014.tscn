@@ -1,0 +1,11 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/6014.scn" id="1_bxwf0"]
+
+[node name="Inside the Ruin" type="Node3D" unique_id=2066967085]
+
+[node name="Water" type="Node3D" parent="." unique_id=923684114]
+
+[node name="Scenery" parent="." unique_id=1251649472 instance=ExtResource("1_bxwf0")]
+
+[editable path="Scenery"]

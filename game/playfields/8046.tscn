@@ -1,0 +1,11 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/8046.scn" id="1_g1nu7"]
+
+[node name="Foundry of Nightmares" type="Node3D" unique_id=2064436957]
+
+[node name="Water" type="Node3D" parent="." unique_id=1971433061]
+
+[node name="Scenery" parent="." unique_id=1629303272 instance=ExtResource("1_g1nu7")]
+
+[editable path="Scenery"]

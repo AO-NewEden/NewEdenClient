@@ -1,0 +1,11 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/6551.scn" id="1_og7j5"]
+
+[node name="Uturn Forest" type="Node3D" unique_id=1845661457]
+
+[node name="Water" type="Node3D" parent="." unique_id=584646863]
+
+[node name="Scenery" parent="." unique_id=2132228099 instance=ExtResource("1_og7j5")]
+
+[editable path="Scenery"]

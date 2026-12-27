@@ -1,0 +1,11 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/710.scn" id="1_3eu0v"]
+
+[node name="Omni-1 Trade" type="Node3D" unique_id=1707279043]
+
+[node name="Water" type="Node3D" parent="." unique_id=623023897]
+
+[node name="Scenery" parent="." unique_id=842516663 instance=ExtResource("1_3eu0v")]
+
+[editable path="Scenery"]

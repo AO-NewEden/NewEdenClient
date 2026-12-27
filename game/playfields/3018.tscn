@@ -1,0 +1,38 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/3018.scn" id="1_6rpy3"]
+
+[sub_resource type="Curve3D" id="Curve3D_uqs71"]
+closed = true
+_data = {
+"points": PackedVector3Array(0, 0, 0, 0, 0, 0, -12, 0, 6, 0, 0, 0, 0, 0, 0, -8, 0, 6, 0, 0, 0, 0, 0, 0, -4, 0, 14, 0, 0, 0, 0, 0, 0, 4, 0, 14, 0, 0, 0, 0, 0, 0, 4, 0, 10, 0, 0, 0, 0, 0, 0, 12, 0, 6, 0, 0, 0, 0, 0, 0, 12, 0, -6, 0, 0, 0, 0, 0, 0, 8, 0, -6, 0, 0, 0, 0, 0, 0, 4, 0, -14, 0, 0, 0, 0, 0, 0, -4, 0, -14, 0, 0, 0, 0, 0, 0, -4, 0, -10, 0, 0, 0, 0, 0, 0, -12, 0, -6),
+"tilts": PackedFloat32Array(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+}
+point_count = 12
+
+[sub_resource type="Curve3D" id="Curve3D_7hnk6"]
+closed = true
+_data = {
+"points": PackedVector3Array(0, 0, 0, 0, 0, 0, -16, 0, 14, 0, 0, 0, 0, 0, 0, 16, 0, 14, 0, 0, 0, 0, 0, 0, 16, 0, -14, 0, 0, 0, 0, 0, 0, -16, 0, -14),
+"tilts": PackedFloat32Array(0, 0, 0, 0)
+}
+point_count = 4
+
+[node name="Omni-1 Entertainment Backyard 19" type="Node3D" unique_id=2039634749]
+
+[node name="Water" type="Node3D" parent="." unique_id=1367417166]
+
+[node name="Lake 1" type="Lake" parent="Water" unique_id=407173888]
+kind = 10
+stands_still = true
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 110, 115.3, -112)
+curve = SubResource("Curve3D_uqs71")
+
+[node name="Lake 2" type="Lake" parent="Water" unique_id=1697126243]
+stands_still = true
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 98, 114.50041, -96)
+curve = SubResource("Curve3D_7hnk6")
+
+[node name="Scenery" parent="." unique_id=298704739 instance=ExtResource("1_6rpy3")]
+
+[editable path="Scenery"]

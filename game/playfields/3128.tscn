@@ -1,0 +1,24 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/3128.scn" id="1_bmq40"]
+
+[sub_resource type="Curve3D" id="Curve3D_wb0rd"]
+closed = true
+_data = {
+"points": PackedVector3Array(0, 0, 0, 0, 0, 0, -12, 0, 12, 0, 0, 0, 0, 0, 0, 12, 0, 12, 0, 0, 0, 0, 0, 0, 12, 0, -12, 0, 0, 0, 0, 0, 0, -8, 0, -12),
+"tilts": PackedFloat32Array(0, 0, 0, 0)
+}
+point_count = 4
+
+[node name="Old Athen Backyard 9" type="Node3D" unique_id=1489295337]
+
+[node name="Water" type="Node3D" parent="." unique_id=446297645]
+
+[node name="Lake 1" type="Lake" parent="Water" unique_id=1563404736]
+stands_still = true
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 66, 24.30003, -90)
+curve = SubResource("Curve3D_wb0rd")
+
+[node name="Scenery" parent="." unique_id=1227382042 instance=ExtResource("1_bmq40")]
+
+[editable path="Scenery"]

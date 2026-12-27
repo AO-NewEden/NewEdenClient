@@ -1,0 +1,11 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/4001.scn" id="1_mldfl"]
+
+[node name="Jobe Research" type="Node3D" unique_id=1505317636]
+
+[node name="Water" type="Node3D" parent="." unique_id=72018020]
+
+[node name="Scenery" parent="." unique_id=629341662 instance=ExtResource("1_mldfl")]
+
+[editable path="Scenery"]

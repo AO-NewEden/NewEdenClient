@@ -1,0 +1,42 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/952.scn" id="1_msa4r"]
+
+[sub_resource type="Curve3D" id="Curve3D_xfxi6"]
+closed = true
+_data = {
+"points": PackedVector3Array(0, 0, 0, 0, 0, 0, -12, 0, 6, 0, 0, 0, 0, 0, 0, -4, 0, 6, 0, 0, 0, 0, 0, 0, -4, 0, 10, 0, 0, 0, 0, 0, 0, 8, 0, 10, 0, 0, 0, 0, 0, 0, 8, 0, 6, 0, 0, 0, 0, 0, 0, 12, 0, 6, 0, 0, 0, 0, 0, 0, 12, 0, -10, 0, 0, 0, 0, 0, 0, -8, 0, -10),
+"tilts": PackedFloat32Array(0, 0, 0, 0, 0, 0, 0, 0)
+}
+point_count = 8
+
+[sub_resource type="Curve3D" id="Curve3D_f6gj6"]
+closed = true
+_data = {
+"points": PackedVector3Array(0, 0, 0, 0, 0, 0, -16, 0, 14, 0, 0, 0, 0, 0, 0, -8, 0, 22, 0, 0, 0, 0, 0, 0, 16, 0, 22, 0, 0, 0, 0, 0, 0, 16, 0, -22, 0, 0, 0, 0, 0, 0, -12, 0, -22),
+"tilts": PackedFloat32Array(0, 0, 0, 0, 0)
+}
+point_count = 5
+
+[node name="Clan Training" type="Node3D" unique_id=2109279373]
+
+[node name="Water" type="Node3D" parent="." unique_id=1453958472]
+
+[node name="Lake 1" type="Lake" parent="Water" unique_id=323851904]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 74, 26, -172)
+curve = SubResource("Curve3D_xfxi6")
+
+[node name="Lake 2" type="Lake" parent="Water" unique_id=117007929]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 74, 13.020411, -152)
+curve = SubResource("Curve3D_f6gj6")
+
+[node name="Waterfall 1" type="Waterfall" parent="Water" unique_id=1006110277]
+flow = 6.75
+width = 9.5
+drop = 12.98
+reach = 4.0
+transform = Transform3D(-0.99987966, 0, 0.015515333, 0, 1, 0, -0.015515333, 0, -0.99987966, 76.00365, 26, -168.10622)
+
+[node name="Scenery" parent="." unique_id=336826558 instance=ExtResource("1_msa4r")]
+
+[editable path="Scenery"]

@@ -1,0 +1,11 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/4322.scn" id="1_7g2yk"]
+
+[node name="Penumbra Hollows" type="Node3D" unique_id=599022423]
+
+[node name="Water" type="Node3D" parent="." unique_id=2107415740]
+
+[node name="Scenery" parent="." unique_id=170073555 instance=ExtResource("1_7g2yk")]
+
+[editable path="Scenery"]

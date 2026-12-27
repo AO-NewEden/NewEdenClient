@@ -1,0 +1,11 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/4329.scn" id="1_p732i"]
+
+[node name="Pandemonium Antenora" type="Node3D" unique_id=1799029881]
+
+[node name="Water" type="Node3D" parent="." unique_id=1534759395]
+
+[node name="Scenery" parent="." unique_id=1295970642 instance=ExtResource("1_p732i")]
+
+[editable path="Scenery"]

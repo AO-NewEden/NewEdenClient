@@ -1,0 +1,11 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/4694.scn" id="1_7vs1e"]
+
+[node name="Garden of Unredeemed Inferno" type="Node3D" unique_id=815149123]
+
+[node name="Water" type="Node3D" parent="." unique_id=1822472231]
+
+[node name="Scenery" parent="." unique_id=1019158395 instance=ExtResource("1_7vs1e")]
+
+[editable path="Scenery"]

@@ -1,0 +1,24 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/566.scn" id="1_yd0ro"]
+
+[sub_resource type="Curve3D" id="Curve3D_nhxrs"]
+closed = true
+_data = {
+"points": PackedVector3Array(0, 0, 0, 0, 0, 0, -116, 0, 154, 0, 0, 0, 0, 0, 0, -68, 0, 154, 0, 0, 0, 0, 0, 0, -60, 0, 146, 0, 0, 0, 0, 0, 0, -36, 0, 142, 0, 0, 0, 0, 0, 0, -24, 0, 134, 0, 0, 0, 0, 0, 0, -20, 0, 102, 0, 0, 0, 0, 0, 0, 28, 0, 94, 0, 0, 0, 0, 0, 0, 36, 0, 78, 0, 0, 0, 0, 0, 0, 52, 0, 70, 0, 0, 0, 0, 0, 0, 52, 0, 62, 0, 0, 0, 0, 0, 0, 72, 0, 62, 0, 0, 0, 0, 0, 0, 72, 0, 50, 0, 0, 0, 0, 0, 0, 80, 0, 46, 0, 0, 0, 0, 0, 0, 88, 0, 18, 0, 0, 0, 0, 0, 0, 116, 0, -10, 0, 0, 0, 0, 0, 0, 116, 0, -82, 0, 0, 0, 0, 0, 0, 112, 0, -106, 0, 0, 0, 0, 0, 0, 100, 0, -118, 0, 0, 0, 0, 0, 0, 100, 0, -126, 0, 0, 0, 0, 0, 0, 24, 0, -146, 0, 0, 0, 0, 0, 0, -4, 0, -146, 0, 0, 0, 0, 0, 0, -20, 0, -138, 0, 0, 0, 0, 0, 0, -36, 0, -154, 0, 0, 0, 0, 0, 0, -116, 0, -150),
+"tilts": PackedFloat32Array(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+}
+point_count = 24
+
+[node name="Newland City" type="Node3D" unique_id=831925534]
+
+[node name="Water" type="Node3D" parent="." unique_id=1630051634]
+
+[node name="Lake 1" type="Lake" parent="Water" unique_id=1819798367]
+stands_still = true
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 114, 32.100487, -256)
+curve = SubResource("Curve3D_nhxrs")
+
+[node name="Scenery" parent="." unique_id=94097141 instance=ExtResource("1_yd0ro")]
+
+[editable path="Scenery"]

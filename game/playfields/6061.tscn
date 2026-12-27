@@ -1,0 +1,11 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/6061.scn" id="1_q0tps"]
+
+[node name="Engineers\' Dugout" type="Node3D" unique_id=1289428899]
+
+[node name="Water" type="Node3D" parent="." unique_id=1925150231]
+
+[node name="Scenery" parent="." unique_id=1181054088 instance=ExtResource("1_q0tps")]
+
+[editable path="Scenery"]

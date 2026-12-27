@@ -1,0 +1,24 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/3106.scn" id="1_7ttsj"]
+
+[sub_resource type="Curve3D" id="Curve3D_u8anb"]
+closed = true
+_data = {
+"points": PackedVector3Array(0, 0, 0, 0, 0, 0, -12, 0, 12, 0, 0, 0, 0, 0, 0, 12, 0, 12, 0, 0, 0, 0, 0, 0, 12, 0, -12, 0, 0, 0, 0, 0, 0, -8, 0, -12),
+"tilts": PackedFloat32Array(0, 0, 0, 0)
+}
+point_count = 4
+
+[node name="Tir Backyard 7" type="Node3D" unique_id=1063743399]
+
+[node name="Water" type="Node3D" parent="." unique_id=667340592]
+
+[node name="Lake 1" type="Lake" parent="Water" unique_id=1420738268]
+stands_still = true
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 66, 24.30003, -90)
+curve = SubResource("Curve3D_u8anb")
+
+[node name="Scenery" parent="." unique_id=477503285 instance=ExtResource("1_7ttsj")]
+
+[editable path="Scenery"]

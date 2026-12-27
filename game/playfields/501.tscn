@@ -1,0 +1,24 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/501.scn" id="1_d0gi7"]
+
+[sub_resource type="Curve3D" id="Curve3D_hsdmb"]
+closed = true
+_data = {
+"points": PackedVector3Array(0, 0, 0, 0, 0, 0, -582, 0, 2, 0, 0, 0, 0, 0, 0, 582, 0, 2, 0, 0, 0, 0, 0, 0, 582, 0, -2, 0, 0, 0, 0, 0, 0, -582, 0, -2),
+"tilts": PackedFloat32Array(0, 0, 0, 0)
+}
+point_count = 4
+
+[node name="Parnassos Island of Ceremony" type="Node3D" unique_id=496968434]
+
+[node name="Water" type="Node3D" parent="." unique_id=370186065]
+
+[node name="Lake 1" type="Lake" parent="Water" unique_id=1854691043]
+stands_still = true
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 612, 17.5, -1204)
+curve = SubResource("Curve3D_hsdmb")
+
+[node name="Scenery" parent="." unique_id=1912906157 instance=ExtResource("1_d0gi7")]
+
+[editable path="Scenery"]

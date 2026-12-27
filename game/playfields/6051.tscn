@@ -1,0 +1,24 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/6051.scn" id="1_qefqt"]
+
+[sub_resource type="Curve3D" id="Curve3D_wvg64"]
+closed = true
+_data = {
+"points": PackedVector3Array(0, 0, 0, 0, 0, 0, -1228, 0, -1174, 0, 0, 0, 0, 0, 0, 1176, 0, -1174, 0, 0, 0, 0, 0, 0, 1176, 0, 1230, 0, 0, 0, 0, 0, 0, 1196, 0, 1230, 0, 0, 0, 0, 0, 0, 1196, 0, 1110, 0, 0, 0, 0, 0, 0, 1200, 0, 1110, 0, 0, 0, 0, 0, 0, 1200, 0, 802, 0, 0, 0, 0, 0, 0, 1204, 0, 802, 0, 0, 0, 0, 0, 0, 1204, 0, 494, 0, 0, 0, 0, 0, 0, 1208, 0, 494, 0, 0, 0, 0, 0, 0, 1208, 0, 190, 0, 0, 0, 0, 0, 0, 1212, 0, 190, 0, 0, 0, 0, 0, 0, 1212, 0, -118, 0, 0, 0, 0, 0, 0, 1216, 0, -118, 0, 0, 0, 0, 0, 0, 1216, 0, -426, 0, 0, 0, 0, 0, 0, 1220, 0, -426, 0, 0, 0, 0, 0, 0, 1220, 0, -734, 0, 0, 0, 0, 0, 0, 1224, 0, -734, 0, 0, 0, 0, 0, 0, 1224, 0, -1042, 0, 0, 0, 0, 0, 0, 1228, 0, -1042, 0, 0, 0, 0, 0, 0, 1228, 0, -1222, 0, 0, 0, 0, 0, 0, 1224, 0, -1222, 0, 0, 0, 0, 0, 0, 1220, 0, -1230, 0, 0, 0, 0, 0, 0, -1164, 0, -1230, 0, 0, 0, 0, 0, 0, -1164, 0, -1226, 0, 0, 0, 0, 0, 0, -1228, 0, -1226),
+"tilts": PackedFloat32Array(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+}
+point_count = 26
+
+[node name="Serenity Island Mech Invasion" type="Node3D" unique_id=1714864786]
+
+[node name="Water" type="Node3D" parent="." unique_id=1190540499]
+
+[node name="Lake 1" type="Lake" parent="Water" unique_id=702838325]
+stands_still = true
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1226, 4.8, -1228)
+curve = SubResource("Curve3D_wvg64")
+
+[node name="Scenery" parent="." unique_id=20949168 instance=ExtResource("1_qefqt")]
+
+[editable path="Scenery"]

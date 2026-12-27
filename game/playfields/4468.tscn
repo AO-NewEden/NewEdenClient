@@ -1,0 +1,11 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/4468.scn" id="1_gwybd"]
+
+[node name="Unicorn Outpost to sector 7" type="Node3D" unique_id=533195919]
+
+[node name="Water" type="Node3D" parent="." unique_id=1703239670]
+
+[node name="Scenery" parent="." unique_id=298186813 instance=ExtResource("1_gwybd")]
+
+[editable path="Scenery"]

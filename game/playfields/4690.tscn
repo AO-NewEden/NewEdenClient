@@ -1,0 +1,11 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/4690.scn" id="1_w0drt"]
+
+[node name="Garden_of_unredeemed Penumbra" type="Node3D" unique_id=693142476]
+
+[node name="Water" type="Node3D" parent="." unique_id=2106967675]
+
+[node name="Scenery" parent="." unique_id=1965102234 instance=ExtResource("1_w0drt")]
+
+[editable path="Scenery"]

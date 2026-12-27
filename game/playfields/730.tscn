@@ -1,0 +1,24 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/730.scn" id="1_80vkj"]
+
+[sub_resource type="Curve3D" id="Curve3D_37dyy"]
+closed = true
+_data = {
+"points": PackedVector3Array(0, 0, 0, 0, 0, 0, -42, 0, 80, 0, 0, 0, 0, 0, 0, -18, 0, 80, 0, 0, 0, 0, 0, 0, -18, 0, 168, 0, 0, 0, 0, 0, 0, 18, 0, 168, 0, 0, 0, 0, 0, 0, 18, 0, 80, 0, 0, 0, 0, 0, 0, 42, 0, 80, 0, 0, 0, 0, 0, 0, 42, 0, -72, 0, 0, 0, 0, 0, 0, 18, 0, -72, 0, 0, 0, 0, 0, 0, 18, 0, -168, 0, 0, 0, 0, 0, 0, -18, 0, -168, 0, 0, 0, 0, 0, 0, -18, 0, -72, 0, 0, 0, 0, 0, 0, -42, 0, -72),
+"tilts": PackedFloat32Array(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+}
+point_count = 12
+
+[node name="Rome Park" type="Node3D" unique_id=618459191]
+
+[node name="Water" type="Node3D" parent="." unique_id=1434389105]
+
+[node name="Lake 1" type="Lake" parent="Water" unique_id=1399618879]
+stands_still = true
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 308, 16.500002, -318)
+curve = SubResource("Curve3D_37dyy")
+
+[node name="Scenery" parent="." unique_id=1245245772 instance=ExtResource("1_80vkj")]
+
+[editable path="Scenery"]

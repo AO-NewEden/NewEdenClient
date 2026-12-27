@@ -1,0 +1,11 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/4390.scn" id="1_05t84"]
+
+[node name="Pandemonium Notum Vein" type="Node3D" unique_id=625568392]
+
+[node name="Water" type="Node3D" parent="." unique_id=707112921]
+
+[node name="Scenery" parent="." unique_id=449832439 instance=ExtResource("1_05t84")]
+
+[editable path="Scenery"]

@@ -1,0 +1,11 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/4881.scn" id="1_jg3hm"]
+
+[node name="Lower Scheol" type="Node3D" unique_id=2062781211]
+
+[node name="Water" type="Node3D" parent="." unique_id=324373965]
+
+[node name="Scenery" parent="." unique_id=1928588017 instance=ExtResource("1_jg3hm")]
+
+[editable path="Scenery"]

@@ -1,0 +1,11 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/6001.scn" id="1_ippjc"]
+
+[node name="Space Apartment" type="Node3D" unique_id=1690200144]
+
+[node name="Water" type="Node3D" parent="." unique_id=789540934]
+
+[node name="Scenery" parent="." unique_id=1547178334 instance=ExtResource("1_ippjc")]
+
+[editable path="Scenery"]

@@ -1,0 +1,11 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/3081.scn" id="1_kxkv8"]
+
+[node name="Borealis Backyard 2" type="Node3D" unique_id=513079975]
+
+[node name="Water" type="Node3D" parent="." unique_id=1361642775]
+
+[node name="Scenery" parent="." unique_id=1965485318 instance=ExtResource("1_kxkv8")]
+
+[editable path="Scenery"]

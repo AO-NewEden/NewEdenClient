@@ -1,0 +1,102 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/540.scn" id="1_esp56"]
+
+[sub_resource type="Curve3D" id="Curve3D_pkiwq"]
+closed = true
+_data = {
+"points": PackedVector3Array(0, 0, 0, 0, 0, 0, -124, 0, 50, 0, 0, 0, 0, 0, 0, -112, 0, 86, 0, 0, 0, 0, 0, 0, -104, 0, 90, 0, 0, 0, 0, 0, 0, -96, 0, 114, 0, 0, 0, 0, 0, 0, -84, 0, 126, 0, 0, 0, 0, 0, 0, -80, 0, 154, 0, 0, 0, 0, 0, 0, -60, 0, 178, 0, 0, 0, 0, 0, 0, -48, 0, 178, 0, 0, 0, 0, 0, 0, -16, 0, 198, 0, 0, 0, 0, 0, 0, 124, 0, 198, 0, 0, 0, 0, 0, 0, 124, 0, 174, 0, 0, 0, 0, 0, 0, 112, 0, 162, 0, 0, 0, 0, 0, 0, 112, 0, 154, 0, 0, 0, 0, 0, 0, 96, 0, 146, 0, 0, 0, 0, 0, 0, 80, 0, 126, 0, 0, 0, 0, 0, 0, 72, 0, 126, 0, 0, 0, 0, 0, 0, 32, 0, 86, 0, 0, 0, 0, 0, 0, 24, 0, 10, 0, 0, 0, 0, 0, 0, 16, 0, -6, 0, 0, 0, 0, 0, 0, -8, 0, -10, 0, 0, 0, 0, 0, 0, -40, 0, -10, 0, 0, 0, 0, 0, 0, -72, 0, -10, 0, 0, 0, 0, 0, 0, -72, 0, -182, 0, 0, 0, 0, 0, 0, -96, 0, -186, 0, 0, 0, 0, 0, 0, -96, 0, -198, 0, 0, 0, 0, 0, 0, -120, 0, -198, 0, 0, 0, 0, 0, 0, -116, 0, -122, 0, 0, 0, 0, 0, 0, -124, 0, -110),
+"tilts": PackedFloat32Array(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+}
+point_count = 28
+
+[sub_resource type="Curve3D" id="Curve3D_7h5ua"]
+closed = true
+_data = {
+"points": PackedVector3Array(0, 0, 0, 0, 0, 0, -40, 0, -58, 0, 0, 0, 0, 0, 0, -8, 0, -58, 0, 0, 0, 0, 0, 0, -8, 0, 94, 0, 0, 0, 0, 0, 0, 40, 0, 94, 0, 0, 0, 0, 0, 0, 40, 0, -94, 0, 0, 0, 0, 0, 0, -40, 0, -94, 0, 0, 0, 0, 0, 0, -40, 0, -82),
+"tilts": PackedFloat32Array(0, 0, 0, 0, 0, 0, 0)
+}
+point_count = 7
+
+[sub_resource type="Curve3D" id="Curve3D_j4llr"]
+closed = true
+_data = {
+"points": PackedVector3Array(0, 0, 0, 0, 0, 0, -18, 0, 26, 0, 0, 0, 0, 0, 0, 18, 0, 26, 0, 0, 0, 0, 0, 0, 18, 0, -26, 0, 0, 0, 0, 0, 0, -18, 0, -26),
+"tilts": PackedFloat32Array(0, 0, 0, 0)
+}
+point_count = 4
+
+[sub_resource type="Curve3D" id="Curve3D_fslg3"]
+closed = true
+_data = {
+"points": PackedVector3Array(0, 0, 0, 0, 0, 0, -62, 0, 56, 0, 0, 0, 0, 0, 0, 18, 0, 48, 0, 0, 0, 0, 0, 0, 22, 0, 40, 0, 0, 0, 0, 0, 0, 50, 0, 44, 0, 0, 0, 0, 0, 0, 54, 0, 36, 0, 0, 0, 0, 0, 0, 62, 0, 36, 0, 0, 0, 0, 0, 0, 62, 0, -16, 0, 0, 0, 0, 0, 0, 54, 0, -16, 0, 0, 0, 0, 0, 0, 54, 0, -44, 0, 0, 0, 0, 0, 0, 46, 0, -44, 0, 0, 0, 0, 0, 0, 46, 0, -56, 0, 0, 0, 0, 0, 0, -42, 0, -56, 0, 0, 0, 0, 0, 0, -58, 0, -48, 0, 0, 0, 0, 0, 0, -54, 0, -48, 0, 0, 0, 0, 0, 0, -54, 0, -44, 0, 0, 0, 0, 0, 0, -62, 0, -40),
+"tilts": PackedFloat32Array(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+}
+point_count = 16
+
+[sub_resource type="Curve3D" id="Curve3D_xqmfn"]
+closed = true
+_data = {
+"points": PackedVector3Array(0, 0, 0, 0, 0, 0, -24, 0, 100, 0, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0, 0, 88, 0, 0, 0, 0, 0, 0, 24, 0, 84, 0, 0, 0, 0, 0, 0, 24, 0, -100, 0, 0, 0, 0, 0, 0, 4, 0, -100, 0, 0, 0, 0, 0, 0, 4, 0, -92, 0, 0, 0, 0, 0, 0, -12, 0, -84, 0, 0, 0, 0, 0, 0, -24, 0, -60),
+"tilts": PackedFloat32Array(0, 0, 0, 0, 0, 0, 0, 0, 0)
+}
+point_count = 9
+
+[sub_resource type="Curve3D" id="Curve3D_rh51h"]
+closed = true
+_data = {
+"points": PackedVector3Array(0, 0, 0, 0, 0, 0, -82, 0, 102, 0, 0, 0, 0, 0, 0, -2, 0, 102, 0, 0, 0, 0, 0, 0, -2, 0, 34, 0, 0, 0, 0, 0, 0, 74, 0, -42, 0, 0, 0, 0, 0, 0, 82, 0, -42, 0, 0, 0, 0, 0, 0, 82, 0, -102, 0, 0, 0, 0, 0, 0, -2, 0, -102, 0, 0, 0, 0, 0, 0, -2, 0, -58, 0, 0, 0, 0, 0, 0, -50, 0, -14, 0, 0, 0, 0, 0, 0, -50, 0, 66, 0, 0, 0, 0, 0, 0, -82, 0, 66),
+"tilts": PackedFloat32Array(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+}
+point_count = 11
+
+[sub_resource type="Curve3D" id="Curve3D_4k55j"]
+closed = true
+_data = {
+"points": PackedVector3Array(0, 0, 0, 0, 0, 0, -88, 0, 18, 0, 0, 0, 0, 0, 0, 56, 0, 18, 0, 0, 0, 0, 0, 0, 88, 0, 18, 0, 0, 0, 0, 0, 0, 88, 0, 2, 0, 0, 0, 0, 0, 0, 84, 0, 2, 0, 0, 0, 0, 0, 0, 84, 0, 6, 0, 0, 0, 0, 0, 0, 76, 0, 6, 0, 0, 0, 0, 0, 0, 72, 0, -2, 0, 0, 0, 0, 0, 0, 28, 0, -2, 0, 0, 0, 0, 0, 0, 28, 0, -6, 0, 0, 0, 0, 0, 0, -20, 0, -6, 0, 0, 0, 0, 0, 0, -20, 0, -10, 0, 0, 0, 0, 0, 0, -56, 0, -10, 0, 0, 0, 0, 0, 0, -56, 0, -14, 0, 0, 0, 0, 0, 0, -52, 0, -14, 0, 0, 0, 0, 0, 0, -68, 0, -18, 0, 0, 0, 0, 0, 0, -72, 0, -10, 0, 0, 0, 0, 0, 0, -80, 0, -10, 0, 0, 0, 0, 0, 0, -88, 0, -2),
+"tilts": PackedFloat32Array(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+}
+point_count = 19
+
+[node name="Old Athen" type="Node3D" unique_id=1758181826]
+
+[node name="Water" type="Node3D" parent="." unique_id=1494802840]
+
+[node name="Lake 1" type="Lake" parent="Water" unique_id=19734052]
+stands_still = true
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 278, 5, -196)
+curve = SubResource("Curve3D_pkiwq")
+
+[node name="Lake 2" type="Lake" parent="Water" unique_id=1425274715]
+stands_still = true
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 238, 5, -292)
+curve = SubResource("Curve3D_7h5ua")
+
+[node name="Lake 3" type="Lake" parent="Water" unique_id=1683040449]
+stands_still = true
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 340, 5, -248)
+curve = SubResource("Curve3D_j4llr")
+
+[node name="Lake 4" type="Lake" parent="Water" unique_id=2127603680]
+stands_still = true
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 60, 5, -350)
+curve = SubResource("Curve3D_fslg3")
+
+[node name="Lake 5" type="Lake" parent="Water" unique_id=1835547849]
+stands_still = true
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 182, 5, -494)
+curve = SubResource("Curve3D_xqmfn")
+
+[node name="Lake 6" type="Lake" parent="Water" unique_id=200135876]
+stands_still = true
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 280, 5, -504)
+curve = SubResource("Curve3D_rh51h")
+
+[node name="Lake 7" type="Lake" parent="Water" unique_id=942767433]
+stands_still = true
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 298, 5, -616)
+curve = SubResource("Curve3D_4k55j")
+
+[node name="Scenery" parent="." unique_id=1264333026 instance=ExtResource("1_esp56")]
+
+[editable path="Scenery"]

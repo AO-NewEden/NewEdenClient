@@ -1,0 +1,11 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/101.scn" id="1_dmkia"]
+
+[node name="Default Door Links" type="Node3D" unique_id=872109069]
+
+[node name="Water" type="Node3D" parent="." unique_id=947599197]
+
+[node name="Scenery" parent="." unique_id=1459169448 instance=ExtResource("1_dmkia")]
+
+[editable path="Scenery"]

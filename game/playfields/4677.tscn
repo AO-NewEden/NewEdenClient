@@ -1,0 +1,11 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/4677.scn" id="1_h0qgk"]
+
+[node name="Garden_of_unredeemed Nascense" type="Node3D" unique_id=520213683]
+
+[node name="Water" type="Node3D" parent="." unique_id=836864120]
+
+[node name="Scenery" parent="." unique_id=970504529 instance=ExtResource("1_h0qgk")]
+
+[editable path="Scenery"]

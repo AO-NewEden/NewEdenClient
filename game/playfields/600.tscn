@@ -1,0 +1,24 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/600.scn" id="1_x13nm"]
+
+[sub_resource type="Curve3D" id="Curve3D_mjka1"]
+closed = true
+_data = {
+"points": PackedVector3Array(0, 0, 0, 0, 0, 0, -220, 0, 10, 0, 0, 0, 0, 0, 0, -152, 0, 14, 0, 0, 0, 0, 0, 0, -136, 0, 26, 0, 0, 0, 0, 0, 0, -64, 0, 18, 0, 0, 0, 0, 0, 0, -44, 0, 30, 0, 0, 0, 0, 0, 0, 12, 0, 34, 0, 0, 0, 0, 0, 0, 20, 0, 46, 0, 0, 0, 0, 0, 0, 40, 0, 46, 0, 0, 0, 0, 0, 0, 44, 0, 38, 0, 0, 0, 0, 0, 0, 60, 0, 38, 0, 0, 0, 0, 0, 0, 68, 0, 46, 0, 0, 0, 0, 0, 0, 120, 0, 46, 0, 0, 0, 0, 0, 0, 164, 0, 26, 0, 0, 0, 0, 0, 0, 168, 0, -6, 0, 0, 0, 0, 0, 0, 216, 0, -14, 0, 0, 0, 0, 0, 0, 220, 0, -46, 0, 0, 0, 0, 0, 0, 212, 0, -46, 0, 0, 0, 0, 0, 0, 212, 0, -38, 0, 0, 0, 0, 0, 0, -208, 0, -38, 0, 0, 0, 0, 0, 0, -208, 0, -46, 0, 0, 0, 0, 0, 0, -216, 0, -46),
+"tilts": PackedFloat32Array(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+}
+point_count = 21
+
+[node name="Varmint Woods" type="Node3D" unique_id=1957514407]
+
+[node name="Water" type="Node3D" parent="." unique_id=2090744309]
+
+[node name="Lake 1" type="Lake" parent="Water" unique_id=2077330510]
+stands_still = true
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 826, 32.10581, -3372)
+curve = SubResource("Curve3D_mjka1")
+
+[node name="Scenery" parent="." unique_id=864210158 instance=ExtResource("1_x13nm")]
+
+[editable path="Scenery"]

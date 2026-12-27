@@ -1,0 +1,11 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/6021.scn" id="1_6rd08"]
+
+[node name="Xan Tower" type="Node3D" unique_id=1419700834]
+
+[node name="Water" type="Node3D" parent="." unique_id=1808760464]
+
+[node name="Scenery" parent="." unique_id=1583687725 instance=ExtResource("1_6rd08")]
+
+[editable path="Scenery"]

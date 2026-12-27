@@ -1,0 +1,11 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/6036.scn" id="1_6q8al"]
+
+[node name="Dark Ruins Boss" type="Node3D" unique_id=1326500129]
+
+[node name="Water" type="Node3D" parent="." unique_id=1809585722]
+
+[node name="Scenery" parent="." unique_id=1356225900 instance=ExtResource("1_6q8al")]
+
+[editable path="Scenery"]

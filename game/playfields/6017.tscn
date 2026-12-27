@@ -1,0 +1,11 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/6017.scn" id="1_56ivd"]
+
+[node name="Teachers\' Chamber" type="Node3D" unique_id=206282774]
+
+[node name="Water" type="Node3D" parent="." unique_id=818426622]
+
+[node name="Scenery" parent="." unique_id=705401178 instance=ExtResource("1_56ivd")]
+
+[editable path="Scenery"]

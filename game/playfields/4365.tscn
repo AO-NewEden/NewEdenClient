@@ -1,0 +1,11 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/4365.scn" id="1_ixkag"]
+
+[node name="Sector 13" type="Node3D" unique_id=73865019]
+
+[node name="Water" type="Node3D" parent="." unique_id=535957177]
+
+[node name="Scenery" parent="." unique_id=1715836881 instance=ExtResource("1_ixkag")]
+
+[editable path="Scenery"]

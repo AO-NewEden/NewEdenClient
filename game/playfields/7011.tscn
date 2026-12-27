@@ -1,0 +1,11 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/7011.scn" id="1_xw5eb"]
+
+[node name="Freelancers Inc_ HQ - Rome" type="Node3D" unique_id=1648313173]
+
+[node name="Water" type="Node3D" parent="." unique_id=1883655371]
+
+[node name="Scenery" parent="." unique_id=179868844 instance=ExtResource("1_xw5eb")]
+
+[editable path="Scenery"]

@@ -1,0 +1,11 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/6015.scn" id="1_74u4n"]
+
+[node name="The Elder Hall" type="Node3D" unique_id=1403182215]
+
+[node name="Water" type="Node3D" parent="." unique_id=653202879]
+
+[node name="Scenery" parent="." unique_id=2144459984 instance=ExtResource("1_74u4n")]
+
+[editable path="Scenery"]

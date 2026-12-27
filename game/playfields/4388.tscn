@@ -1,0 +1,11 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/4388.scn" id="1_3nxwl"]
+
+[node name="Battle Station 215-220" type="Node3D" unique_id=1463826793]
+
+[node name="Water" type="Node3D" parent="." unique_id=1453289744]
+
+[node name="Scenery" parent="." unique_id=834111933 instance=ExtResource("1_3nxwl")]
+
+[editable path="Scenery"]

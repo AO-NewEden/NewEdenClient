@@ -1,0 +1,11 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/6071.scn" id="1_uj3kk"]
+
+[node name="Space Nightclub" type="Node3D" unique_id=1597974701]
+
+[node name="Water" type="Node3D" parent="." unique_id=1807481994]
+
+[node name="Scenery" parent="." unique_id=1317783761 instance=ExtResource("1_uj3kk")]
+
+[editable path="Scenery"]

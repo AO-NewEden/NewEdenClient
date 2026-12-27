@@ -1,0 +1,11 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/4530.scn" id="1_yt4uu"]
+
+[node name="Jobe Platform" type="Node3D" unique_id=1467889705]
+
+[node name="Water" type="Node3D" parent="." unique_id=658328170]
+
+[node name="Scenery" parent="." unique_id=350761395 instance=ExtResource("1_yt4uu")]
+
+[editable path="Scenery"]

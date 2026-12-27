@@ -1,0 +1,11 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/111.scn" id="1_fftn8"]
+
+[node name="RK Quick Export Dependancy" type="Node3D" unique_id=771444898]
+
+[node name="Water" type="Node3D" parent="." unique_id=294385457]
+
+[node name="Scenery" parent="." unique_id=372723412 instance=ExtResource("1_fftn8")]
+
+[editable path="Scenery"]

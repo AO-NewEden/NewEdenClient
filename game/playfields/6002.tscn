@@ -1,0 +1,11 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/6002.scn" id="1_7b732"]
+
+[node name="Sunrise Station" type="Node3D" unique_id=809995769]
+
+[node name="Water" type="Node3D" parent="." unique_id=1634247712]
+
+[node name="Scenery" parent="." unique_id=1924471401 instance=ExtResource("1_7b732")]
+
+[editable path="Scenery"]

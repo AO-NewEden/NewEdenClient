@@ -1,0 +1,11 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/4389.scn" id="1_vu0pg"]
+
+[node name="Pandemonium Instance" type="Node3D" unique_id=1927887059]
+
+[node name="Water" type="Node3D" parent="." unique_id=743712502]
+
+[node name="Scenery" parent="." unique_id=495562231 instance=ExtResource("1_vu0pg")]
+
+[editable path="Scenery"]

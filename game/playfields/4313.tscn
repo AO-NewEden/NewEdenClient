@@ -1,0 +1,24 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/4313.scn" id="1_7hm2y"]
+
+[sub_resource type="Curve3D" id="Curve3D_1rtay"]
+_data = {
+"points": PackedVector3Array(0, 0, 0, 0.27424112, -0.0038312278, 5.441162, 0, 0, 0, -1.8805298, 0.0054759677, -5.1132236, 1.4162662, -0.0041240654, 3.8508754, 0.8227234, -0.011493683, 16.323486, -2.619997, 0.014093153, -3.1576364, 9.354514, -0.05031861, 11.274118, 9.289429, -0.033172607, 25.25827, -9.802859, 0.057569727, -10.886535, 6.330737, -0.03717883, 7.030581, 36.724426, -3.0678577, 59.592438, -5.5189667, 0, -7.6842895, 2.5977528, 0, 3.6169608, 57.56015, -3.1252594, 78.86517, -0.8132832, 0, -4.3782754, 0, 0, 0, 60, -3.1252594, 92),
+"tilts": PackedFloat32Array(0, 0, 0, 0, 0, 0)
+}
+point_count = 6
+
+[node name="Nascense Training Ground" type="Node3D" unique_id=143980697]
+
+[node name="Water" type="Node3D" parent="." unique_id=381712398]
+
+[node name="River 1" type="River" parent="Water" unique_id=1426365856]
+flow = 4.6
+widths = PackedFloat32Array(12, 16.6, 9.9, 8.9, 17.4, 15.67)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 364, 33.12526, -428)
+curve = SubResource("Curve3D_1rtay")
+
+[node name="Scenery" parent="." unique_id=92717468 instance=ExtResource("1_7hm2y")]
+
+[editable path="Scenery"]

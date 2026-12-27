@@ -1,0 +1,24 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/596.scn" id="1_5s0ka"]
+
+[sub_resource type="Curve3D" id="Curve3D_pol0t"]
+_data = {
+"points": PackedVector3Array(0, 0, 0, -1.1502125, -0.32900044, -0.68429565, 0, 0, 0, 1.2183962, 0, 0.55385935, -3.76917, 0, -1.7133918, -3.4506378, -0.9870013, -2.052887, 4.081576, 0, 0.6950499, -4.0168867, 0, -0.684034, -14.933472, -0.9870013, -6.7884674, 3.967933, 0, -0.926708, -5.819201, 0, 1.3590704, -27.137436, -0.9870013, -6.086502, 5.620855, 0, -2.028834, 0, 0, 0, -44, -0.9870013, 0),
+"tilts": PackedFloat32Array(0, 0, 0, 0, 0)
+}
+point_count = 5
+
+[node name="Deep Artery Forest Glade" type="Node3D" unique_id=1535515899]
+
+[node name="Water" type="Node3D" parent="." unique_id=1076369632]
+
+[node name="River 1" type="River" parent="Water" unique_id=1257776139]
+flow = 1.17
+widths = PackedFloat32Array(2, 3.5, 7.8, 5.8, 2)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 188, 1.0492803, -80)
+curve = SubResource("Curve3D_pol0t")
+
+[node name="Scenery" parent="." unique_id=270247031 instance=ExtResource("1_5s0ka")]
+
+[editable path="Scenery"]

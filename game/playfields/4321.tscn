@@ -1,0 +1,38 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/4321.scn" id="1_qhl5l"]
+
+[sub_resource type="Curve3D" id="Curve3D_6knnb"]
+closed = true
+_data = {
+"points": PackedVector3Array(0, 0, 0, 0, 0, 0, -40, 0, 36, 0, 0, 0, 0, 0, 0, -32, 0, 52, 0, 0, 0, 0, 0, 0, -20, 0, 56, 0, 0, 0, 0, 0, 0, 12, 0, 56, 0, 0, 0, 0, 0, 0, 36, 0, 36, 0, 0, 0, 0, 0, 0, 40, 0, -20, 0, 0, 0, 0, 0, 0, 32, 0, -24, 0, 0, 0, 0, 0, 0, 32, 0, -56, 0, 0, 0, 0, 0, 0, -12, 0, -52, 0, 0, 0, 0, 0, 0, -12, 0, -40, 0, 0, 0, 0, 0, 0, -20, 0, -36, 0, 0, 0, 0, 0, 0, -28, 0, -8, 0, 0, 0, 0, 0, 0, -40, 0, 0),
+"tilts": PackedFloat32Array(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+}
+point_count = 13
+
+[sub_resource type="Curve3D" id="Curve3D_eb1sq"]
+closed = true
+_data = {
+"points": PackedVector3Array(0, 0, 0, 0, 0, 0, -22, 0, 14, 0, 0, 0, 0, 0, 0, -14, 0, 22, 0, 0, 0, 0, 0, 0, 14, 0, 22, 0, 0, 0, 0, 0, 0, 22, 0, 14, 0, 0, 0, 0, 0, 0, 22, 0, -18, 0, 0, 0, 0, 0, 0, -18, 0, -22),
+"tilts": PackedFloat32Array(0, 0, 0, 0, 0, 0)
+}
+point_count = 6
+
+[node name="Penumbra Valley" type="Node3D" unique_id=1448184057]
+
+[node name="Water" type="Node3D" parent="." unique_id=356346704]
+
+[node name="Lake 1" type="Lake" parent="Water" unique_id=1414633012]
+kind = 10
+stands_still = true
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1226, 34.7, -594)
+curve = SubResource("Curve3D_6knnb")
+
+[node name="Lake 2" type="Lake" parent="Water" unique_id=1643692375]
+stands_still = true
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1856, 14.299999, -104)
+curve = SubResource("Curve3D_eb1sq")
+
+[node name="Scenery" parent="." unique_id=825625994 instance=ExtResource("1_qhl5l")]
+
+[editable path="Scenery"]

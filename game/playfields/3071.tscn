@@ -1,0 +1,11 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/3071.scn" id="1_huky6"]
+
+[node name="Newland Backyard 12" type="Node3D" unique_id=510244716]
+
+[node name="Water" type="Node3D" parent="." unique_id=1298393110]
+
+[node name="Scenery" parent="." unique_id=2133500757 instance=ExtResource("1_huky6")]
+
+[editable path="Scenery"]

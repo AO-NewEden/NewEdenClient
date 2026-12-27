@@ -1,0 +1,11 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/4311.scn" id="1_cmr3b"]
+
+[node name="Nascense Wilds" type="Node3D" unique_id=688952799]
+
+[node name="Water" type="Node3D" parent="." unique_id=1189458454]
+
+[node name="Scenery" parent="." unique_id=1867930046 instance=ExtResource("1_cmr3b")]
+
+[editable path="Scenery"]

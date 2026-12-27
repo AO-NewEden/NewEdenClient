@@ -1,0 +1,11 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/7013.scn" id="1_57gnm"]
+
+[node name="Antiques n\' Stuff" type="Node3D" unique_id=794666762]
+
+[node name="Water" type="Node3D" parent="." unique_id=928809554]
+
+[node name="Scenery" parent="." unique_id=2050464376 instance=ExtResource("1_57gnm")]
+
+[editable path="Scenery"]

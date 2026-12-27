@@ -1,0 +1,24 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://imported/playfields/6300.scn" id="1_7qm88"]
+
+[sub_resource type="Curve3D" id="Curve3D_vteeq"]
+_data = {
+"points": PackedVector3Array(0, 0, 0, -3.014913, 0, -1.8130188, 0, 0, 0, 3.4723523, 0, 0.5652495, -2.498192, 0, -0.40667006, -9.044739, 0, -5.4390564, 1.9175063, 0.3747319, -1.6521242, -1.9408944, -0.37930256, 1.6722753, -16.095306, -0.78113556, -2.6200867, 1.3015646, 0.6763369, -2.2066956, 0, 0, 0, -20, -2.8101463, 4),
+"tilts": PackedFloat32Array(0, 0, 0, 0)
+}
+point_count = 4
+
+[node name="SBC-Xpm Site Alpha-Romeo 21" type="Node3D" unique_id=1030429103]
+
+[node name="Water" type="Node3D" parent="." unique_id=1541950366]
+
+[node name="River 1" type="River" parent="Water" unique_id=339443083]
+flow = 116.22
+widths = PackedFloat32Array(22.5, 25.1, 19.6, 16.5)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 428, 34.431202, -440)
+curve = SubResource("Curve3D_vteeq")
+
+[node name="Scenery" parent="." unique_id=1316252706 instance=ExtResource("1_7qm88")]
+
+[editable path="Scenery"]
