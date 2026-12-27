@@ -147,15 +147,24 @@ separate 38213 part 7
 ## Edit a playfield
 
 An outdoor playfield can be imported as a Godot scene, with its ground, its water, and every placed
-object as a node with the original's name:
+object as a node with the original's name. Open the project in the editor:
+
+```sh
+godot --path game --editor
+```
+
+Then choose Project > Tools > Import Playfields..., and give it the game's folder and the number of a
+playfield, such as 670. Once it's finished, open `playfields/670.tscn` in the list of files. The
+dialog can be closed while it imports, but the import stops when you close the editor. The same
+without the editor:
 
 ```sh
 godot --headless --path game res://import.tscn -- --game=<game folder> --playfield=670
-godot --path game --editor res://playfields/670.tscn
 ```
 
-Without `--playfield`, it imports all outdoor playfields, which takes about 15 minutes and 3.5 GB. One
-that can't be imported is reported, and the others are imported all the same.
+With the dialog's "All outdoor playfields", or without `--playfield`, it imports all of them, which
+takes about 15 minutes and 3.5 GB. One that can't be imported is reported, and the others are imported
+all the same.
 
 What comes from the game goes into `game/imported`, which isn't part of this repository and is
 replaced when you import again. Your changes are saved in `game/playfields/<playfield>.tscn`. The

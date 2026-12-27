@@ -17,6 +17,8 @@ add_library(neweden SHARED
     godot_colour.h
     ground_tiles.cpp
     ground_tiles.h
+    import_editor.cpp
+    import_editor.h
     liquid_surface.cpp
     liquid_surface.h
     object_look.cpp

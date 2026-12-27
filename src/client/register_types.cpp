@@ -5,6 +5,7 @@
 #include "fall_water.h"
 #include "fly_camera.h"
 #include "frame_rate_label.h"
+#include "import_editor.h"
 #include "liquid_surface.h"
 #include "playfield_importer.h"
 #include "playfield_objects.h"
@@ -31,6 +32,9 @@ void initialize_neweden(godot::ModuleInitializationLevel level)
         GDREGISTER_INTERNAL_CLASS(neweden::WaterGizmos);
         GDREGISTER_INTERNAL_CLASS(neweden::WaterEditor);
         godot::EditorPlugins::add_by_type<neweden::WaterEditor>();
+        GDREGISTER_INTERNAL_CLASS(neweden::ImportDialog);
+        GDREGISTER_INTERNAL_CLASS(neweden::ImportEditor);
+        godot::EditorPlugins::add_by_type<neweden::ImportEditor>();
         return;
     }
     if (level != godot::MODULE_INITIALIZATION_LEVEL_SCENE)
