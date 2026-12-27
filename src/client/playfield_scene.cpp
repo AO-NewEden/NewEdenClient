@@ -111,6 +111,17 @@ void addWaters(const godot::Node &node, const godot::Transform3D &parent, WaterL
         addWaters(*node.get_child(i), place, layout);
 }
 
+godot::Ref<godot::PackedScene> emptyScene()
+{
+    godot::Ref<godot::PackedScene> scene;
+    scene.instantiate();
+    auto *root = memnew(godot::Node3D);
+    root->set_name("Scenery");
+    scene->pack(root);
+    memdelete(root);
+    return scene;
+}
+
 // The node as a mesh that can be drawn together with others, or null if it has to be left as it is.
 godot::MeshInstance3D *asPlainMesh(godot::Node *node)
 {
@@ -347,6 +358,13 @@ std::optional<WaterLayout> readPlacedWater(std::uint32_t playfield)
     const godot::String path = playfieldScene(playfield);
     if (!loader->exists(path))
         return std::nullopt;
+    godot::Ref<godot::PackedScene> standIn; // Godot finds it at its path until the end of this
+    if (!loader->exists(sceneryScene(playfield))) {
+        godot::UtilityFunctions::print(godot::vformat(
+                "Playfield %d isn't imported, so it's drawn from the game's files.", playfield));
+        standIn = emptyScene();
+        standIn->take_over_path(sceneryScene(playfield));
+    }
     const godot::Ref<godot::PackedScene> scene = loader->load(path);
     godot::Node *root = scene.is_valid() ? scene->instantiate() : nullptr;
     if (!root) {

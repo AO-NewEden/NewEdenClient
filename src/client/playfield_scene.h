@@ -34,8 +34,7 @@ bool isImported(std::uint32_t playfield);
 
 // The lakes, rivers and waterfalls that are placed in the playfield's scene, wherever in it they are,
 // in the ground's coordinates. Nothing if there's no such scene; also nothing, with a warning, if it
-// can't be opened. Where the playfield isn't imported on this computer, Godot reports its scenery as
-// missing, but the water is there.
+// can't be opened. It works where the playfield isn't imported on this computer too, and says so.
 std::optional<WaterLayout> readPlacedWater(std::uint32_t playfield);
 
 // Keeps what the client has to know about the ground on the node that shows it. Liquids are those
