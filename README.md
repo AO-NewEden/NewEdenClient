@@ -210,11 +210,16 @@ on Linux and `%APPDATA%\NewEdenClient` on Windows. A package can be deleted, or 
 that playfield again. The scenes in `game/playfields` are part of the client, so players get everything
 that was corrected in them.
 
-When you export the client, set these filters under Resources in Godot's export window, so that it
-has all of its own files and none of the game's:
+To export the client, build the release preset for its system, and install Godot's export templates
+from Editor > Manage Export Templates. `game/export_presets.cfg` has a preset for `Linux` and one for
+`Windows`. The folder has to exist already:
 
-- to export non-resource files: `*.txt, *.comp`
-- to exclude files: `imported/*`
+```sh
+godot --headless --path game --export-release Linux <folder>/NewEdenClient
+godot --headless --path game --export-release Windows <folder>/NewEdenClient.exe
+```
+
+The presets leave out `game/imported`, as nothing that comes from the game may be passed on.
 
 ## Convert textures
 
