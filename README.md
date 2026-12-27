@@ -194,6 +194,28 @@ of your own. The lamps that light up at night are the lights in the group `night
 Import a playfield again after updating the client. If the client finds an import that is missing or
 too old, it says so, and shows the scenery from the game's files if you give it `--game`.
 
+## Import for players
+
+A client that was exported from Godot imports too, from the player's own installation and without the
+editor. `<client>` is its program:
+
+```sh
+<client> --headless -- --import --game=<game folder> --playfield=670
+<client> -- --playfield=670
+```
+
+Without `--playfield`, the first line imports all outdoor playfields, which takes about 11 minutes and
+7 GB. Each becomes a package of its own, `playfields/<playfield>.pck`, in `~/.local/share/NewEdenClient`
+on Linux and `%APPDATA%\NewEdenClient` on Windows. A package can be deleted, or replaced by importing
+that playfield again. The scenes in `game/playfields` are part of the client, so players get everything
+that was corrected in them.
+
+When you export the client, set these filters under Resources in Godot's export window, so that it
+has all of its own files and none of the game's:
+
+- to export non-resource files: `*.txt, *.comp`
+- to exclude files: `imported/*`
+
 ## Convert textures
 
 `neweden-textures` converts all of the game's ground and object textures at once, for the installer.

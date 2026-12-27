@@ -16,15 +16,12 @@
 #include "water_nodes.h"
 
 #include <godot_cpp/classes/curve3d.hpp>
-#include <godot_cpp/classes/dir_access.hpp>
 #include <godot_cpp/classes/file_access.hpp>
 #include <godot_cpp/classes/image_texture.hpp>
 #include <godot_cpp/classes/mesh_instance3d.hpp>
 #include <godot_cpp/classes/node3d.hpp>
 #include <godot_cpp/classes/os.hpp>
-#include <godot_cpp/classes/project_settings.hpp>
 #include <godot_cpp/classes/resource_loader.hpp>
-#include <godot_cpp/classes/resource_saver.hpp>
 #include <godot_cpp/classes/scene_tree.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 
@@ -82,28 +79,19 @@ godot::String objectsFile(const godot::String &gameFolder, std::uint32_t playfie
     return gameFolder.path_join(godot::vformat("cd_image/data/statels/%d.pf", playfield));
 }
 
-// Under the resource's path, so that what uses it only refers to that. Returns what went wrong, or
-// nothing.
-godot::String save(const godot::Ref<godot::Resource> &resource, const godot::String &path)
-{
-    using Saver = godot::ResourceSaver;
-    resource->take_over_path(path); // an earlier one may still be loaded
-    if (Saver::get_singleton()->save(resource, path, Saver::FLAG_COMPRESS) != godot::OK)
-        return godot::vformat("Can't write %s", path);
-    return {};
-}
-
-godot::String saveScene(godot::Node *root, const godot::String &path)
+// Returns what went wrong, or nothing.
+godot::String saveScene(ImportFiles &files, godot::Node *root, const godot::String &path)
 {
     godot::Ref<godot::PackedScene> scene;
     scene.instantiate();
     if (scene->pack(root) != godot::OK)
         return godot::vformat("Can't make a scene of %s", root->get_name());
-    return save(scene, path);
+    return files.save(scene, path);
 }
 
 // The images as the layers of a texture array in a file. Null if it can't be written or read.
-godot::Ref<godot::Texture2DArray> saveTiles(const std::vector<godot::Ref<godot::Image>> &images,
+godot::Ref<godot::Texture2DArray> saveTiles(ImportFiles &files,
+                                            const std::vector<godot::Ref<godot::Image>> &images,
                                             const godot::String &path)
 {
     std::vector<godot::PackedByteArray> contents;
@@ -120,10 +108,9 @@ godot::Ref<godot::Texture2DArray> saveTiles(const std::vector<godot::Ref<godot::
                                    std::uint32_t(first->get_height()),
                                    std::uint32_t(first->get_mipmap_count() + 1), layers,
                                    TextureUse::Color);
-    if (file.empty()
-        || !writeFile(toPath(godot::ProjectSettings::get_singleton()->globalize_path(path)), file))
+    if (file.empty() || !writeFile(files.onDisk(path), file))
         return {};
-    return godot::ResourceLoader::get_singleton()->load(path);
+    return files.load(path);
 }
 
 godot::Vector3 toGodot(const std::array<float, 3> &place)
@@ -135,6 +122,15 @@ godot::Vector3 toGodot(const std::array<float, 3> &place)
 float tidy(float metres)
 {
     return std::round(metres * 100) / 100;
+}
+
+// Whether there's a scene that people edit. An exported client can have it in another file, which only
+// the loader knows.
+bool hasPlayfieldScene(std::uint32_t playfield)
+{
+    const godot::String path = playfieldScene(playfield);
+    return godot::FileAccess::file_exists(path)
+            || godot::ResourceLoader::get_singleton()->exists(path);
 }
 
 // Adds a node that is saved with the scene.
@@ -165,7 +161,7 @@ godot::String PlayfieldImport::start()
         return (one.type & ~1u) == StillLiquid::Lava
                 || (one.type == StillLiquid::Plain && !isInland(m_playfield));
     });
-    if (!godot::FileAccess::file_exists(playfieldScene(m_playfield))) {
+    if (!hasPlayfieldScene(m_playfield)) {
         std::vector<FallOfKind> falls;
         for (WaterFall &fall : FallWater::findFalls(*water, m_ground))
             falls.push_back({fall.still, std::move(fall.guide)});
@@ -195,8 +191,7 @@ godot::String PlayfieldImport::start()
     std::ranges::copy_if(m_objects.textures, std::back_inserter(m_newTextures),
                          [this](std::uint32_t id) { return !m_source.textures.contains(id); });
     m_problems.resize(m_newTextures.size());
-    const std::filesystem::path target =
-            toPath(godot::ProjectSettings::get_singleton()->globalize_path(Textures));
+    const std::filesystem::path target = m_source.files.onDisk(Textures);
     m_textures = std::make_unique<BackgroundWork>(
             m_newTextures.size(), [this, target](std::size_t i) {
                 const std::uint32_t id = m_newTextures[i];
@@ -248,6 +243,9 @@ godot::String PlayfieldImport::finish()
         error = saveScenery();
     if (error.is_empty())
         error = makePlayfield();
+    if (error.is_empty())
+        error = m_source.files.finishPlayfield(m_playfield);
+    m_source.files.release();
     return error;
 }
 
@@ -264,7 +262,7 @@ godot::String PlayfieldImport::saveGround()
     for (std::size_t i = 0; i < textures->arrays.size(); ++i) {
         const godot::String path =
                 godot::vformat("%s/%d_tiles%d.dds", Grounds, m_playfield, std::int64_t(i));
-        textures->arrays[i] = saveTiles(textures->layers[i], path);
+        textures->arrays[i] = saveTiles(m_source.files, textures->layers[i], path);
         if (textures->arrays[i].is_null())
             return godot::vformat("Can't write %s", path);
     }
@@ -283,7 +281,8 @@ godot::String PlayfieldImport::saveGround()
         add(root, root, piece);
     }
     if (problem.is_empty())
-        problem = saveScene(root, godot::vformat("%s/%d.scn", Grounds, m_playfield));
+        problem = saveScene(m_source.files, root,
+                            godot::vformat("%s/%d.scn", Grounds, m_playfield));
     memdelete(root);
     memdelete(terrain);
     return problem;
@@ -295,20 +294,22 @@ godot::String PlayfieldImport::saveLook(const PlacedObject &object, const Object
     if (look.mesh.is_null())
         return {};
     const godot::String path = godot::vformat("%s/%s", Models, text(lookName(object)));
+    ImportFiles &files = m_source.files;
     godot::String problem;
     for (std::size_t i = 0; i < look.parts.size() && problem.is_empty(); ++i)
-        problem = save(look.parts[i], godot::vformat("%s_part%d.res", path, std::int64_t(i + 1)));
+        problem = files.save(look.parts[i],
+                             godot::vformat("%s_part%d.res", path, std::int64_t(i + 1)));
     if (problem.is_empty() && look.farMesh.is_valid())
-        problem = save(look.farMesh, path + godot::String("_far.res"));
+        problem = files.save(look.farMesh, path + godot::String("_far.res"));
     describe(look); // once the far mesh has its own file, so that this one only refers to it
-    return problem.is_empty() ? save(look.mesh, path + godot::String(".res")) : problem;
+    return problem.is_empty() ? files.save(look.mesh, path + godot::String(".res")) : problem;
 }
 
 godot::String PlayfieldImport::saveScenery()
 {
-    auto *loader = godot::ResourceLoader::get_singleton();
-    const auto load = [loader](std::uint32_t id) -> godot::Ref<godot::Texture2D> {
-        return loader->load(godot::vformat("%s/%d.dds", Textures, id));
+    ImportFiles &files = m_source.files;
+    const auto load = [&files](std::uint32_t id) -> godot::Ref<godot::Texture2D> {
+        return files.load(godot::vformat("%s/%d.dds", Textures, id));
     };
     for (std::size_t i = 0; i < m_newTextures.size(); ++i) {
         const std::uint32_t id = m_newTextures[i];
@@ -334,7 +335,7 @@ godot::String PlayfieldImport::saveScenery()
     }
 
     const godot::Ref<godot::PackedScene> ground =
-            loader->load(godot::vformat("%s/%d.scn", Grounds, m_playfield));
+            files.load(godot::vformat("%s/%d.scn", Grounds, m_playfield));
     if (ground.is_null())
         return "Can't open the ground that was just made";
     auto *root = memnew(godot::Node3D);
@@ -386,7 +387,7 @@ godot::String PlayfieldImport::saveScenery()
         ++count;
     }
     if (problem.is_empty())
-        problem = saveScene(root, sceneryScene(m_playfield));
+        problem = saveScene(files, root, sceneryScene(m_playfield));
     memdelete(root);
     if (problem.is_empty())
         godot::UtilityFunctions::print(godot::vformat(
@@ -399,12 +400,12 @@ godot::String PlayfieldImport::saveScenery()
 godot::String PlayfieldImport::makePlayfield() const
 {
     const godot::String path = playfieldScene(m_playfield);
-    if (godot::FileAccess::file_exists(path)) {
-        godot::UtilityFunctions::print(godot::vformat("%s is kept as it is", path));
+    if (hasPlayfieldScene(m_playfield)) {
+        if (!m_source.files.makesPackages()) // an exported client's scenes can't be edited anyway
+            godot::UtilityFunctions::print(godot::vformat("%s is kept as it is", path));
         return {};
     }
-    const godot::Ref<godot::PackedScene> scenery =
-            godot::ResourceLoader::get_singleton()->load(sceneryScene(m_playfield));
+    const godot::Ref<godot::PackedScene> scenery = m_source.files.load(sceneryScene(m_playfield));
     if (scenery.is_null())
         return "Can't open the scenery that was just made";
     auto *root = memnew(godot::Node3D);
@@ -413,7 +414,7 @@ godot::String PlayfieldImport::makePlayfield() const
     godot::Node *instance = scenery->instantiate(godot::PackedScene::GEN_EDIT_STATE_INSTANCE);
     add(root, root, instance);
     root->set_editable_instance(instance, true);
-    const godot::String problem = saveScene(root, path);
+    const godot::String problem = saveScene(m_source.files, root, path);
     memdelete(root);
     if (problem.is_empty())
         godot::UtilityFunctions::print(godot::vformat(
@@ -532,7 +533,7 @@ godot::String PlayfieldImporter::start()
         else if (argument.begins_with("--playfield=") && value.is_valid_int() && value.to_int() > 0
                  && value.to_int() <= UINT32_MAX)
             m_playfields = {std::uint32_t(value.to_int())};
-        else
+        else if (argument != godot::String(ImportOption)) // that has started this
             return godot::vformat("Unknown option: %s", argument);
     }
     if (folder.is_empty())
@@ -555,10 +556,13 @@ godot::String PlayfieldImporter::start()
     m_source.changes = std::move(*changes);
     m_source.cache.emplace(toPath(godot::OS::get_singleton()->get_cache_dir().path_join(
             "NewEdenClient/textures")));
+    godot::String problem = m_source.files.prepare();
     for (const char *made : {Textures, Models, Grounds, Sceneries, SkyFolder, Playfields}) {
-        if (godot::DirAccess::make_dir_recursive_absolute(made) != godot::OK)
-            return godot::vformat("Can't make the folder %s", made);
+        if (problem.is_empty())
+            problem = m_source.files.makeFolder(made);
     }
+    if (!problem.is_empty())
+        return problem;
     if (m_playfields.empty())
         m_playfields = findPlayfields();
     if (m_playfields.empty())
@@ -629,16 +633,16 @@ void PlayfieldImporter::end()
 }
 
 // The same for all playfields. One that can't be read is left out; that was warned of already.
-godot::String PlayfieldImporter::saveSky() const
+godot::String PlayfieldImporter::saveSky()
 {
     const godot::Ref<godot::Image> stars = m_sky->stars();
     const godot::Ref<godot::Image> moon = m_sky->moon();
     godot::String problem;
     if (stars.is_valid())
-        problem = save(stars, SkyStars);
+        problem = m_source.files.save(stars, SkyStars);
     if (problem.is_empty() && moon.is_valid())
-        problem = save(moon, SkyMoon);
-    return problem;
+        problem = m_source.files.save(moon, SkyMoon);
+    return problem.is_empty() ? m_source.files.finishSky() : problem;
 }
 
 } // namespace neweden

@@ -6,10 +6,12 @@
 #include "fall_lip.h"
 #include "fall_water.h"
 #include "fly_camera.h"
+#include "import_files.h"
 #include "liquid_shape.h"
 #include "liquid_surface.h"
 #include "misplaced.h"
 #include "placed_water.h"
+#include "playfield_importer.h"
 #include "playfield_scene.h"
 #include "playfield_terrain.h"
 #include "resource_database.h"
@@ -40,6 +42,7 @@
 #include <godot_cpp/classes/rendering_device.hpp>
 #include <godot_cpp/classes/rendering_server.hpp>
 #include <godot_cpp/classes/resource_loader.hpp>
+#include <godot_cpp/classes/scene_tree.hpp>
 #include <godot_cpp/classes/time.hpp>
 #include <godot_cpp/classes/world_environment.hpp>
 #include <godot_cpp/variant/callable_method_pointer.hpp>
@@ -137,6 +140,12 @@ void PlayfieldTest::_bind_methods()
 
 void PlayfieldTest::_ready()
 {
+    if (godot::OS::get_singleton()->get_cmdline_user_args().has(ImportOption)) {
+        // Not before the tree has finished with this scene.
+        set_process(false);
+        get_tree()->call_deferred("change_scene_to_file", ImporterScene);
+        return;
+    }
     const godot::String error = start();
     m_loading = error.is_empty();
     if (!m_loading)
@@ -368,6 +377,7 @@ godot::String PlayfieldTest::start()
 
     m_startTime = godot::Time::get_singleton()->get_ticks_msec();
     const auto id = std::uint32_t(m_playfield);
+    addPackages(id);
     // In one thread, as Godot 4.7 leaks an object for many of the files when it uses several.
     m_opensScene = isImported(id)
             && godot::ResourceLoader::get_singleton()->load_threaded_request(

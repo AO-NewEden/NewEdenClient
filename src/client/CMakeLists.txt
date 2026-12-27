@@ -19,6 +19,8 @@ add_library(neweden SHARED
     ground_tiles.h
     import_editor.cpp
     import_editor.h
+    import_files.cpp
+    import_files.h
     liquid_surface.cpp
     liquid_surface.h
     object_look.cpp

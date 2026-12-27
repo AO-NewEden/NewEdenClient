@@ -3,6 +3,7 @@
 
 #include "background_work.h"
 #include "ground_tiles.h"
+#include "import_files.h"
 #include "model_changes.h"
 #include "name_table.h"
 #include "object_look.h"
@@ -34,6 +35,7 @@ struct ImportSource
     godot::String gameFolder;
     std::shared_ptr<const ResourceDatabase> database;
     std::optional<TextureCache> cache;
+    ImportFiles files;
     NameTable names;
     ModelChanges changes;
     // The objects' textures that are written already, and why one can't be used, or nothing.
@@ -81,6 +83,11 @@ private:
     std::unique_ptr<BackgroundWork> m_textures; // writes them; last, because it uses the others
 };
 
+// Starts the importer when the client is given it: an exported client can't be started with another
+// scene.
+inline constexpr const char *ImportOption = "--import";
+inline constexpr const char *ImporterScene = "res://import.tscn";
+
 // Imports one outdoor playfield or all of them, and then closes the program. Start its scene with these
 // options, after "--":
 //
@@ -89,7 +96,7 @@ private:
 // All that comes from the game goes into res://imported, and is replaced when it's imported again.
 // res://playfields/<id>.tscn is the scene to edit, which contains that scenery and a first version of
 // the water. It is only made if there is none, and never written to again, so that nobody's changes
-// are lost.
+// are lost. An exported client makes packages of these files instead (see ImportFiles).
 class PlayfieldImporter : public godot::Node
 {
     GDCLASS(PlayfieldImporter, godot::Node)
@@ -104,7 +111,7 @@ protected:
 private:
     // These return what went wrong, or nothing.
     godot::String start();
-    godot::String saveSky() const;
+    godot::String saveSky();
 
     std::vector<std::uint32_t> findPlayfields() const;
     void startNext();
