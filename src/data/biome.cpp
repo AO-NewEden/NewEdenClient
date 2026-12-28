@@ -42,7 +42,8 @@ bool isInland(std::uint32_t playfield)
     return playfield == 566 // Newland City, by the lake in Newland
             || playfield == 585 // Aegean, with a river along two sides
             || playfield == 800 // Borealis, above a mountain lake
-            || playfield == 4872; // Adonis City, whose lake falls over the edges of its island
+            || playfield == 4872 // Adonis City, whose lake falls over the edges of its island
+            || playfield == 4880; // Upper Scheol, with a lake that falls into the abyss
 }
 
 PlainWater plainWaterOf(std::uint32_t playfield)
