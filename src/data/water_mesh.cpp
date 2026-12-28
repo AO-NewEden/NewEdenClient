@@ -88,15 +88,57 @@ Polygon clipped(const Polygon &polygon, const Inside &inside)
     return isAny ? kept : Polygon();
 }
 
+float lipOf(const WaterCut &cut)
+{
+    return cut.rows.empty() ? cut.along : cut.rows.back();
+}
+
+bool isBeside(const WaterCut &cut, float across)
+{
+    return across >= cut.columns.front() - BesideCut && across <= cut.columns.back() + BesideCut;
+}
+
+// Whether two falls come into a hole from two of its sides, so that the middle of each one's lip is
+// past the other's. On two sides of an island each is before the other's.
+bool shareHole(const WaterCut &a, const WaterCut &b)
+{
+    const auto isPast = [](const WaterCut &one, const WaterCut &other) {
+        const float across = (one.columns.front() + one.columns.back()) / 2;
+        Corner lip;
+        lip.x = one.way[0] * lipOf(one) - one.way[1] * across;
+        lip.z = one.way[1] * lipOf(one) + one.way[0] * across;
+        return alongOf(other, lip) > lipOf(other) + OnLine;
+    };
+    return isPast(a, b) && isPast(b, a);
+}
+
+// Of a polygon past the cut's lip, what is still the lake before the lip of another fall into the
+// same hole.
+void addAroundHole(const WaterCut &cut, std::span<const WaterCut> cuts, Polygon past,
+                   std::vector<Polygon> &left)
+{
+    for (const WaterCut &other : cuts) {
+        if (past.size() < 3)
+            return;
+        const Corner middle = middleOf(past);
+        if (&other == &cut || other.columns.empty() || std::abs(middle.level - other.level) > FarAbove
+            || !isBeside(other, acrossOf(other, middle)) || !shareHole(cut, other))
+            continue;
+        const auto before = [&other](const Corner &at) { return lipOf(other) - alongOf(other, at); };
+        Polygon kept = clipped(past, before);
+        if (kept.size() >= 3)
+            left.push_back(std::move(kept));
+        past = clipped(past, [&before](const Corner &at) { return -before(at); });
+    }
+}
+
 // What the cut leaves of the polygon, if it's water that the cut ends: what lies before its line,
-// and beside the fall's surface also what lies before the lip.
-void addBefore(const WaterCut &cut, const Polygon &polygon, std::vector<Polygon> &left)
+// and beside the fall's surface also what lies before the lip. It's one of the cuts.
+void addBefore(const WaterCut &cut, std::span<const WaterCut> cuts, const Polygon &polygon,
+               std::vector<Polygon> &left)
 {
     const Corner middle = middleOf(polygon);
     const float across = acrossOf(cut, middle);
-    const auto isBeside = [&cut](float place) {
-        return place >= cut.columns.front() - BesideCut && place <= cut.columns.back() + BesideCut;
-    };
     // Past the lip nothing joins the river's own water up there to the pool: only the fall does.
     if (!cut.columns.empty() && cut.grid >= 0 && middle.grid == cut.grid) {
         const auto [low, high] = std::ranges::minmax(polygon, {}, &Corner::level);
@@ -112,14 +154,14 @@ void addBefore(const WaterCut &cut, const Polygon &polygon, std::vector<Polygon>
         left.push_back(polygon);
         return;
     }
-    if (!isBeside(across)) {
+    if (!isBeside(cut, across)) {
         // Whole, with a corner where the line splits the one next to it.
         Polygon whole;
         for (std::size_t i = 0; i < polygon.size(); ++i) {
             const Corner &a = polygon[i];
             const Corner &b = polygon[(i + 1) % polygon.size()];
             whole.push_back(a);
-            if (!isBeside(acrossOf(cut, a) + acrossOf(cut, b) - across))
+            if (!isBeside(cut, acrossOf(cut, a) + acrossOf(cut, b) - across))
                 continue;
             std::vector<float> shares;
             const float ofA = alongOf(cut, a), ofB = alongOf(cut, b);
@@ -141,6 +183,9 @@ void addBefore(const WaterCut &cut, const Polygon &polygon, std::vector<Polygon>
             left.push_back(std::move(part));
     };
     add(clipped(polygon, [&cut](const Corner &at) { return cut.along - alongOf(cut, at); }));
+    addAroundHole(cut, cuts,
+                  clipped(polygon, [&cut](const Corner &at) { return alongOf(cut, at) - lipOf(cut); }),
+                  left);
     if (cut.rows.empty())
         return;
     const Polygon beyond = clipped(
@@ -737,14 +782,19 @@ WaterMesh buildWaterMesh(std::span<const WaterBody> bodies, const PlayfieldGroun
             dryBelow(cut, rivers[std::size_t(cut.grid)], dried[std::size_t(cut.grid)]);
     }
     std::vector<Polygon> polygons = Builder(bodies, ground, rivers, dried, sea).polygons();
-    for (WaterCut &cut : cuts) {
+    for (const WaterCut &cut : cuts) {
         if (cut.columns.empty())
             continue;
         std::vector<Polygon> left;
         left.reserve(polygons.size());
         for (const Polygon &polygon : polygons)
-            addBefore(cut, polygon, left);
+            addBefore(cut, cuts, polygon, left);
         polygons = std::move(left);
+    }
+    // Only once all are cut: a cut around a corner puts corners on the lines of the one before it.
+    for (WaterCut &cut : cuts) {
+        if (cut.columns.empty())
+            continue;
         const auto along = [&cut](const Corner &corner) { return alongOf(cut, corner); };
         const auto across = [&cut](const Corner &corner) { return acrossOf(cut, corner); };
         const auto isOnLine = [&](const Corner &corner) {

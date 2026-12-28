@@ -306,6 +306,62 @@ TEST_CASE("Beside a fall's surface the river goes on to the lip, and shares its 
     }
 }
 
+TEST_CASE("Falls that meet at the corner of a hole in a lake leave the lake whole around it")
+{
+    const Scene all = scene();
+    // The hole's own sides are at x 13 and z 13, and its corner is a little inside both falls.
+    WaterCut east;
+    east.way = {1, 0};
+    east.along = 11;
+    east.end = 26;
+    east.level = 30;
+    east.above = 20;
+    WaterCut north = east;
+    north.way = {0, 1};
+    for (int i = 0; i <= 24; ++i) {
+        east.columns.push_back(12.6f + 0.5f * float(i));
+        north.columns.push_back(-24.6f + 0.5f * float(i));
+    }
+    for (int i = 0; i <= 4; ++i) {
+        east.rows.push_back(11 + 0.5f * float(i));
+        north.rows.push_back(11 + 0.5f * float(i));
+    }
+    const auto meshWith = [&all](std::vector<WaterCut> cuts) { return meshOf(all, cuts); };
+    // Whichever of them comes first.
+    for (const WaterMesh &mesh : {meshWith({east, north}), meshWith({north, east})}) {
+        for (float beside = 13.3f; beside < 24; beside += 0.7f) {
+            for (const float before : {5.3f, 7.7f, 10.7f}) {
+                INFO(beside << " along the hole's side, " << before << " across");
+                CHECK(covers(mesh, beside, before));
+                CHECK(covers(mesh, before, beside));
+            }
+            for (const float past : {13.4f, 17.1f, 23.3f}) {
+                INFO(beside << " along the hole's side, " << past << " across");
+                CHECK_FALSE(covers(mesh, beside, past));
+            }
+        }
+        // Nor does it open anywhere else than at the falls and the shore.
+        for (const auto &[from, to] : openEdges(mesh)) {
+            const auto &a = mesh.vertices[from], &b = mesh.vertices[to];
+            const float x = (a.x + b.x) / 2, z = (a.z + b.z) / 2;
+            INFO("the edge at " << x << ", " << z);
+            const bool isInLake = x > 4 && x < 24 && z > 6 && z < 24;
+            CHECK((!isInLake || (x > 10.9f && z > 10.9f)));
+        }
+    }
+    // A fall at the corner of an island has nothing of the lake past it, whatever falls beside it.
+    WaterCut south = north;
+    south.columns.clear();
+    for (int i = 0; i <= 12; ++i)
+        south.columns.push_back(-12.6f + 0.5f * float(i));
+    east.columns = {6.6f, 7.6f, 8.6f, 9.6f, 10.6f, 11.6f, 12.6f};
+    const WaterMesh island = meshWith({east, south});
+    CHECK(covers(island, 9.1f, 9.1f));
+    CHECK_FALSE(covers(island, 14.1f, 9.1f));
+    CHECK_FALSE(covers(island, 9.1f, 14.1f));
+    CHECK_FALSE(covers(island, 14.1f, 14.1f));
+}
+
 TEST_CASE("What runs around a fall and down the bank below it has no surface")
 {
     Scene all = scene();

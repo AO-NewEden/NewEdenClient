@@ -496,6 +496,7 @@ bool FallWater::setUp(const WaterFall &falling, const std::shared_ptr<const Fall
     m_cut.way = fall.way;
     m_cut.along = m_lip - Before;
     m_cut.end = fall.profile.back()[0];
+    m_cut.level = m_level;
     m_cut.above = (m_level + m_pool) / 2;
     m_cut.grid = falling.grid;
     const auto spaced = [this](float from, float to) {

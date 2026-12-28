@@ -22,6 +22,7 @@ struct WaterCut
     std::array<float, 2> way{};
     float along = 0; // the line: the river's surface ends there
     float end = 0; // along: how far beyond it no water of the river is drawn
+    float level = 0; // the height of the water at the lip
     float above = 0; // the height that tells the river's water from the pool that it falls into
     std::vector<float> columns; // across, ascending: where the fall's surface has its vertices
     // Along, ascending, from the line to the lip: its vertices on its two sides there. Beside them
