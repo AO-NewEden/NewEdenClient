@@ -33,6 +33,8 @@ const CENTRE := [[Vector2.ZERO]]
 const KINDS := {
 	"boot": {gait=WALK, step=0.6, depth=1.0, size=1.0, sole=[
 		Vector4(0, 2, 2.45, 3.32), Vector4(0, -3.5, 2, 1.87)]},
+	"slim": {gait=[[Vector2(0.07, 0)], [Vector2(-0.07, 0)]], step=0.52, depth=0.92, size=0.92, sole=[
+		Vector4(0, 1.3, 1.75, 2.5), Vector4(-0.25, 3.3, 1.05, 1.9), Vector4(0.15, -3.9, 0.95, 1.05)]},
 	"bare": {gait=WALK, step=0.54, depth=0.81, size=0.95, sole=[
 		Vector4(0, 1.4, 2.5, 1.8), Vector4(0.8, -1, 1.25, 2.45), Vector4(0, -3.6, 1.7, 1.8),
 		Vector4(-1.85, 4.45, 0.87, 1.07), Vector4(-0.26, 4.5, 0.56, 0.83),
